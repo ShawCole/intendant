@@ -72,12 +72,42 @@ impl Inline {
     }
 }
 
+/// The kind of target an Embedded View block renders. Database
+/// kinds are carried by the substrate from WP11 on; their data
+/// surface activates with the database package (WP13).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EmbeddedTargetKind {
+    SavedView,
+    TaskView,
+    Database,
+    DatabaseView,
+    Item,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Block {
-    Paragraph { inlines: Vec<Inline> },
-    Heading { level: u8, inlines: Vec<Inline> },
-    BulletList { items: Vec<Vec<Inline>> },
-    Checklist { items: Vec<ChecklistItem> },
+    Paragraph {
+        inlines: Vec<Inline>,
+    },
+    Heading {
+        level: u8,
+        inlines: Vec<Inline>,
+    },
+    BulletList {
+        items: Vec<Vec<Inline>>,
+    },
+    Checklist {
+        items: Vec<ChecklistItem>,
+    },
+    /// An Embedded View: a live rendering of a target's current
+    /// data at read time, under the reader's standing. The block
+    /// stores only the reference, never a copy of the data.
+    EmbeddedView {
+        kind: EmbeddedTargetKind,
+        target_id: Id,
+        #[serde(default)]
+        label: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -142,6 +172,9 @@ impl RichText {
                         lines.push(format!("[{mark}] {}", inlines_text(&item.inlines)));
                     }
                 }
+                Block::EmbeddedView { label, .. } => {
+                    lines.push(format!("[embedded: {label}]"));
+                }
             }
         }
         lines.join("\n")
@@ -179,6 +212,7 @@ impl RichText {
                         visit(&item.inlines);
                     }
                 }
+                Block::EmbeddedView { .. } => {}
             }
         }
         out
@@ -214,6 +248,22 @@ impl RichText {
                         visit(&item.inlines, &mut out);
                     }
                 }
+                Block::EmbeddedView { .. } => {}
+            }
+        }
+        out
+    }
+
+    /// Every Embedded View reference in the body, in document
+    /// order: (target kind, target identifier).
+    pub fn embedded_refs(&self) -> Vec<(EmbeddedTargetKind, Id)> {
+        let mut out = Vec::new();
+        for block in &self.blocks {
+            if let Block::EmbeddedView {
+                kind, target_id, ..
+            } = block
+            {
+                out.push((*kind, *target_id));
             }
         }
         out

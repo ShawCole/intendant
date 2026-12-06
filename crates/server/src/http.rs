@@ -7,6 +7,7 @@
 //! protocol exposes. Errors cross the wire in the protocol's
 //! shape ({class, message}) with the matching HTTP status.
 
+use intendant_core_domain::documents::Placement;
 use intendant_core_domain::inbox::InboxView;
 use intendant_core_domain::richtext::RichText;
 use intendant_core_domain::tasks::{
@@ -33,6 +34,21 @@ fn task_json(task: &intendant_core_domain::tasks::Task) -> serde_json::Value {
         "deleted_at": task.deleted_at,
         "created_at": task.created_at,
         "updated_at": task.updated_at,
+    })
+}
+
+fn document_json(document: &intendant_core_domain::documents::DocumentRecord) -> serde_json::Value {
+    serde_json::json!({
+        "id": document.id.to_hex(),
+        "name": document.name,
+        "body_text": document.body.plain_text(),
+        "folder_id": document.folder_id.map(|f| f.to_hex()),
+        "owner_id": document.owner_id.to_hex(),
+        "forked_from": document.forked_from.map(|(src, ord)| serde_json::json!({
+            "document_id": src.to_hex(), "version": ord,
+        })),
+        "created_at": document.created_at,
+        "updated_at": document.updated_at,
     })
 }
 
@@ -704,6 +720,209 @@ impl<S: Store + BlobStore> App<S> {
                     .delete_project(&ctx, project_id)
                     .map_err(domain_error)?;
                 ok(serde_json::json!({ "deleted": true }))
+            }
+            // ---- documents (S13) ----
+            ("POST", ["api", "documents"]) => {
+                let ctx = self.ctx(req)?;
+                let body = req
+                    .json()
+                    .map_err(|(s, m)| Response::error(s, "validation", &m))?;
+                let placement = match body["folder_id"].as_str() {
+                    Some(text) => Placement::Folder(parse_id(text)?),
+                    None => Placement::Root,
+                };
+                let created = self
+                    .domain
+                    .create_document(
+                        &ctx,
+                        body["name"].as_str().unwrap_or(""),
+                        placement,
+                        body["body_text"]
+                            .as_str()
+                            .map(RichText::from_plain)
+                            .unwrap_or_default(),
+                    )
+                    .map_err(domain_error)?;
+                ok(document_json(&created))
+            }
+            ("GET", ["api", "documents"]) => {
+                let ctx = self.ctx(req)?;
+                let documents = self.domain.list_documents(&ctx).map_err(domain_error)?;
+                ok(serde_json::json!({
+                    "documents": documents.iter().map(document_json).collect::<Vec<_>>(),
+                }))
+            }
+            ("GET", ["api", "documents", id]) => {
+                let ctx = self.ctx(req)?;
+                let document_id = parse_id(id)?;
+                let read = self
+                    .domain
+                    .read_document(&ctx, document_id, &self.domain)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({
+                    "document": document_json(&read.document),
+                    "embedded": read.embedded.iter().map(|r| match r {
+                        intendant_core_domain::documents::EmbeddedResolution::Live { target_id, kind, summary } =>
+                            serde_json::json!({ "state": "live", "target_id": target_id.to_hex(), "kind": format!("{kind:?}"), "summary": summary }),
+                        intendant_core_domain::documents::EmbeddedResolution::Inaccessible { target_id, kind } =>
+                            serde_json::json!({ "state": "inaccessible", "target_id": target_id.to_hex(), "kind": format!("{kind:?}") }),
+                        intendant_core_domain::documents::EmbeddedResolution::Unavailable { target_id, kind } =>
+                            serde_json::json!({ "state": "unavailable", "target_id": target_id.to_hex(), "kind": format!("{kind:?}") }),
+                    }).collect::<Vec<_>>(),
+                    "discussion": read.discussion.iter().map(|c| serde_json::json!({
+                        "id": c.id.to_hex(),
+                        "author_id": c.author_id.to_hex(),
+                        "text": c.body.plain_text(),
+                        "created_at": c.created_at,
+                    })).collect::<Vec<_>>(),
+                }))
+            }
+            ("POST", ["api", "documents", id, "edit"]) => {
+                let ctx = self.ctx(req)?;
+                let document_id = parse_id(id)?;
+                let body = req
+                    .json()
+                    .map_err(|(s, m)| Response::error(s, "validation", &m))?;
+                let updated = self
+                    .domain
+                    .edit_body(
+                        &ctx,
+                        document_id,
+                        body["body_text"]
+                            .as_str()
+                            .map(RichText::from_plain)
+                            .unwrap_or_default(),
+                    )
+                    .map_err(domain_error)?;
+                ok(document_json(&updated))
+            }
+            ("GET", ["api", "documents", id, "comments"]) => {
+                let ctx = self.ctx(req)?;
+                let document_id = parse_id(id)?;
+                let comments = self
+                    .domain
+                    .list_comments(&ctx, document_id, true)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({
+                    "comments": comments.iter().map(|c| serde_json::json!({
+                        "id": c.id.to_hex(),
+                        "author_id": c.author_id.to_hex(),
+                        "text": c.body.plain_text(),
+                        "resolved": c.resolved,
+                        "anchor": match &c.anchor {
+                            intendant_core_domain::documents::CommentAnchor::Document => serde_json::json!({ "kind": "document" }),
+                            intendant_core_domain::documents::CommentAnchor::Selection { start, len, detached, .. } =>
+                                serde_json::json!({ "kind": "selection", "start": start, "len": len, "detached": detached }),
+                        },
+                        "created_at": c.created_at,
+                    })).collect::<Vec<_>>(),
+                }))
+            }
+            ("POST", ["api", "documents", id, "comments"]) => {
+                let ctx = self.ctx(req)?;
+                let document_id = parse_id(id)?;
+                let body = req
+                    .json()
+                    .map_err(|(s, m)| Response::error(s, "validation", &m))?;
+                let selection = match (
+                    body["selection_start"].as_u64(),
+                    body["selection_end"].as_u64(),
+                ) {
+                    (Some(start), Some(end)) => Some((start as usize, end as usize)),
+                    _ => None,
+                };
+                let comment = self
+                    .domain
+                    .add_comment(
+                        &ctx,
+                        document_id,
+                        RichText::from_plain(body["text"].as_str().unwrap_or("")),
+                        selection,
+                    )
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({
+                    "id": comment.id.to_hex(),
+                    "text": comment.body.plain_text(),
+                    "created_at": comment.created_at,
+                }))
+            }
+            ("GET", ["api", "documents", id, "history"]) => {
+                let ctx = self.ctx(req)?;
+                let document_id = parse_id(id)?;
+                let versions = self
+                    .domain
+                    .list_versions(&ctx, document_id)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({
+                    "versions": versions.iter().map(|v| serde_json::json!({
+                        "ordinal": v.ordinal,
+                        "name": v.name,
+                        "body_text": v.body.plain_text(),
+                        "primary_editor": v.primary_editor.to_hex(),
+                        "restored_from": v.restored_from,
+                        "created_at": v.created_at,
+                    })).collect::<Vec<_>>(),
+                }))
+            }
+            ("POST", ["api", "documents", id, "restore"]) => {
+                let ctx = self.ctx(req)?;
+                let document_id = parse_id(id)?;
+                let body = req
+                    .json()
+                    .map_err(|(s, m)| Response::error(s, "validation", &m))?;
+                let ordinal = body["ordinal"].as_u64().unwrap_or(0);
+                let outcome = self
+                    .domain
+                    .restore_version(&ctx, document_id, ordinal)
+                    .map_err(domain_error)?;
+                match outcome {
+                    intendant_core_domain::documents::RestoreOutcome::Restored(v) => {
+                        ok(serde_json::json!({
+                            "restored": true, "ordinal": v.ordinal,
+                        }))
+                    }
+                    intendant_core_domain::documents::RestoreOutcome::AlreadyCurrent => {
+                        ok(serde_json::json!({
+                            "restored": false, "already_current": true,
+                        }))
+                    }
+                }
+            }
+            ("POST", ["api", "documents", id, "fork"]) => {
+                let ctx = self.ctx(req)?;
+                let document_id = parse_id(id)?;
+                let body = req
+                    .json()
+                    .map_err(|(s, m)| Response::error(s, "validation", &m))?;
+                let ordinal = body["ordinal"].as_u64().unwrap_or(0);
+                let fork = self
+                    .domain
+                    .fork_version(&ctx, document_id, ordinal)
+                    .map_err(domain_error)?;
+                ok(document_json(&fork))
+            }
+            ("GET", ["api", "documents", id, "export"]) => {
+                let ctx = self.ctx(req)?;
+                let document_id = parse_id(id)?;
+                let markdown = self
+                    .domain
+                    .export_markdown(&ctx, document_id)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "markdown": markdown }))
+            }
+            ("POST", ["api", "documents", id, "convert-checklist"]) => {
+                let ctx = self.ctx(req)?;
+                let document_id = parse_id(id)?;
+                let outcome = self
+                    .domain
+                    .convert_checklist_to_tasks(&ctx, document_id, None, true)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({
+                    "created": outcome.created.iter().map(task_json).collect::<Vec<_>>(),
+                    "skipped": outcome.skipped.iter().map(|(i, text)| serde_json::json!({
+                        "index": i, "text": text,
+                    })).collect::<Vec<_>>(),
+                }))
             }
             // ---- layout ----
             ("GET", ["api", "layout"]) => {

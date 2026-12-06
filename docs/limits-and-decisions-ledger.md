@@ -557,3 +557,112 @@ code lands, not retrospectively.
     package gate runs BOTH toolchains (the local check.sh and
     the current stable clippy + test suite in a clean checkout
     against an empty database) before pushing.
+
+## WP11 entries (2026-12-05)
+
+95. **Convergence mechanism (WP11, build choice 63 realised).** An
+    operation-based sequence CRDT in core-domain (`documents`
+    module), no new dependency. Each edit is an Insert or Delete
+    operation with per-operation identity (actor + per-actor
+    counter); a redelivered operation is detected by identity and
+    applies zero extra times. Characters form a tree by causal
+    parent (`prev`); siblings order by operation identity
+    descending and the visible sequence is a deterministic
+    pre-order traversal, so the body depends only on the operation
+    set, never on delivery order. Deletions are tombstones.
+    Operations delivered before their causal parent buffer and
+    drain when the parent lands. Inserts that belong to one typing
+    burst chain on the previous operation's identity rather than a
+    recomputed visible index. The Document record carries the CRDT
+    state alongside the rich-text body; the body is re-derived from
+    the converged text after operation edits, and the CRDT is
+    seeded lazily (owner-attributed linear chain) from the body's
+    plain text when the first operation edit arrives. Proof: the
+    randomised convergence test in `wp11_documents.rs` (random
+    operation sequences from three actors, differently shuffled
+    deliveries, identical bodies) plus an explicit duplicate-
+    delivery test (S13 test 20).
+96. **Embedded View resolution and the WP13 remainder.** Embedded
+    View blocks live on the shared substrate (target kind +
+    identifier + label; the block stores no data). At read, the
+    Document service resolves each block through the
+    `EmbeddedTargetResolver` trait under the READER's standing:
+    Live (current label as summary), Inaccessible (the reader
+    cannot open the target; nothing about it is revealed), or
+    Unavailable (target deleted). The domain's own implementation
+    covers Saved Views and Item/task-view targets. Database and
+    DatabaseView targets currently resolve to Unavailable through
+    the same trait. WP13 REMAINDER, exactly: implement
+    `EmbeddedTargetResolver` for Database/DatabaseView targets
+    against the database registry (live rows under the reader's
+    standing, re-run per read), then activate the deferred halves
+    of S13 test 3 and S15 test 6 — the WP11 test
+    `test3_embedded_database_view_deferred_to_wp13` pins the
+    pre-WP13 contract and its resolution assertions are the part
+    WP13 replaces with live-data assertions. Saved Query embedding
+    (WP13 scope in the brief) rides the same trait.
+97. **Presence transport.** Presence is a process-local in-memory
+    registry in core-domain's documents module (not the sync
+    engine's ephemeral channel — the M1 sync surface exposes no
+    per-Document presence channel to build on, and the brief lists
+    the transport as a build choice). Joining, listing, and leaving
+    all require Viewer standing on the Document, so presence is
+    visible only to Members who can open it; entries expire 30 s
+    after last activity; nothing is written to the store.
+98. **Comment Anchor re-evaluation.** A selection anchor stores the
+    quoted text plus its range. Re-evaluation against the current
+    plain text: the full quote anchors where it now appears; on
+    partial deletion the anchor shrinks to the longer surviving
+    end of the quote (a contiguous deletion leaves a prefix, a
+    suffix, or both; prefix wins ties; fragments under two
+    characters do not count for quotes longer than two, so a lone
+    coincidental character is not surviving text); when neither
+    end survives the anchor is Detached and the Comment survives.
+    Document-level comments anchor to the Document itself
+    (amendment item 4) and are returned as the discussion thread
+    alongside content.
+99. **Comment mentions and non-openers.** Comment mentions are
+    recorded as S03 mention occurrences in Comment context and the
+    inbox pump raises the Mention Entry — which, under the M1
+    inbox intake rule, happens only for a member who can open the
+    Document. A mentioned non-opener therefore receives no entry
+    and nothing about the Document (title or content) is revealed
+    to them; this is the generic-terms leg of S13 test 9 as the
+    M1 intake rule shapes it, and the WP11 test asserts both legs
+    (opener notified; non-opener's inbox carries no entry for the
+    Document). Body mentions are Body-context occurrences: links
+    and backlinks, no entries, no grants (S05 test 24's force,
+    completed here).
+100. **Version granularity.** A Version snapshot is taken at
+     creation; subsequent edits by the same primary editor on the
+     same calendar day aggregate into the head Version's snapshot
+     (the head is the open aggregation window), and a new Version
+     starts when the day or the primary editor changes — the
+     pass's stated floor, no finer rule being specified. Restore
+     always appends a new head (never aggregates) attributed to
+     the restorer with `restored_from` recorded; restoring the
+     Version that is already current is an idempotent no-op
+     reported as such. Property changes go through S06 and never
+     touch history (tested).
+101. **Export reference format.** Markdown export serialises a
+     mention as its display label plus ` (ref: member:<hex>)` /
+     ` (ref: item:<hex>)` / ` (ref: space:<hex>)` (file references
+     as ` (ref: file:<hex>)`), and an Embedded View as
+     `[embedded view: <Kind>:<hex>]`. The optional labelled,
+     timestamped snapshot for Embedded Views is not built (the
+     brief's Section 8 records it as not built; reference only).
+102. **Revocation at the sync boundary.** Offline synchronisation
+     is the `sync_offline_edits` operation: with Editor standing
+     it is exactly `apply_edit_ops`; without it, nothing is
+     applied and the outcome is `RejectedRevoked` carrying the
+     unapplied operations and the retained local text (stated
+     server-side as the current body plus the unapplied
+     operations' inserted characters in order; the client's own
+     copy remains authoritative). Tested at this boundary (S13
+     test 16).
+103. **Document search corpus.** S04's per-item field builder now
+     loads the Document record for Document items and indexes the
+     body's plain-text projection, so an untitled Document (empty
+     name on every backend surface, amendment item 6) is findable
+     by its body. Permission filtering remains the search layer's
+     own, before ranking and counting.

@@ -150,6 +150,28 @@ export const api = {
     call<{ comments: TaskCommentView[] }>(session, "GET", `/api/tasks/${taskId}/comments`),
   addTaskComment: (session: Session, taskId: string, text: string) =>
     call(session, "POST", `/api/tasks/${taskId}/comments`, { text }),
+  documents: (session: Session) =>
+    call<{ documents: DocumentView[] }>(session, "GET", "/api/documents"),
+  createDocument: (session: Session, name: string, bodyText: string) =>
+    call<DocumentView>(session, "POST", "/api/documents", { name, body_text: bodyText }),
+  getDocument: (session: Session, documentId: string) =>
+    call<{
+      document: DocumentView;
+      embedded: { state: string; kind: string; summary?: string }[];
+      discussion: { id: string; text: string }[];
+    }>(session, "GET", `/api/documents/${documentId}`),
+  editDocument: (session: Session, documentId: string, bodyText: string) =>
+    call<DocumentView>(session, "POST", `/api/documents/${documentId}/edit`, {
+      body_text: bodyText,
+    }),
+  documentComments: (session: Session, documentId: string) =>
+    call<{ comments: DocumentCommentView[] }>(
+      session,
+      "GET",
+      `/api/documents/${documentId}/comments`,
+    ),
+  addDocumentComment: (session: Session, documentId: string, text: string) =>
+    call(session, "POST", `/api/documents/${documentId}/comments`, { text }),
   projects: (session: Session) =>
     call<{ projects: ProjectView[] }>(session, "GET", "/api/projects"),
   createProject: (session: Session, name: string) =>
@@ -209,6 +231,25 @@ export interface TaskCommentView {
   system_ref: string | null;
   created_at: number;
   edited_at: number | null;
+}
+
+export interface DocumentView {
+  id: string;
+  name: string;
+  body_text: string;
+  folder_id: string | null;
+  owner_id: string;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface DocumentCommentView {
+  id: string;
+  author_id: string;
+  text: string;
+  resolved: boolean;
+  anchor: { kind: string; detached?: boolean };
+  created_at: number;
 }
 
 export interface ProjectView {

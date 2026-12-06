@@ -571,6 +571,13 @@ impl<S: Store> Domain<S> {
         for tag in self.tags_of_item(item.id)? {
             fields.tag_labels.push(tag.label);
         }
+        if item.item_type == "Document" {
+            if let Some(record) =
+                self.load::<crate::documents::DocumentRecord>(coll::DOCUMENTS, &item.id.to_hex())?
+            {
+                fields.body_text.push(record.body.plain_text());
+            }
+        }
         if item.item_type == "File" {
             if let Some(record) = self.load::<crate::FileRecord>(coll::FILES, &item.id.to_hex())? {
                 if let Some(text) = record.extracted_text {

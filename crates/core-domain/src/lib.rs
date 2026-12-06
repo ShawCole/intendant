@@ -7,6 +7,7 @@
 //! and no storage-driver specifics.
 
 pub mod admin;
+pub mod documents;
 pub mod files;
 pub mod foundation;
 pub mod identity;
@@ -339,6 +340,9 @@ pub mod coll {
     pub const RECENT: &str = "recent_lists";
     pub const LAYOUTS: &str = "layouts";
     pub const RATE: &str = "rate_counters";
+    pub const DOCUMENTS: &str = "documents";
+    pub const DOC_VERSIONS: &str = "document_versions";
+    pub const DOC_COMMENTS: &str = "document_comments";
     pub const TASKS: &str = "tasks";
     pub const PROJECTS: &str = "projects";
     pub const DISCUSSION: &str = "discussion_comments";

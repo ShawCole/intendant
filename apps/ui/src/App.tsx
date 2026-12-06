@@ -367,6 +367,9 @@ function Shell({ session, theme, chooseTheme, onSignOut }: ShellProps) {
         <button className="nav" onClick={() => openSurface({ surface: "tasks" })}>
           Tasks
         </button>
+        <button className="nav" onClick={() => openSurface({ surface: "documents" })}>
+          Documents
+        </button>
         <button className="nav" onClick={() => openSurface({ surface: "search" })}>
           Search
         </button>
@@ -508,6 +511,8 @@ function PaneBody({
       return <FilesPane session={session} />;
     case "tasks":
       return <TasksPane session={session} />;
+    case "documents":
+      return <DocumentsPane session={session} />;
     case "search":
       return <SearchPane session={session} openSurface={openSurface} />;
     default:
@@ -708,6 +713,107 @@ function FilesPane({ session }: { session: Session }) {
           </li>
         ))}
       </ul>
+    </div>
+  );
+}
+
+
+function DocumentsPane({ session }: { session: Session }) {
+  const [documents, setDocuments] = useState<
+    { id: string; name: string; body_text: string }[]
+  >([]);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [draft, setDraft] = useState("");
+  const [comment, setComment] = useState("");
+  const [comments, setComments] = useState<{ id: string; text: string }[]>([]);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const load = async () => {
+    try {
+      const result = await api.documents(session);
+      setDocuments(result.documents);
+    } catch {
+      setNotice("Could not load documents.");
+    }
+  };
+  useEffect(() => {
+    void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const open = async (id: string) => {
+    const read = await api.getDocument(session, id);
+    setOpenId(id);
+    setDraft(read.document.body_text);
+    const list = await api.documentComments(session, id);
+    setComments(list.comments);
+  };
+
+  const create = async () => {
+    const created = await api.createDocument(session, "", "Untitled body");
+    await load();
+    await open(created.id);
+  };
+
+  const save = async () => {
+    if (!openId) return;
+    await api.editDocument(session, openId, draft);
+    await load();
+  };
+
+  const addComment = async () => {
+    if (!openId || !comment.trim()) return;
+    await api.addDocumentComment(session, openId, comment.trim());
+    setComment("");
+    const list = await api.documentComments(session, openId);
+    setComments(list.comments);
+  };
+
+  return (
+    <div className="surface">
+      <h2>Documents</h2>
+      {notice && <p className="notice">{notice}</p>}
+      <button className="nav" onClick={() => void create()}>
+        New document
+      </button>
+      <ul className="entries">
+        {documents.map((entry) => (
+          <li key={entry.id} className="entry">
+            <button className="nav" onClick={() => void open(entry.id)}>
+              <span>{entry.name || "(untitled)"}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {openId && (
+        <div>
+          <textarea
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            rows={12}
+            cols={60}
+          />
+          <button className="nav" onClick={() => void save()}>
+            Save body
+          </button>
+          <h3>Discussion</h3>
+          <ul className="entries">
+            {comments.map((c) => (
+              <li key={c.id} className="entry">
+                <span>{c.text}</span>
+              </li>
+            ))}
+          </ul>
+          <input
+            value={comment}
+            onChange={(e) => setComment(e.target.value)}
+            placeholder="Add a document-level comment"
+          />
+          <button className="nav" onClick={() => void addComment()}>
+            Comment
+          </button>
+        </div>
+      )}
     </div>
   );
 }

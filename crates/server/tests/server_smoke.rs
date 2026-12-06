@@ -280,3 +280,128 @@ fn http_tasks_projects_end_to_end() {
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["total"], 1);
 }
+
+// ---- WP11 (S13) HTTP surface ----
+
+#[test]
+fn http_documents_end_to_end() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let app = Arc::new(App {
+        domain: Domain::with_defaults(MemStore::new()),
+        dist: std::path::PathBuf::from("/nonexistent-dist"),
+    });
+    std::thread::spawn(move || {
+        let _ = serve_listener(app, listener);
+    });
+    let client = Client { port };
+    let (status, body) = client.call(
+        "POST",
+        "/api/auth/code",
+        None,
+        None,
+        Some(serde_json::json!({ "email": "owner@example.com" })),
+    );
+    assert_eq!(status, 200, "{body}");
+    let code = body["code"].as_str().unwrap().to_string();
+    let (status, body) = client.call(
+        "POST",
+        "/api/auth/redeem",
+        None,
+        None,
+        Some(serde_json::json!({ "email": "owner@example.com", "code": code })),
+    );
+    assert_eq!(status, 200, "{body}");
+    let token = body["access_token"].as_str().unwrap().to_string();
+    let (status, body) = client.call(
+        "POST",
+        "/api/workspaces",
+        Some(&token),
+        None,
+        Some(serde_json::json!({ "name": "Team" })),
+    );
+    assert_eq!(status, 200, "{body}");
+    let ws = body["id"].as_str().unwrap().to_string();
+
+    // Create + read a document.
+    let (status, body) = client.call(
+        "POST",
+        "/api/documents",
+        Some(&token),
+        Some(&ws),
+        Some(serde_json::json!({ "name": "Via HTTP", "body_text": "hello documents" })),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["name"], "Via HTTP");
+    let doc_id = body["id"].as_str().unwrap().to_string();
+    let (status, body) = client.call(
+        "GET",
+        &format!("/api/documents/{doc_id}"),
+        Some(&token),
+        Some(&ws),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["document"]["body_text"], "hello documents");
+
+    // Edit, comment at document level, history, export.
+    let (status, body) = client.call(
+        "POST",
+        &format!("/api/documents/{doc_id}/edit"),
+        Some(&token),
+        Some(&ws),
+        Some(serde_json::json!({ "body_text": "edited body" })),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["body_text"], "edited body");
+    let (status, body) = client.call(
+        "POST",
+        &format!("/api/documents/{doc_id}/comments"),
+        Some(&token),
+        Some(&ws),
+        Some(serde_json::json!({ "text": "a remark" })),
+    );
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = client.call(
+        "GET",
+        &format!("/api/documents/{doc_id}/comments"),
+        Some(&token),
+        Some(&ws),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["comments"][0]["text"], "a remark");
+    assert_eq!(body["comments"][0]["anchor"]["kind"], "document");
+    let (status, body) = client.call(
+        "GET",
+        &format!("/api/documents/{doc_id}/history"),
+        Some(&token),
+        Some(&ws),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["versions"].as_array().unwrap().len(), 1);
+    let (status, body) = client.call(
+        "GET",
+        &format!("/api/documents/{doc_id}/export"),
+        Some(&token),
+        Some(&ws),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["markdown"], "edited body");
+
+    // Fork + list.
+    let (status, body) = client.call(
+        "POST",
+        &format!("/api/documents/{doc_id}/fork"),
+        Some(&token),
+        Some(&ws),
+        Some(serde_json::json!({ "ordinal": 1 })),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["forked_from"]["version"], 1);
+    let (status, body) = client.call("GET", "/api/documents", Some(&token), Some(&ws), None);
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["documents"].as_array().unwrap().len(), 2);
+}
