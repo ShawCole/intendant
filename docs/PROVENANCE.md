@@ -7,7 +7,7 @@ clean-room functional specification.
 
 The specification was derived exclusively from public material (published
 product pages, public documentation, public changelogs and help material)
-and from observed behaviour of the reference product, Macro, exercised
+and from observed behaviour of the reference product, exercised
 through its own public interfaces on a locally run instance. No source code
 of the reference product was read, copied, or consulted at any point in
 producing the specification or this implementation, and no person who has
@@ -26,9 +26,9 @@ docs/limits-and-decisions-ledger.md. Equivalence is claimed only against
 that December 2026 specification snapshot, not against the reference
 product's continuing evolution.
 
-The reference product's name appears in this file and in attribution
-contexts only. It is not the name of this product, and no vendor name or
-mark is used in the product, its packages, or its interfaces.
+The reference product is not named anywhere in this repository. Its
+name is not the name of this product, and no vendor name or mark is
+used in the product, its packages, or its interfaces.
 
 ## Product name
 

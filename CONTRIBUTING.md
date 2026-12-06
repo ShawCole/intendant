@@ -14,7 +14,7 @@ functional specification (see docs/PROVENANCE.md). By signing off a
 contribution you also affirm:
 
 - Your contribution is **not derived from the source code of any reference
-  product** (including Macro and Twenty), in whole or in part, and does not
+  product**, in whole or in part, and does not
   reproduce its internal identifiers, comments, or prose.
 - You have not consulted the reference product's source code in producing
   the contribution. Behaviour is implemented from the specification, the

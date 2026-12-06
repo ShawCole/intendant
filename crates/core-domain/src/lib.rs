@@ -61,7 +61,7 @@ pub struct Config {
     pub invitation_creates_per_hour: u32,
     /// Re-authentication freshness window for destructive acts.
     pub reauth_window_millis: i64,
-    /// File content ceiling: twenty-five mebibytes by default.
+    /// File content ceiling: 25 mebibytes by default.
     pub file_ceiling_bytes: u64,
     /// Trash retention before purge (recorded default: thirty days).
     pub trash_retention_millis: i64,

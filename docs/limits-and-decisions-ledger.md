@@ -388,3 +388,24 @@ code lands, not retrospectively.
     carries neither the provisional codename nor the first
     chosen name. Earlier entries that use either stand as
     written, as the record of the path taken.
+60. **Reference-product names removed from all published text
+    (2026-12-05).** At the project owner's direction, the names of
+    the two reference products were removed from every file in
+    this repository — the provenance statement, the contributor
+    affirmations in CONTRIBUTING.md, and the standing rules of the
+    dependency audit — and replaced with generic references ("the
+    reference product", "a third-party project"). The substance
+    of every affected statement is unchanged: no code from either
+    reference product is or was present in the tree, and no
+    attribution obligation attached to either name. The naming
+    gate was strengthened in the same change: it now covers every
+    file with no exceptions, and it matches case-insensitively
+    (it previously exempted two files and, in effect, matched
+    only lowercase occurrences, which is how one occurrence in
+    the dependency audit survived it). Third-party crate names
+    recorded exactly in the audit and the lockfiles are
+    unaffected: a crate name carrying a generic term as one
+    component of a compound (the procedural-macro support crates,
+    for example) is that crate's own name, not a product
+    mention, and the gate's compound-aware matching keeps that
+    distinction explicit.

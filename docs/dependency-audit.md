@@ -10,8 +10,8 @@ Standing rules (project plan, Section 5):
 - The reference products' Enterprise/commercial-marked files are not open
   source and may never enter the tree.
 - The only reference-product code eligible to enter the tree is the
-  MIT-licensed component library, SDKs, and in-repo applications of the
-  Twenty project — and only with license notices preserved and an entry
+  MIT-licensed component library, SDKs, and in-repo applications of a
+  third-party project — and only with license notices preserved and an entry
   made here.
 - Any dependency whose license is copyleft (GPL/AGPL family), unclear, or
   missing is rejected at introduction.
