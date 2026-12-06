@@ -768,3 +768,138 @@ code lands, not retrospectively.
      own, before ranking and counting, so a Private Channel
      and its Messages are invisible to non-Participants in
      results and counts alike.
+116. **THE GRAFT AS BUILT (WP13, confirming entry 72).** Databases
+     are built on the runtime-metadata schema model of the
+     companion specification, composed with S15 behaviour exactly
+     as the M2 brief Section 3 WP13 frames it. Generator rules
+     G1, G3, G5, G6, G7, G9, G10 are in force in
+     `crates/core-domain/src/databases.rs`; G2 and G8 remain
+     adopted in principle with surfaces in M3/M4; G4 is realised
+     by the derivation at entry 117. The full S15 Section 11
+     matrix and the graft acceptance selections pass as
+     automated tests in `crates/core-domain/tests/wp13_databases.rs`.
+117. **Registry design.** Object Definitions and Field
+     Definitions are runtime records in dedicated store
+     collections (`db_objects`, `db_fields`, `db_records`,
+     `db_views`, `db_queries`). A Database's Object identifier
+     IS its Item identifier, and a Row's Record identifier IS
+     its Item identifier (item type "DatabaseRow", added to the
+     registry), so Rows are mentionable, linkable, searchable,
+     and triageable with no second identity (entry 68). G4
+     derivation, published here: definition names are the API
+     names — a Field's API name is its registry name, validated
+     lowercase-initial letters-and-digits, never a reserved word
+     (at least "type" and "workflow" are refused, per the
+     companion specification's published examples); an Object's
+     operation names derive from its singular and plural names
+     (the build stores singular as the Database name and plural
+     as the name plus "s" until a settings surface collects
+     both forms distinctly — recorded as an insufficiency, not
+     a silent choice). The System Fields (identifier, creation
+     time, last-update time, created-by, updated-by, position,
+     deletion marker) are carried on every Record and projected
+     as system Field Definitions on every Object; they are never
+     member-writable and never deletable.
+118. **Formula expression language (entry 69 realised).**
+     Hand-built, no new dependency: same-Row Field references
+     by API name, number/string/boolean literals, arithmetic
+     (+ - * /), comparison (= != > >= < <=), parentheses, and
+     the function set LEN, CONCAT, UPPER, LOWER, ABS, MIN, MAX,
+     COALESCE. Deterministic, no external calls. One engine
+     (`databases::eval_formula`) serves Formula Columns and is
+     the engine the S06 Formula Property surface consumes.
+     Recomputation is synchronous by construction: Formula
+     values are computed at read in dependency order and never
+     cached, so no reader can see a stale value. Cycles are
+     refused at definition (self-reference directly, and the
+     whole formula graph is cycle-checked on every Formula
+     creation). A Formula whose referenced Column is deleted
+     renders Broken: Cells unavailable, never zero, never stale.
+119. **Composition choices in force.** Deactivation preserves
+     (entry 73): interface-hidden, new interface values refused,
+     stored values and relation links kept, store/API writes
+     still land (entry 81, via the store write path). Deletion
+     of a Field destroys its values and puts dependent Views
+     (broken filter clauses, reported and ignored for
+     matching), Formulas (Broken), and Queries into
+     broken-reference states. Relation Pairs are atomic: a
+     forced failure on the second side leaves neither side.
+     On-Delete defaults to set null (entry 76); with no action,
+     the holding reference remains and renders broken (S15 rule
+     4). Uniqueness: the setting check counts values on deleted
+     Records (tombstones are retained internally for exactly
+     this check and for nothing else — they are never readable
+     or restorable, entry 70 stands); ordinary write
+     enforcement counts live Records only, the leg the
+     companion specification leaves open. Currency codes are
+     validated against the embedded ISO 4217 alphabetic list;
+     codes the companion observation found refused (including
+     XXX and BTC) are not in the list and are refused.
+120. **Deferred graft elements.** Morph Relations and Junction
+     Objects (entry 79) are not built. The application-sync
+     machinery is not built: definitions carry an optional
+     Universal Identifier and an owning-source marker
+     ("settings") from the start, so the M3+ application
+     surface is not a retrofit. G2 (generated documentation)
+     and G8 (event projection) surfaces land in M3/M4. The
+     generated surface's 200-Field default read set is not
+     reproduced: this build's read surface is the domain and
+     transport of this repository, whose Row reads always
+     carry the full live Field set; the default-set rule is
+     recorded here as a known non-equivalence with the
+     companion specification's generated API, to be revisited
+     if a generated-API surface is built in M3+.
+121. **WP11 activation (entry 96 remainder closed).** The
+     `EmbeddedTargetResolver` now resolves Database and
+     DatabaseView targets live through the registry: live rows
+     per read under the reader's standing, an inaccessible
+     rendering with nothing leaked for a reader without
+     standing, and unavailable for a deleted target. Saved
+     Query embedding rides the same trait. The WP11 pinning
+     test is replaced by live-data assertions (S13 test 3 /
+     S15 test 6).
+122. **Schema standing in M2 terms.** Schema changes (Database
+     creation, Field creation/rename/deactivation/deletion,
+     uniqueness, option changes, Label Identifier designation,
+     Database deletion) require the administration standing —
+     in M2's role terms, Admin or Owner. Reading the schema
+     follows the Object's own Item permissions; Row writes
+     require Editor on the Database Item; Row reads require
+     Viewer. Per-Field permission narrowing (G6) is projected
+     in the registry — every Field enters at the Object
+     baseline from creation — while enforcement in M2 is at
+     Object granularity; per-Field enforcement is M3 work,
+     recorded here rather than silently assumed.
+123. **Ceilings as built.** The 262,144-character ceiling
+     (entry 71) is enforced on Saved Query definition text and
+     Formula definition text. Floors verified by test: 2,000
+     Rows, 46 Columns in the floors test (41 required), 15
+     saved Views, a 262,043-character text Cell, and the
+     1,600-Field ceiling counting deleted Fields (entry 75),
+     refused as a validation error. Row positions are assigned
+     0, -1, -2, ... in creation order (descending steps, entry
+     80), so the default order is newest first; the default
+     View itself sorts by creation time per S15 Section 2.3.
+124. **Composite values.** The companion specification's
+     discovery amendment adopts part-merge update semantics;
+     in this build's typed domain a composite Cell value
+     (Currency, Links-style URL, structured JSON) is complete
+     by construction — an incomplete Currency value cannot be
+     expressed and an empty code is refused at create — so
+     part-merge has no partial value to merge at the domain
+     surface. Per-part addressing of composites is recorded
+     as M3 import-surface work, where the amendment's evidence
+     applies. Date Fields truncate a supplied date-time to
+     its calendar date in UTC (entry 78).
+125. **Conflicts found and resolved.** (a) S15's default-View
+     sort (creation time) versus the graft observation's
+     position order (newest first): both are kept — position
+     carries the newest-first record order, the default View
+     sorts by creation time as S15 specifies. (b) The graft
+     pass leaves permanent option removal open; entry 74's
+     refusal stands and is tested. (c) The observed original
+     silently cleared values when an option was removed; not
+     reproduced (entry 74). (d) S15 test 19's broken-filter
+     behaviour is implemented as: the clause is moved to the
+     View's broken-clause list at Field deletion, reported on
+     the View record, and ignored for matching.

@@ -210,6 +210,23 @@ export const api = {
     call<{ read_position: number }>(session, "POST", `/api/messaging/spaces/${spaceId}/read`),
   setSpacePreference: (session: Session, spaceId: string, preference: string) =>
     call(session, "POST", `/api/messaging/spaces/${spaceId}/preference`, { preference }),
+  createDatabase: (session: Session, name: string) =>
+    call<{ id: string; name: string }>(session, "POST", "/api/databases", {
+      name,
+      fields: [
+        { name: "name", label: "Name", type: "text" },
+        { name: "stage", label: "Stage", type: "select", options: [
+          { value: "Prospect", label: "Prospect" },
+          { value: "Demo", label: "Demo" },
+          { value: "Closed", label: "Closed" },
+        ] },
+        { name: "revenue", label: "Revenue", type: "number" },
+      ],
+    }),
+  getDatabase: (session: Session, id: string) =>
+    call<DatabaseView>(session, "GET", `/api/databases/${id}`),
+  addDatabaseRow: (session: Session, id: string, values: unknown[]) =>
+    call<DatabaseRowView>(session, "POST", `/api/databases/${id}/rows`, { values }),
   files: (session: Session) =>
     call<{ files: FileView[] }>(session, "GET", "/api/files"),
   uploadFile: (session: Session, name: string, contentType: string, contentBase64: string) =>
@@ -327,4 +344,24 @@ export interface MessageView {
   collapsed_count: number;
   inline_replies: MessageReplyView[];
   reactions: { symbol: string; count: number; mine: boolean }[];
+}
+
+export interface DatabaseFieldView {
+  id: string;
+  name: string;
+  label: string;
+  type: string;
+  system: boolean;
+}
+
+export interface DatabaseRowView {
+  id: string;
+  label: string;
+  values: Record<string, { type: string; value: unknown } | null>;
+}
+
+export interface DatabaseView {
+  database: { id: string; name: string; label_field_id: string };
+  fields: DatabaseFieldView[];
+  rows: DatabaseRowView[];
 }

@@ -7,6 +7,7 @@
 //! and no storage-driver specifics.
 
 pub mod admin;
+pub mod databases;
 pub mod documents;
 pub mod files;
 pub mod foundation;
@@ -357,6 +358,11 @@ pub mod coll {
     pub const TASK_HISTORY: &str = "task_history";
     pub const SAVED_VIEWS: &str = "saved_views";
     pub const CUSTOMER_ACCESS: &str = "customer_access";
+    pub const DB_OBJECTS: &str = "db_objects";
+    pub const DB_FIELDS: &str = "db_fields";
+    pub const DB_RECORDS: &str = "db_records";
+    pub const DB_VIEWS: &str = "db_views";
+    pub const DB_QUERIES: &str = "db_queries";
 }
 
 /// Rate-limit helper: counts actions in the current hour bucket for a

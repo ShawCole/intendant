@@ -7,6 +7,9 @@
 //! protocol exposes. Errors cross the wire in the protocol's
 //! shape ({class, message}) with the matching HTTP status.
 
+use intendant_core_domain::databases::{
+    CellValue, FieldSpec, FieldType, QuerySource, SelectOption, ViewKind, ViewScope,
+};
 use intendant_core_domain::documents::Placement;
 use intendant_core_domain::inbox::InboxView;
 use intendant_core_domain::messaging::{ChannelVisibility, NotificationPreference, SendMessage};
@@ -17,6 +20,114 @@ use intendant_core_domain::tasks::{
 use intendant_core_domain::{
     ActorContext, Classification, CollectionView, Domain, DomainError, Id, SearchQuery,
 };
+
+fn field_type_from_json(text: &str) -> Option<FieldType> {
+    Some(match text {
+        "text" => FieldType::Text,
+        "long_text" => FieldType::LongText,
+        "number" => FieldType::Number,
+        "checkbox" => FieldType::Checkbox,
+        "date" => FieldType::Date,
+        "date_time" => FieldType::DateTime,
+        "select" => FieldType::Select,
+        "multi_select" => FieldType::MultiSelect,
+        "currency" => FieldType::Currency,
+        "rating" => FieldType::Rating,
+        "url" => FieldType::Url,
+        "email" => FieldType::Email,
+        "phone" => FieldType::Phone,
+        "text_array" => FieldType::TextArray,
+        "json" => FieldType::Json,
+        "files" => FieldType::FilesRef,
+        "formula" => FieldType::Formula,
+        "relation" => FieldType::Relation,
+        _ => return None,
+    })
+}
+
+fn field_spec_from_json(body: &serde_json::Value) -> Result<FieldSpec, Response> {
+    let field_type = body["type"]
+        .as_str()
+        .and_then(field_type_from_json)
+        .ok_or_else(|| Response::error(400, "validation", "unknown field type"))?;
+    let mut spec = FieldSpec::new(
+        body["name"].as_str().unwrap_or(""),
+        body["label"].as_str().unwrap_or(""),
+        field_type,
+    );
+    if let Some(options) = body["options"].as_array() {
+        spec.options = options
+            .iter()
+            .map(|o| {
+                let value = o
+                    .get("value")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_else(|| o.as_str().unwrap_or(""))
+                    .to_string();
+                SelectOption {
+                    label: o
+                        .get("label")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or(&value)
+                        .to_string(),
+                    value,
+                    active: o.get("active").and_then(|v| v.as_bool()).unwrap_or(true),
+                }
+            })
+            .collect();
+    }
+    spec.searchable = body["searchable"].as_bool().unwrap_or(false);
+    spec.unique = body["unique"].as_bool().unwrap_or(false);
+    spec.formula = body["formula"].as_str().map(|f| f.to_string());
+    Ok(spec)
+}
+
+fn cell_from_json(body: &serde_json::Value) -> Result<Option<CellValue>, Response> {
+    if body.is_null() {
+        return Ok(None);
+    }
+    serde_json::from_value(body.clone())
+        .map(Some)
+        .map_err(|_| Response::error(400, "validation", "invalid cell value"))
+}
+
+fn row_view_json(view: &intendant_core_domain::databases::RowView) -> serde_json::Value {
+    serde_json::json!({
+        "id": view.record.id.to_hex(),
+        "label": view.label,
+        "values": view.values.iter().map(|(k, v)| (k.clone(), serde_json::to_value(v).unwrap_or(serde_json::Value::Null))).collect::<serde_json::Map<String, serde_json::Value>>(),
+        "relations": serde_json::to_value(&view.relations).unwrap_or(serde_json::Value::Null),
+        "broken_formulas": view.broken_formulas.iter().map(|f| f.to_hex()).collect::<Vec<_>>(),
+        "position": view.record.position,
+        "created_at": view.record.created_at,
+        "updated_at": view.record.updated_at,
+    })
+}
+
+fn database_json(object: &intendant_core_domain::databases::ObjectDefinition) -> serde_json::Value {
+    serde_json::json!({
+        "id": object.id.to_hex(),
+        "name": object.name,
+        "label_field_id": object.label_field_id.to_hex(),
+        "created_at": object.created_at,
+    })
+}
+
+fn field_json(field: &intendant_core_domain::databases::FieldDefinition) -> serde_json::Value {
+    serde_json::json!({
+        "id": field.id.to_hex(),
+        "name": field.name,
+        "label": field.label,
+        "type": format!("{:?}", field.field_type),
+        "options": field.options.iter().map(|o| serde_json::json!({
+            "value": o.value, "label": o.label, "active": o.active,
+        })).collect::<Vec<_>>(),
+        "searchable": field.searchable,
+        "unique": field.unique,
+        "state": format!("{:?}", field.state),
+        "system": field.system,
+    })
+}
 
 fn task_json(task: &intendant_core_domain::tasks::Task) -> serde_json::Value {
     serde_json::json!({
@@ -1284,6 +1395,203 @@ impl<S: Store + BlobStore> App<S> {
                     )
                     .map_err(domain_error)?;
                 ok(task_json(&task))
+            }
+            // ---- databases (S15, on the runtime-metadata schema model) ----
+            ("POST", ["api", "databases"]) => {
+                let ctx = self.ctx(req)?;
+                let body = req
+                    .json()
+                    .map_err(|(s, m)| Response::error(s, "validation", &m))?;
+                let mut specs = Vec::new();
+                if let Some(fields) = body["fields"].as_array() {
+                    for field in fields {
+                        specs.push(field_spec_from_json(field)?);
+                    }
+                }
+                let object = self
+                    .domain
+                    .create_database(&ctx, body["name"].as_str().unwrap_or("Database"), specs)
+                    .map_err(domain_error)?;
+                ok(database_json(&object))
+            }
+            ("GET", ["api", "databases", id]) => {
+                let ctx = self.ctx(req)?;
+                let object_id = parse_id(id)?;
+                let object = self
+                    .domain
+                    .db_object(object_id)
+                    .map_err(domain_error)?
+                    .filter(|o| !o.deleted)
+                    .ok_or_else(|| Response::error(404, "not_found", "database not found"))?;
+                let fields = self.domain.db_fields(object_id).map_err(domain_error)?;
+                let result = self
+                    .domain
+                    .evaluate_default_view(&ctx, object_id)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({
+                    "database": database_json(&object),
+                    "fields": fields.iter().map(field_json).collect::<Vec<_>>(),
+                    "rows": result.rows.iter().map(row_view_json).collect::<Vec<_>>(),
+                }))
+            }
+            ("POST", ["api", "databases", id, "fields"]) => {
+                let ctx = self.ctx(req)?;
+                let object_id = parse_id(id)?;
+                let body = req
+                    .json()
+                    .map_err(|(s, m)| Response::error(s, "validation", &m))?;
+                let field = self
+                    .domain
+                    .create_field(&ctx, object_id, field_spec_from_json(&body)?)
+                    .map_err(domain_error)?;
+                ok(field_json(&field))
+            }
+            ("POST", ["api", "databases", id, "rows"]) => {
+                let ctx = self.ctx(req)?;
+                let object_id = parse_id(id)?;
+                let body = req
+                    .json()
+                    .map_err(|(s, m)| Response::error(s, "validation", &m))?;
+                let mut values = Vec::new();
+                if let Some(entries) = body["values"].as_array() {
+                    for entry in entries {
+                        let field_id = parse_id(entry["field_id"].as_str().unwrap_or(""))?;
+                        if let Some(value) = cell_from_json(&entry["value"])? {
+                            values.push((field_id, value));
+                        }
+                    }
+                }
+                let record = self
+                    .domain
+                    .create_row(&ctx, object_id, values)
+                    .map_err(domain_error)?;
+                let view = self
+                    .domain
+                    .read_row(&ctx, record.id)
+                    .map_err(domain_error)?;
+                ok(row_view_json(&view))
+            }
+            ("POST", ["api", "databases", "rows", id, "cells"]) => {
+                let ctx = self.ctx(req)?;
+                let record_id = parse_id(id)?;
+                let body = req
+                    .json()
+                    .map_err(|(s, m)| Response::error(s, "validation", &m))?;
+                let field_id = parse_id(body["field_id"].as_str().unwrap_or(""))?;
+                let value = cell_from_json(&body["value"])?;
+                let record = self
+                    .domain
+                    .set_cell(&ctx, record_id, field_id, value)
+                    .map_err(domain_error)?;
+                let view = self
+                    .domain
+                    .read_row(&ctx, record.id)
+                    .map_err(domain_error)?;
+                ok(row_view_json(&view))
+            }
+            ("DELETE", ["api", "databases", "rows", id]) => {
+                let ctx = self.ctx(req)?;
+                let record_id = parse_id(id)?;
+                self.domain
+                    .delete_row(&ctx, record_id)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "deleted": true }))
+            }
+            ("POST", ["api", "databases", id, "views"]) => {
+                let ctx = self.ctx(req)?;
+                let object_id = parse_id(id)?;
+                let body = req
+                    .json()
+                    .map_err(|(s, m)| Response::error(s, "validation", &m))?;
+                let kind = match body["kind"].as_str().unwrap_or("table") {
+                    "board" => ViewKind::Board,
+                    "timeline" => ViewKind::Timeline,
+                    _ => ViewKind::Table,
+                };
+                let scope = match body["scope"].as_str().unwrap_or("team") {
+                    "personal" => ViewScope::Personal,
+                    _ => ViewScope::Team,
+                };
+                let group_field_id = match body["group_field_id"].as_str() {
+                    Some(text) => Some(parse_id(text)?),
+                    None => None,
+                };
+                let date_field_id = match body["date_field_id"].as_str() {
+                    Some(text) => Some(parse_id(text)?),
+                    None => None,
+                };
+                let view = self
+                    .domain
+                    .create_view(
+                        &ctx,
+                        object_id,
+                        body["name"].as_str().unwrap_or("View"),
+                        kind,
+                        scope,
+                        vec![],
+                        None,
+                        true,
+                        group_field_id,
+                        date_field_id,
+                        false,
+                    )
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({
+                    "id": view.id.to_hex(),
+                    "name": view.name,
+                    "kind": format!("{:?}", view.kind),
+                }))
+            }
+            ("GET", ["api", "databases", id, "views", vid]) => {
+                let ctx = self.ctx(req)?;
+                let _object_id = parse_id(id)?;
+                let view_id = parse_id(vid)?;
+                let result = self
+                    .domain
+                    .evaluate_view(&ctx, view_id)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({
+                    "rows": result.rows.iter().map(row_view_json).collect::<Vec<_>>(),
+                    "groups": result.groups.iter().map(|(g, ids)| serde_json::json!({
+                        "group": g,
+                        "row_ids": ids.iter().map(|i| i.to_hex()).collect::<Vec<_>>(),
+                    })).collect::<Vec<_>>(),
+                    "unscheduled": result.unscheduled.iter().map(|i| i.to_hex()).collect::<Vec<_>>(),
+                }))
+            }
+            ("POST", ["api", "database-queries"]) => {
+                let ctx = self.ctx(req)?;
+                let body = req
+                    .json()
+                    .map_err(|(s, m)| Response::error(s, "validation", &m))?;
+                let sources: Vec<QuerySource> = serde_json::from_value(body["sources"].clone())
+                    .map_err(|_| Response::error(400, "validation", "invalid query sources"))?;
+                let query = self
+                    .domain
+                    .create_saved_query(
+                        &ctx,
+                        body["name"].as_str().unwrap_or("Query"),
+                        body["definition_text"].as_str().unwrap_or(""),
+                        sources,
+                    )
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "id": query.id.to_hex(), "name": query.name }))
+            }
+            ("GET", ["api", "database-queries", id, "run"]) => {
+                let ctx = self.ctx(req)?;
+                let query_id = parse_id(id)?;
+                let result = self
+                    .domain
+                    .run_saved_query(&ctx, query_id)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({
+                    "sources": result.rows_by_source.iter().map(|(source, rows)| serde_json::json!({
+                        "source": source.to_hex(),
+                        "rows": rows.iter().map(row_view_json).collect::<Vec<_>>(),
+                    })).collect::<Vec<_>>(),
+                    "inaccessible_sources": result.inaccessible_sources.iter().map(|i| i.to_hex()).collect::<Vec<_>>(),
+                    "unavailable_sources": result.unavailable_sources.iter().map(|i| i.to_hex()).collect::<Vec<_>>(),
+                }))
             }
             // ---- layout ----
             ("GET", ["api", "layout"]) => {

@@ -7,6 +7,7 @@ import {
   loadSession,
   MessageReplyView,
   MessageView,
+  DatabaseView,
   PaneState,
   SpaceView,
   saveSession,
@@ -376,6 +377,9 @@ function Shell({ session, theme, chooseTheme, onSignOut }: ShellProps) {
         <button className="nav" onClick={() => openSurface({ surface: "messages" })}>
           Messages
         </button>
+        <button className="nav" onClick={() => openSurface({ surface: "databases" })}>
+          Databases
+        </button>
         <button className="nav" onClick={() => openSurface({ surface: "search" })}>
           Search
         </button>
@@ -521,6 +525,8 @@ function PaneBody({
       return <DocumentsPane session={session} />;
     case "messages":
       return <MessagesPane session={session} />;
+    case "databases":
+      return <DatabasesPane session={session} />;
     case "search":
       return <SearchPane session={session} openSurface={openSurface} />;
     default:
@@ -821,6 +827,107 @@ function DocumentsPane({ session }: { session: Session }) {
             Comment
           </button>
         </div>
+      )}
+    </div>
+  );
+}
+
+
+function DatabasesPane({ session }: { session: Session }) {
+  const [databaseId, setDatabaseId] = useState<string | null>(null);
+  const [data, setData] = useState<DatabaseView | null>(null);
+  const [name, setName] = useState("");
+  const [rowLabel, setRowLabel] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(
+    async (id: string) => {
+      try {
+        setData(await api.getDatabase(session, id));
+        setError(null);
+      } catch (e) {
+        setError(String(e));
+      }
+    },
+    [session],
+  );
+
+  const create = async () => {
+    if (!name.trim()) return;
+    try {
+      const created = await api.createDatabase(session, name.trim());
+      setDatabaseId(created.id);
+      await load(created.id);
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+
+  const addRow = async () => {
+    if (!databaseId || !data || !rowLabel.trim()) return;
+    const labelField = data.fields.find((f) => f.id === data.database.label_field_id);
+    if (!labelField) return;
+    try {
+      await api.addDatabaseRow(session, databaseId, [
+        { field_id: labelField.id, value: { type: "Text", value: rowLabel.trim() } },
+      ]);
+      setRowLabel("");
+      await load(databaseId);
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+
+  const columns = (data?.fields ?? []).filter((f) => !f.system);
+  return (
+    <div className="surface">
+      <h2>Databases</h2>
+      {error && <p className="error">{error}</p>}
+      {!data && (
+        <div className="row">
+          <input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="New database name"
+          />
+          <button className="nav" onClick={() => void create()}>
+            Create database
+          </button>
+        </div>
+      )}
+      {data && (
+        <>
+          <h3>{data.database.name}</h3>
+          <table>
+            <thead>
+              <tr>
+                {columns.map((f) => (
+                  <th key={f.id}>{f.label}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {data.rows.map((row) => (
+                <tr key={row.id}>
+                  {columns.map((f) => {
+                    const cell = row.values[f.id];
+                    return <td key={f.id}>{cell ? String(cell.value ?? "") : ""}</td>;
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div className="row">
+            <input
+              value={rowLabel}
+              onChange={(e) => setRowLabel(e.target.value)}
+              placeholder="New row label"
+            />
+            <button className="nav" onClick={() => void addRow()}>
+              Add row
+            </button>
+          </div>
+        </>
       )}
     </div>
   );

@@ -582,3 +582,169 @@ fn http_messaging_end_to_end() {
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["spaces"].as_array().unwrap().len(), 1);
 }
+
+// ---- WP13 (S15) HTTP surface ----
+
+#[test]
+fn http_databases_end_to_end() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let app = Arc::new(App {
+        domain: Domain::with_defaults(MemStore::new()),
+        dist: std::path::PathBuf::from("/nonexistent-dist"),
+    });
+    std::thread::spawn(move || {
+        let _ = serve_listener(app, listener);
+    });
+    let client = Client { port };
+    let (status, body) = client.call(
+        "POST",
+        "/api/auth/code",
+        None,
+        None,
+        Some(serde_json::json!({ "email": "owner@example.com" })),
+    );
+    assert_eq!(status, 200, "{body}");
+    let code = body["code"].as_str().unwrap().to_string();
+    let (status, body) = client.call(
+        "POST",
+        "/api/auth/redeem",
+        None,
+        None,
+        Some(serde_json::json!({ "email": "owner@example.com", "code": code })),
+    );
+    assert_eq!(status, 200, "{body}");
+    let token = body["access_token"].as_str().unwrap().to_string();
+    let (status, body) = client.call(
+        "POST",
+        "/api/workspaces",
+        Some(&token),
+        None,
+        Some(serde_json::json!({ "name": "Team" })),
+    );
+    assert_eq!(status, 200, "{body}");
+    let ws = body["id"].as_str().unwrap().to_string();
+
+    // Create a Database on the schema registry.
+    let (status, body) = client.call(
+        "POST",
+        "/api/databases",
+        Some(&token),
+        Some(&ws),
+        Some(serde_json::json!({
+            "name": "CRM",
+            "fields": [
+                { "name": "name", "label": "Name", "type": "text" },
+                { "name": "stage", "label": "Stage", "type": "select",
+                  "options": [{ "value": "Demo", "label": "Demo" }, { "value": "Closed", "label": "Closed" }] },
+                { "name": "revenue", "label": "Revenue", "type": "number" }
+            ]
+        })),
+    );
+    assert_eq!(status, 200, "{body}");
+    let db = body["id"].as_str().unwrap().to_string();
+
+    // Read it back: fields projected, no rows yet.
+    let (status, body) = client.call(
+        "GET",
+        &format!("/api/databases/{db}"),
+        Some(&token),
+        Some(&ws),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    let fields = body["fields"].as_array().unwrap();
+    let field_id = |label: &str| {
+        fields.iter().find(|f| f["label"] == label).unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let name_field = field_id("Name");
+    let stage_field = field_id("Stage");
+    let revenue_field = field_id("Revenue");
+    assert_eq!(body["rows"].as_array().unwrap().len(), 0);
+
+    // Add a Row; edit a Cell; read the Table back.
+    let (status, body) = client.call(
+        "POST",
+        &format!("/api/databases/{db}/rows"),
+        Some(&token),
+        Some(&ws),
+        Some(serde_json::json!({
+            "values": [
+                { "field_id": name_field, "value": { "type": "Text", "value": "Acme" } },
+                { "field_id": stage_field, "value": { "type": "Choice", "value": "Demo" } },
+                { "field_id": revenue_field, "value": { "type": "Number", "value": 42.0 } }
+            ]
+        })),
+    );
+    assert_eq!(status, 200, "{body}");
+    let row_id = body["id"].as_str().unwrap().to_string();
+    assert_eq!(body["label"], "Acme");
+    let (status, body) = client.call(
+        "POST",
+        &format!("/api/databases/rows/{row_id}/cells"),
+        Some(&token),
+        Some(&ws),
+        Some(serde_json::json!({
+            "field_id": revenue_field,
+            "value": { "type": "Number", "value": 100.0 }
+        })),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["values"][&revenue_field]["value"], 100.0);
+    // An invalid Cell value is refused over the wire.
+    let (status, _body) = client.call(
+        "POST",
+        &format!("/api/databases/rows/{row_id}/cells"),
+        Some(&token),
+        Some(&ws),
+        Some(serde_json::json!({
+            "field_id": revenue_field,
+            "value": { "type": "Text", "value": "not a number" }
+        })),
+    );
+    assert_eq!(status, 400);
+    // A saved query over the Database runs live.
+    let (status, body) = client.call(
+        "POST",
+        "/api/database-queries",
+        Some(&token),
+        Some(&ws),
+        Some(serde_json::json!({
+            "name": "All",
+            "definition_text": "all rows",
+            "sources": [{ "object_id": db, "filter": [] }]
+        })),
+    );
+    assert_eq!(status, 200, "{body}");
+    let query_id = body["id"].as_str().unwrap().to_string();
+    let (status, body) = client.call(
+        "GET",
+        &format!("/api/database-queries/{query_id}/run"),
+        Some(&token),
+        Some(&ws),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["sources"][0]["rows"].as_array().unwrap().len(), 1);
+    // Delete the Row: hard and immediate.
+    let (status, _body) = client.call(
+        "DELETE",
+        &format!("/api/databases/rows/{row_id}"),
+        Some(&token),
+        Some(&ws),
+        None,
+    );
+    assert_eq!(status, 200);
+    let (status, body) = client.call(
+        "GET",
+        &format!("/api/databases/{db}"),
+        Some(&token),
+        Some(&ws),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["rows"].as_array().unwrap().len(), 0);
+}

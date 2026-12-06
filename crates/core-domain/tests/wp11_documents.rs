@@ -2,13 +2,11 @@
 //! amended (observation amendments govern where they conflict with
 //! the pass), plus the M2 brief's WP11 selection.
 //!
-//! Held for WP13: S13 test 3 (Embedded Views of Databases) and the
-//! S15 test 6 activation. `test3_embedded_database_view_deferred_to_wp13`
-//! pins the current contract — a Database target resolves through
-//! the resolver interface to the unavailable-reference rendering
-//! and the Document opens normally — and WP13 replaces the
-//! resolution half of that test with live data assertions.
+//! S13 test 3 (Embedded Views of Databases) and the S15 test 6
+//! activation landed at WP13: `test3_embedded_database_view_live_at_wp13`
+//! asserts live data under the reader's standing.
 
+use intendant_core_domain::databases::{CellValue, FieldSpec, FieldType};
 use intendant_core_domain::documents::{
     CommentAnchor, CrdtDoc, EditOp, EmbeddedResolution, LocalReplica, Placement, RestoreOutcome,
     SyncOutcome,
@@ -249,19 +247,58 @@ fn test2_mentions_open_targets_and_backlinks_include_document() {
     }
 }
 
-// ------------------------------------------------------------ S13 test 3 (held for WP13)
+// ------------------------------------------------------------ S13 test 3 (activated at WP13)
 
 #[test]
-fn test3_embedded_database_view_deferred_to_wp13() {
-    // DEFERRED WITHIN THE MILESTONE (brief Section 3, WP11): the
-    // live-data half of S13 test 3 activates at WP13. What this
-    // package proves: a Database target is carried by the substrate,
-    // resolves through the resolver interface, and renders as an
-    // unavailable reference while the Document opens normally.
+fn test3_embedded_database_view_live_at_wp13() {
+    // S13 test 3 / S15 test 6, activated at WP13 (ledger entry
+    // 96): an Embedded View of a Database renders the target's
+    // CURRENT data at read, under the READER's standing, with
+    // live rows per read; a deleted target renders unavailable
+    // and the Document opens normally.
     let rig = rig();
-    let fake_db = rig
+    let db = rig
         .domain
-        .create_item(&rig.owner_ctx, "Database", "CRM")
+        .create_database(
+            &rig.owner_ctx,
+            "CRM",
+            vec![
+                FieldSpec::new("name", "Name", FieldType::Text),
+                FieldSpec::new("stage", "Stage", FieldType::Select).options(&["Demo", "Closed"]),
+            ],
+        )
+        .unwrap();
+    let fields = rig.domain.db_fields(db.id).unwrap();
+    let name_field = fields.iter().find(|f| f.name == "name").unwrap().id;
+    let stage_field = fields.iter().find(|f| f.name == "stage").unwrap().id;
+    let add_row = |label: &str| {
+        rig.domain
+            .create_row(
+                &rig.owner_ctx,
+                db.id,
+                vec![
+                    (name_field, CellValue::Text(label.to_string())),
+                    (stage_field, CellValue::Choice("Demo".to_string())),
+                ],
+            )
+            .unwrap()
+    };
+    add_row("Acme");
+    let view = rig
+        .domain
+        .create_view(
+            &rig.owner_ctx,
+            db.id,
+            "Pipeline",
+            intendant_core_domain::databases::ViewKind::Table,
+            intendant_core_domain::databases::ViewScope::Team,
+            vec![],
+            None,
+            true,
+            None,
+            None,
+            false,
+        )
         .unwrap();
     let body = RichText {
         blocks: vec![
@@ -270,8 +307,13 @@ fn test3_embedded_database_view_deferred_to_wp13() {
             },
             Block::EmbeddedView {
                 kind: EmbeddedTargetKind::Database,
-                target_id: fake_db.id,
+                target_id: db.id,
                 label: "CRM".to_string(),
+            },
+            Block::EmbeddedView {
+                kind: EmbeddedTargetKind::DatabaseView,
+                target_id: view.id,
+                label: "Pipeline".to_string(),
             },
         ],
     };
@@ -283,9 +325,64 @@ fn test3_embedded_database_view_deferred_to_wp13() {
         .domain
         .read_document(&rig.owner_ctx, created.id, &rig.domain)
         .unwrap();
-    assert_eq!(read.embedded.len(), 1);
+    assert_eq!(read.embedded.len(), 2);
+    assert!(
+        matches!(&read.embedded[0], EmbeddedResolution::Live { summary, .. } if summary == "CRM (1 rows)"),
+        "database embed is live: {:?}",
+        read.embedded[0]
+    );
+    assert!(
+        matches!(&read.embedded[1], EmbeddedResolution::Live { summary, .. } if summary == "Pipeline (1 rows)"),
+        "view embed is live: {:?}",
+        read.embedded[1]
+    );
+    // Live at read: a Row change shows with no edit to the Document.
+    add_row("Beta");
+    let read = rig
+        .domain
+        .read_document(&rig.owner_ctx, created.id, &rig.domain)
+        .unwrap();
+    assert!(
+        matches!(&read.embedded[0], EmbeddedResolution::Live { summary, .. } if summary == "CRM (2 rows)"),
+        "live rows per read: {:?}",
+        read.embedded[0]
+    );
+    // Under the reader's standing: a Member who can open the
+    // Document but not the Database sees an inaccessible
+    // reference, with nothing revealed.
+    let (member_user, member_ctx) = add_member(&rig, "reader@example.com", "Reader");
+    rig.domain
+        .grant_access(
+            &rig.owner_ctx,
+            created.id,
+            member_user.id,
+            AccessLevel::Viewer,
+        )
+        .unwrap();
+    let read = rig
+        .domain
+        .read_document(&member_ctx, created.id, &rig.domain)
+        .unwrap();
     assert!(matches!(
         read.embedded[0],
+        EmbeddedResolution::Inaccessible { .. }
+    ));
+    assert!(matches!(
+        read.embedded[1],
+        EmbeddedResolution::Inaccessible { .. }
+    ));
+    // A deleted target renders unavailable; the Document opens.
+    rig.domain.delete_database(&rig.owner_ctx, db.id).unwrap();
+    let read = rig
+        .domain
+        .read_document(&rig.owner_ctx, created.id, &rig.domain)
+        .unwrap();
+    assert!(matches!(
+        read.embedded[0],
+        EmbeddedResolution::Unavailable { .. }
+    ));
+    assert!(matches!(
+        read.embedded[1],
         EmbeddedResolution::Unavailable { .. }
     ));
 }

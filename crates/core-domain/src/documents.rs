@@ -558,10 +558,10 @@ impl<S: Store> EmbeddedTargetResolver for Domain<S> {
     ) -> DomainResult<EmbeddedResolution> {
         match kind {
             EmbeddedKind::Database | EmbeddedKind::DatabaseView => {
-                // Deferred to WP13: database targets resolve through
-                // this same interface once the database surface
-                // exists. Until then they render unavailable.
-                Ok(EmbeddedResolution::Unavailable { target_id, kind })
+                // Activated at WP13 (ledger entry 96): database
+                // targets resolve live under the reader's standing
+                // through the database registry.
+                self.resolve_database_embed(reader, kind, target_id)
             }
             EmbeddedKind::SavedView => {
                 let views = self.list_saved_views(reader)?;
