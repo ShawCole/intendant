@@ -484,7 +484,7 @@ impl<S: Store + BlobStore> Domain<S> {
                 sync_partial,
             });
         }
-        out.sort_by(|a, b| b.thread.last_activity_at.cmp(&a.thread.last_activity_at));
+        out.sort_by_key(|view| std::cmp::Reverse(view.thread.last_activity_at));
         Ok(out)
     }
 

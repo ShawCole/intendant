@@ -983,3 +983,16 @@ code lands, not retrospectively.
      layer now exists (entry 130); at the Conservative default,
      S05 test 23 and S10 test 23 pass as written. The exception
      is closed, not carried.
+140. **Dual-toolchain gate mechanics (process).** The first M3
+     push failed CI in 13 seconds: stable clippy's
+     unnecessary_sort_by on two descending sorts in the new
+     code — the same failure class as entry 94. The local
+     "stable" run that was supposed to catch it had silently
+     used the older toolchain throughout, because check.sh
+     prepends /home/friday/bin to PATH. Standing procedure, amended:
+     the second-toolchain gate runs the second toolchain's
+     binaries directly (explicit PATH without /home/friday/bin), and
+     check.sh's own PATH line is never taken as evidence of
+     which toolchain ran. The two sorts were fixed with the
+     lint's own suggestion (sort_by_key with Reverse); no
+     behaviour changed.

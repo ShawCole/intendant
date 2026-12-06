@@ -689,7 +689,7 @@ impl<S: Store> Domain<S> {
                 target_title: item.title.clone(),
             });
         }
-        out.sort_by(|a, b| b.at.cmp(&a.at));
+        out.sort_by_key(|entry| std::cmp::Reverse(entry.at));
         Ok(out)
     }
 
