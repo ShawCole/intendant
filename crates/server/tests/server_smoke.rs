@@ -963,3 +963,105 @@ fn http_m3_calendar_booking_end_to_end() {
     // the booking still stands.
     assert!(body["booking"]["association_flag"].is_string());
 }
+
+// ---- WP17 (S16) HTTP surface ----
+
+#[test]
+fn http_m3_crm_end_to_end() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let app = Arc::new(App {
+        domain: Domain::with_defaults(MemStore::new()),
+        dist: std::path::PathBuf::from("/nonexistent-dist"),
+        provider: Default::default(),
+    });
+    std::thread::spawn(move || {
+        let _ = serve_listener(app, listener);
+    });
+    let client = Client { port };
+    let (status, body) = client.call(
+        "POST",
+        "/api/auth/code",
+        None,
+        None,
+        Some(serde_json::json!({ "email": "owner@example.com" })),
+    );
+    assert_eq!(status, 200, "{body}");
+    let code = body["code"].as_str().unwrap().to_string();
+    let (status, body) = client.call(
+        "POST",
+        "/api/auth/redeem",
+        None,
+        None,
+        Some(serde_json::json!({ "email": "owner@example.com", "code": code })),
+    );
+    assert_eq!(status, 200, "{body}");
+    let token = body["access_token"].as_str().unwrap().to_string();
+    let (status, body) = client.call(
+        "POST",
+        "/api/workspaces",
+        Some(&token),
+        None,
+        Some(serde_json::json!({ "name": "Team" })),
+    );
+    assert_eq!(status, 200, "{body}");
+    let ws = body["id"].as_str().unwrap().to_string();
+    let (status, body) = client.call("POST", "/api/crm/setup", Some(&token), Some(&ws), None);
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = client.call(
+        "POST",
+        "/api/crm/companies",
+        Some(&token),
+        Some(&ws),
+        Some(serde_json::json!({ "name": "Acme", "domain": "acme.com" })),
+    );
+    assert_eq!(status, 200, "{body}");
+    let company_id = body["company"]["id"].as_str().unwrap().to_string();
+    let (status, body) = client.call(
+        "POST",
+        &format!("/api/crm/companies/{company_id}/stage"),
+        Some(&token),
+        Some(&ws),
+        Some(serde_json::json!({ "stage": "Customer" })),
+    );
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = client.call(
+        "GET",
+        &format!("/api/crm/companies/{company_id}"),
+        Some(&token),
+        Some(&ws),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["stage_label"], "Customer");
+    let (status, body) = client.call(
+        "POST",
+        "/api/crm/pipelines",
+        Some(&token),
+        Some(&ws),
+        Some(serde_json::json!({ "name": "Sales", "stages": ["New", "Won"] })),
+    );
+    assert_eq!(status, 200, "{body}");
+    let pipeline_id = body["pipeline"]["id"].as_str().unwrap().to_string();
+    let (status, body) = client.call(
+        "POST",
+        "/api/crm/opportunities",
+        Some(&token),
+        Some(&ws),
+        Some(serde_json::json!({
+            "name": "Deal", "pipeline_id": pipeline_id, "stage_id": "stage-1",
+            "value_micros": 5000000000_i64, "currency": "USD",
+            "company_id": company_id
+        })),
+    );
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = client.call(
+        "GET",
+        &format!("/api/crm/pipelines/{pipeline_id}/board"),
+        Some(&token),
+        Some(&ws),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["board"][0]["records"].as_array().unwrap().len(), 1);
+}

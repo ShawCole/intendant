@@ -77,6 +77,11 @@ pub struct CrmPipeline {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StageHistoryEntry {
     pub id: crate::Id,
+    /// Monotonic within the workspace (the domain sequence), so
+    /// history reads in the order the moves happened even when
+    /// several share a timestamp.
+    #[serde(default)]
+    pub seq: u64,
     pub workspace_id: crate::Id,
     pub opportunity_id: crate::Id,
     pub from_stage: Option<String>,
@@ -1024,6 +1029,7 @@ impl<S: Store> Domain<S> {
     ) -> DomainResult<()> {
         let entry = StageHistoryEntry {
             id: self.new_id(),
+            seq: self.next_seq("crm-history")?,
             workspace_id: ctx.workspace_id,
             opportunity_id,
             from_stage,
@@ -1048,7 +1054,7 @@ impl<S: Store> Domain<S> {
             .into_iter()
             .filter(|e| e.workspace_id == ctx.workspace_id && e.opportunity_id == opportunity_id)
             .collect();
-        out.sort_by_key(|e| e.at);
+        out.sort_by_key(|e| e.seq);
         Ok(out)
     }
 

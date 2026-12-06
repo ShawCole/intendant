@@ -1832,6 +1832,211 @@ impl<S: Store + BlobStore> App<S> {
             }
             // ---- mail (WP15) ----
 
+            // ---- CRM (WP17) ----
+            ("POST", ["api", "crm", "setup"]) => {
+                let ctx = self.ctx(req)?;
+                let setup = self.domain.ensure_crm(&ctx).map_err(domain_error)?;
+                ok(serde_json::json!({
+                    "companies_object_id": setup.companies_object_id.to_hex(),
+                    "contacts_object_id": setup.contacts_object_id.to_hex(),
+                    "opportunities_object_id": setup.opportunities_object_id.to_hex(),
+                    "auto_create_enabled": setup.auto_create_enabled,
+                }))
+            }
+            ("POST", ["api", "crm", "auto-create"]) => {
+                let ctx = self.ctx(req)?;
+                let body = body(req)?;
+                let setup = self
+                    .domain
+                    .set_crm_auto_create(&ctx, body["enabled"].as_bool().unwrap_or(false))
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "auto_create_enabled": setup.auto_create_enabled }))
+            }
+            ("GET", ["api", "crm", "companies"]) => {
+                let ctx = self.ctx(req)?;
+                let companies = self.domain.list_companies(&ctx).map_err(domain_error)?;
+                ok(serde_json::json!({ "companies": companies }))
+            }
+            ("POST", ["api", "crm", "companies"]) => {
+                let ctx = self.ctx(req)?;
+                let body = body(req)?;
+                let company = self
+                    .domain
+                    .create_company(
+                        &ctx,
+                        body["name"].as_str().unwrap_or(""),
+                        body["domain"].as_str().unwrap_or(""),
+                    )
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "company": company }))
+            }
+            ("POST", ["api", "crm", "companies", _id, "stage"]) => {
+                let ctx = self.ctx(req)?;
+                let body = body(req)?;
+                let company = self
+                    .domain
+                    .set_company_stage(&ctx, id_at(3)?, body["stage"].as_str())
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "company": company }))
+            }
+            ("GET", ["api", "crm", "companies", _id]) => {
+                let ctx = self.ctx(req)?;
+                let view = self
+                    .domain
+                    .company_view(&ctx, id_at(3)?)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({
+                    "record": view.record,
+                    "stage_label": view.stage_label,
+                    "last_interaction": view.last_interaction,
+                }))
+            }
+            ("GET", ["api", "crm", "contacts"]) => {
+                let ctx = self.ctx(req)?;
+                let contacts = self.domain.list_contacts(&ctx).map_err(domain_error)?;
+                ok(serde_json::json!({ "contacts": contacts }))
+            }
+            ("POST", ["api", "crm", "contacts"]) => {
+                let ctx = self.ctx(req)?;
+                let body = body(req)?;
+                let emails: Vec<String> = body["emails"]
+                    .as_array()
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let contact = self
+                    .domain
+                    .create_contact(
+                        &ctx,
+                        body["name"].as_str().unwrap_or(""),
+                        emails,
+                        body["company_id"].as_str().and_then(Id::parse),
+                    )
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "contact": contact }))
+            }
+            ("GET", ["api", "crm", "records", _id, "timeline"]) => {
+                let ctx = self.ctx(req)?;
+                let timeline = self
+                    .domain
+                    .crm_timeline(&ctx, id_at(3)?)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "timeline": timeline }))
+            }
+            ("POST", ["api", "crm", "associations"]) => {
+                let ctx = self.ctx(req)?;
+                let body = body(req)?;
+                let record_id = body["record_id"]
+                    .as_str()
+                    .and_then(Id::parse)
+                    .ok_or_else(|| Response::error(400, "validation", "record_id is required"))?;
+                let target_id = body["target_item_id"]
+                    .as_str()
+                    .and_then(Id::parse)
+                    .ok_or_else(|| {
+                        Response::error(400, "validation", "target_item_id is required")
+                    })?;
+                let row = self
+                    .domain
+                    .crm_associate(
+                        &ctx,
+                        record_id,
+                        target_id,
+                        body["target_kind"].as_str().unwrap_or("Item"),
+                        body["source"].as_str().unwrap_or("manual"),
+                    )
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "association": row }))
+            }
+            ("POST", ["api", "crm", "associations", _id, "dissociate"]) => {
+                let ctx = self.ctx(req)?;
+                let row = self
+                    .domain
+                    .crm_dissociate(&ctx, id_at(3)?)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "association": row }))
+            }
+            ("POST", ["api", "crm", "pipelines"]) => {
+                let ctx = self.ctx(req)?;
+                let body = body(req)?;
+                let stages: Vec<String> = body["stages"]
+                    .as_array()
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let pipeline = self
+                    .domain
+                    .create_pipeline(&ctx, body["name"].as_str().unwrap_or("Pipeline"), stages)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "pipeline": pipeline }))
+            }
+            ("GET", ["api", "crm", "pipelines", _id, "board"]) => {
+                let ctx = self.ctx(req)?;
+                let board = self
+                    .domain
+                    .pipeline_board(&ctx, id_at(3)?)
+                    .map_err(domain_error)?;
+                let board: Vec<serde_json::Value> = board
+                    .into_iter()
+                    .map(|(stage, records)| {
+                        serde_json::json!({ "stage": stage, "records": records })
+                    })
+                    .collect();
+                ok(serde_json::json!({ "board": board }))
+            }
+            ("POST", ["api", "crm", "opportunities"]) => {
+                let ctx = self.ctx(req)?;
+                let body = body(req)?;
+                let pipeline_id = body["pipeline_id"]
+                    .as_str()
+                    .and_then(Id::parse)
+                    .ok_or_else(|| Response::error(400, "validation", "pipeline_id is required"))?;
+                let opportunity = self
+                    .domain
+                    .create_opportunity(
+                        &ctx,
+                        body["name"].as_str().unwrap_or("Opportunity"),
+                        pipeline_id,
+                        body["stage_id"].as_str().unwrap_or(""),
+                        body["value_micros"].as_i64().unwrap_or(0),
+                        body["currency"].as_str().unwrap_or("USD"),
+                        body["company_id"].as_str().and_then(Id::parse),
+                        body["contact_id"].as_str().and_then(Id::parse),
+                    )
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "opportunity": opportunity }))
+            }
+            ("POST", ["api", "crm", "opportunities", _id, "move"]) => {
+                let ctx = self.ctx(req)?;
+                let body = body(req)?;
+                let opportunity = self
+                    .domain
+                    .move_opportunity(&ctx, id_at(3)?, body["stage_id"].as_str().unwrap_or(""))
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "opportunity": opportunity }))
+            }
+            ("GET", ["api", "crm", "enrichment-queue"]) => {
+                let ctx = self.ctx(req)?;
+                let queue = self
+                    .domain
+                    .enrichment_review_queue(&ctx)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "offers": queue }))
+            }
+            ("POST", ["api", "crm", "enrichment", _id, "apply"]) => {
+                let ctx = self.ctx(req)?;
+                let offer = self
+                    .domain
+                    .apply_enrichment_offer(&ctx, id_at(3)?)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "offer": offer }))
+            }
             // ---- calendar + booking (WP16) ----
             ("GET", ["api", "calendar", "events"]) => {
                 let ctx = self.ctx(req)?;

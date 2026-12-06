@@ -1009,3 +1009,28 @@ code lands, not retrospectively.
      but full named-zone DST rule rendering awaits a time-zone
      database dependency, which this milestone does not take.
      Stated plainly rather than simulated.
+132. **Duplicate-address matching rule (S16 required the
+     rebuild to state it).** When several Contacts hold the same
+     address, automatic matching takes the first by creation
+     time, then by identifier, and the full holder list is
+     always retrievable so the ambiguity is surfaced on both
+     records rather than hidden.
+133. **CRM record access basis.** Team Sharing: every Member
+     of the Workspace can read and edit Companies, Contacts, and
+     Opportunities; Guests have no standing. The pass reports
+     this basis without establishing it; it is adopted because
+     the milestone needs a rule and the pass names this one. A
+     per-record restriction layer is not built in M3.
+141. **Morph Relations and Junction Objects (the graft'
+     deferral, built for the CRM attachment model).** A Morph
+     Relation is a Relation Field whose value may reference
+     Records of more than one Object type; validation checks the
+     referenced Record's Object against the target set. A
+     Junction Object is an ordinary registry Object whose two
+     Relation Pairs carry a many-to-many link and which carries
+     its own Fields. The CRM Associations Object is the first
+     Junction Object: its record side is a Morph Relation over
+     Companies and Contacts (extended to Threads, Events, Tasks,
+     and Documents by target kind), and association source and
+     suppression state live on the Junction Record, which is
+     what makes suppression durable across re-sync.

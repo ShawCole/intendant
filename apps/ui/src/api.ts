@@ -319,6 +319,48 @@ export const api = {
     call<{ link: BookingLinkView }>(session, "POST", `/api/booking/links/${linkId}/pause`, {
       paused,
     }),
+
+  // ---- M3: CRM ----
+  crmSetup: (session: Session) => call<Record<string, unknown>>(session, "POST", "/api/crm/setup"),
+  crmCompanies: (session: Session) =>
+    call<{ companies: CrmRecordView[] }>(session, "GET", "/api/crm/companies"),
+  crmCreateCompany: (session: Session, name: string, domain: string) =>
+    call<{ company: CrmRecordView }>(session, "POST", "/api/crm/companies", { name, domain }),
+  crmSetStage: (session: Session, companyId: string, stage: string | null) =>
+    call<{ company: CrmRecordView }>(session, "POST", `/api/crm/companies/${companyId}/stage`, {
+      stage,
+    }),
+  crmContacts: (session: Session) =>
+    call<{ contacts: CrmRecordView[] }>(session, "GET", "/api/crm/contacts"),
+  crmCreateContact: (session: Session, name: string, emails: string[], companyId?: string) =>
+    call<{ contact: CrmRecordView }>(session, "POST", "/api/crm/contacts", {
+      name,
+      emails,
+      company_id: companyId,
+    }),
+  crmTimeline: (session: Session, recordId: string) =>
+    call<{ timeline: { target_item_id: string; target_kind: string; source: string; at: number }[] }>(
+      session,
+      "GET",
+      `/api/crm/records/${recordId}/timeline`,
+    ),
+  crmCreatePipeline: (session: Session, name: string, stages: string[]) =>
+    call<{ pipeline: { id: string; name: string; stages: PipelineStageView[] } }>(
+      session,
+      "POST",
+      "/api/crm/pipelines",
+      { name, stages },
+    ),
+  crmBoard: (session: Session, pipelineId: string) =>
+    call<{ board: { stage: PipelineStageView; records: CrmRecordView[] }[] }>(
+      session,
+      "GET",
+      `/api/crm/pipelines/${pipelineId}/board`,
+    ),
+  crmEnrichmentQueue: (session: Session) =>
+    call<{ offers: EnrichmentOfferView[] }>(session, "GET", "/api/crm/enrichment-queue"),
+  crmApplyEnrichment: (session: Session, offerId: string) =>
+    call<{ offer: EnrichmentOfferView }>(session, "POST", `/api/crm/enrichment/${offerId}/apply`),
 };
 
 export interface ProviderConnectionView {
@@ -402,6 +444,25 @@ export interface BookingOutcomeView {
   event: CalendarEventView;
   contact_item_id: string | null;
   association_flag: string | null;
+}
+
+
+export interface CrmRecordView {
+  id: string;
+  cells: Record<string, unknown>;
+}
+
+export interface PipelineStageView {
+  id: string;
+  label: string;
+}
+
+export interface EnrichmentOfferView {
+  id: string;
+  record_id: string;
+  field_name: string;
+  source: string;
+  status: string;
 }
 
 export interface FileView {

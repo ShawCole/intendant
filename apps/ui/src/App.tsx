@@ -9,6 +9,8 @@ import {
   MessageView,
   BookingLinkView,
   CalendarEventView,
+  CrmRecordView,
+  EnrichmentOfferView,
   DatabaseView,
   MailDraftView,
   MailMessageView,
@@ -1843,8 +1845,192 @@ function CalendarPane({ session }: { session: Session }) {
   );
 }
 
+const STAGES = ["Lead", "Demo", "Customer", "Churned"];
+
+function recordText(record: CrmRecordView, keys: string[]): string {
+  for (const key of keys) {
+    const value = record.cells[key];
+    if (typeof value === "string" && value) return value;
+    if (Array.isArray(value) && value.length > 0) return value.join(", ");
+  }
+  return "";
+}
+
 function CrmPane({ session }: { session: Session }) {
-  return <M3PendingPane session={session} title="CRM" />;
+  const [companies, setCompanies] = useState<CrmRecordView[]>([]);
+  const [contacts, setContacts] = useState<CrmRecordView[]>([]);
+  const [offers, setOffers] = useState<EnrichmentOfferView[]>([]);
+  const [board, setBoard] = useState<{ stage: { id: string; label: string }; records: CrmRecordView[] }[]>([]);
+  const [timeline, setTimeline] = useState<{ target_kind: string; source: string; at: number }[]>([]);
+  const [companyName, setCompanyName] = useState("");
+  const [companyDomain, setCompanyDomain] = useState("");
+  const [contactName, setContactName] = useState("");
+  const [contactEmail, setContactEmail] = useState("");
+  const [pipelineId, setPipelineId] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const [c, k, q] = await Promise.all([
+        api.crmCompanies(session),
+        api.crmContacts(session),
+        api.crmEnrichmentQueue(session),
+      ]);
+      setCompanies(c.companies);
+      setContacts(k.contacts);
+      setOffers(q.offers);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "failed");
+    }
+  }, [session]);
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const act = async (fn: () => Promise<unknown>) => {
+    try {
+      await fn();
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "failed");
+    }
+  };
+
+  return (
+    <div className="surface">
+      {error && <p className="error">{error}</p>}
+      <h3>CRM</h3>
+      <div className="composer">
+        <button onClick={() => act(() => api.crmSetup(session))}>Set up CRM objects</button>
+        <button
+          onClick={() =>
+            act(async () => {
+              const result = await api.crmCreatePipeline(session, "Sales", [
+                "New",
+                "Qualified",
+                "Won",
+              ]);
+              setPipelineId(result.pipeline.id);
+            })
+          }
+        >
+          Create Sales pipeline
+        </button>
+        <button
+          disabled={!pipelineId}
+          onClick={() =>
+            act(async () => {
+              const result = await api.crmBoard(session, pipelineId);
+              setBoard(result.board);
+            })
+          }
+        >
+          Show board
+        </button>
+      </div>
+      <h4>Companies</h4>
+      <ul className="entries">
+        {companies.map((company) => (
+          <li key={company.id} className="entry">
+            <div className="entry-main">
+              <span>{recordText(company, ["name"]) || recordText(company, ["domain"])}</span>
+              <span className="muted">{recordText(company, ["domain"])}</span>
+            </div>
+            <select
+              defaultValue=""
+              onChange={(e) =>
+                act(() =>
+                  api.crmSetStage(session, company.id, e.target.value === "" ? null : e.target.value),
+                )
+              }
+            >
+              <option value="">No stage</option>
+              {STAGES.map((stage) => (
+                <option key={stage} value={stage}>
+                  {stage}
+                </option>
+              ))}
+            </select>
+            <button
+              onClick={() =>
+                act(async () => {
+                  const result = await api.crmTimeline(session, company.id);
+                  setTimeline(result.timeline);
+                })
+              }
+            >
+              Timeline
+            </button>
+          </li>
+        ))}
+      </ul>
+      <div className="composer">
+        <input placeholder="company name" value={companyName} onChange={(e) => setCompanyName(e.target.value)} />
+        <input placeholder="domain" value={companyDomain} onChange={(e) => setCompanyDomain(e.target.value)} />
+        <button onClick={() => act(() => api.crmCreateCompany(session, companyName, companyDomain))}>
+          Add company
+        </button>
+      </div>
+      <h4>Contacts</h4>
+      <ul className="entries">
+        {contacts.map((contact) => (
+          <li key={contact.id} className="entry">
+            <div className="entry-main">
+              <span>{recordText(contact, ["name"]) || recordText(contact, ["emails"])}</span>
+              <span className="muted">{recordText(contact, ["emails"])}</span>
+            </div>
+          </li>
+        ))}
+      </ul>
+      <div className="composer">
+        <input placeholder="contact name" value={contactName} onChange={(e) => setContactName(e.target.value)} />
+        <input placeholder="email" value={contactEmail} onChange={(e) => setContactEmail(e.target.value)} />
+        <button
+          onClick={() =>
+            act(() => api.crmCreateContact(session, contactName, contactEmail ? [contactEmail] : []))
+          }
+        >
+          Add contact
+        </button>
+      </div>
+      {board.length > 0 && (
+        <>
+          <h4>Pipeline board</h4>
+          {board.map((group) => (
+            <p key={group.stage.id} className="muted">
+              {group.stage.label}: {group.records.length} opportunit
+              {group.records.length === 1 ? "y" : "ies"}
+            </p>
+          ))}
+        </>
+      )}
+      {timeline.length > 0 && (
+        <>
+          <h4>Timeline</h4>
+          {timeline.map((entry, i) => (
+            <p key={i} className="muted">
+              {entry.target_kind} · {entry.source} · {new Date(entry.at).toISOString()}
+            </p>
+          ))}
+        </>
+      )}
+      {offers.length > 0 && (
+        <>
+          <h4>Enrichment review queue</h4>
+          {offers.map((offer) => (
+            <div key={offer.id} className="entry">
+              <span className="muted">
+                {offer.field_name} from {offer.source}
+              </span>
+              <button onClick={() => act(() => api.crmApplyEnrichment(session, offer.id))}>
+                Accept value
+              </button>
+            </div>
+          ))}
+        </>
+      )}
+    </div>
+  );
 }
 
 function ImportsPane({ session }: { session: Session }) {
