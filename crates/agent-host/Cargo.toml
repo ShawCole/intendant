@@ -3,9 +3,11 @@ name = "intendant-agent-host"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "In-product agent execution host for the intendant workspace product (M4). Contract-only placeholder in M1; depends on the protocol crate only."
+description = "In-product agent execution host for the intendant workspace product (M4). Agent execution host: the runner contract and its simulated implementation; depends on the protocol crate only."
 
 [dependencies]
 intendant-core-protocol = { path = "../core-protocol" }
 
 serde = { version = "1", features = ["derive"] }
+
+serde_json = "1"

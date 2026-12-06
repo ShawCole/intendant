@@ -1092,3 +1092,33 @@ code lands, not retrospectively.
      surface's provider port (the domain holds no provider), so
      the protocol arm reports that boundary rather than inventing
      a transport.
+148. **The simulated runner boundary (M4).** Agent execution is
+     built against a Runner contract in the agent-host crate;
+     the shipped runner is simulated and derives a session's
+     plan deterministically from the invoker's instruction by
+     declared templates (one DO line per call). No live model
+     wire exists in this build, no credential for one was
+     invented, and session records carry the runner as
+     provenance ("simulated"), never as identity.
+149. **Gates are enforced in the domain, before dispatch.** The
+     six S20 4.4 classes are classified in the domain from the
+     planned call; a gated call becomes an Approval Request and
+     the session waits. Decline ends the action and the same
+     action may not be re-asked in that session. Approval
+     Requests live one hour (recorded default). A session's
+     plan is fixed at invocation — content read during
+     execution cannot change it, and the test suite proves it
+     with an adversarial document.
+150. **Standing approvals and routine failure handling.** A
+     standing approval covers one gate class on one Routine,
+     is bounded and expiring, and is the only cover a Routine
+     session can claim; expiry warnings surface one day out.
+     Three consecutive failed runs disable a Routine (the
+     pass's test value, stated in code). Event-triggered
+     Routines consume the domain event log from a watermark,
+     fire once per matching batch (catch-up-once), and never
+     fire on events their own runs produced.
+151. **Agent-host dependency addition.** The agent-host crate
+     now depends on serde_json (already in the workspace lock
+     and the dependency audit via the protocol crate) to build
+     template plans; no new crate enters the tree.

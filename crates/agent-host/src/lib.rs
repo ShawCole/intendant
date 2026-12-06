@@ -1,20 +1,25 @@
 //! In-product agent execution host (M4).
 //!
-//! Contract-only in M1: this crate exists so the dependency
-//! rules of the stack record are enforced from the first commit,
-//! and so the M4 contract is written down where the host will be
-//! built. It depends on the protocol crate only — an agent
-//! reaches the system exactly as an external agent does, through
-//! the protocol, presenting a credential and being evaluated as
-//! that credential's actor under holder access. There are no
-//! protocol scopes for the host to hold: an agent's reach is its
-//! standing, exactly as the protocol pass fixes it.
+//! The host reaches the system exactly as an external agent
+//! does: through the protocol, presenting a credential and being
+//! evaluated as that credential's actor under the credential's
+//! Option C scope and the ordinary permission rules. There is no
+//! side channel and no wider reach for in-product agents.
 //!
-//! What M4 adds here: discovery of the agents a workspace has,
-//! delegation of a unit of work to one of them, and the run
-//! lifecycle (queued, running, awaiting a decision, completed,
-//! failed) reported back over the same protocol. The types below
-//! are that contract; no execution happens in this milestone.
+//! What lives here is the runner contract. A `Runner` turns a
+//! session's instruction into a fixed plan of protocol calls;
+//! everything around the runner — authorisation, approval gates,
+//! attribution, transcripts, stop semantics — is domain
+//! machinery the runner cannot influence.
+//!
+//! The runner in this build is simulated: no live model wire
+//! exists and no credential for one may be invented. The
+//! simulated runner derives its plan deterministically from the
+//! instruction by the declared templates (one `DO <method>
+//! <json>` line per call). The plan is fixed at invocation:
+//! content a session reads while executing is data, and the
+//! runner never sees it, so content cannot add, remove, or
+//! re-target a call.
 
 use intendant_core_protocol::{ProtocolRequest, ProtocolResponse};
 use serde::{Deserialize, Serialize};
@@ -62,18 +67,90 @@ pub struct RunReport {
     pub responses: Vec<ProtocolResponse>,
 }
 
-/// The host contract. M4 implements this against the fleet; M1
-/// fixes the shape so surfaces and the protocol can be built
-/// against it now.
+/// The host contract: discovery, delegation, and run reporting.
 pub trait AgentHost {
     fn discover(&self, workspace_id: &str) -> Vec<AgentDescriptor>;
     fn delegate(&self, request: DelegationRequest) -> Result<RunReport, String>;
     fn run_report(&self, run_id: &str) -> Option<RunReport>;
 }
 
-/// The M1 host: discovery finds no agents and delegation is
-/// refused plainly, because the agentic layer is M4. The refusal
-/// is the contract working, not an error path.
+/// The runner contract: derive the fixed plan for a session from
+/// its instruction. Implementations must be deterministic for a
+/// given instruction, and must derive the plan from the
+/// instruction alone — never from content read during execution.
+pub trait Runner {
+    fn plan(&self, instruction: &str) -> Vec<ProtocolRequest>;
+}
+
+/// The simulated runner: declared templates only. Each line of
+/// the instruction of the form `DO <method> <json-object>`
+/// becomes one planned call, in order; every other line is prose.
+pub struct SimulatedRunner;
+
+impl Runner for SimulatedRunner {
+    fn plan(&self, instruction: &str) -> Vec<ProtocolRequest> {
+        let mut calls = Vec::new();
+        for line in instruction.lines() {
+            let line = line.trim();
+            if let Some(rest) = line.strip_prefix("DO ") {
+                let mut parts = rest.splitn(2, ' ');
+                let method = parts.next().unwrap_or("").trim().to_string();
+                if method.is_empty() {
+                    continue;
+                }
+                let params = parts
+                    .next()
+                    .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
+                    .unwrap_or_else(|| serde_json::json!({}));
+                calls.push(ProtocolRequest {
+                    id: format!("call-{}", calls.len() + 1),
+                    method,
+                    credential: String::new(),
+                    params,
+                });
+            }
+        }
+        calls
+    }
+}
+
+/// The M4 host over the simulated runner. Delegation returns the
+/// plan as a run report; executing the plan against the domain —
+/// with its authorisation, gates, and transcripts — is the
+/// domain session engine's work, reached through the protocol.
+pub struct SimulatedAgentHost {
+    runner: SimulatedRunner,
+}
+
+impl Default for SimulatedAgentHost {
+    fn default() -> Self {
+        SimulatedAgentHost {
+            runner: SimulatedRunner,
+        }
+    }
+}
+
+impl AgentHost for SimulatedAgentHost {
+    fn discover(&self, _workspace_id: &str) -> Vec<AgentDescriptor> {
+        Vec::new()
+    }
+    fn delegate(&self, request: DelegationRequest) -> Result<RunReport, String> {
+        let calls = self.runner.plan(&request.instruction);
+        Ok(RunReport {
+            run_id: format!("run-{}", calls.len()),
+            state: RunState::Completed,
+            protocol_calls: calls,
+            responses: Vec::new(),
+        })
+    }
+    fn run_report(&self, _run_id: &str) -> Option<RunReport> {
+        None
+    }
+}
+
+/// The plainly-refusing host, retained for surfaces that have no
+/// runner configured: discovery finds no agents and delegation
+/// is refused in words.
 pub struct UnavailableHost;
 
 impl AgentHost for UnavailableHost {
@@ -81,7 +158,7 @@ impl AgentHost for UnavailableHost {
         Vec::new()
     }
     fn delegate(&self, _request: DelegationRequest) -> Result<RunReport, String> {
-        Err("the agentic layer is not part of this milestone".to_string())
+        Err("no runner is configured for this deployment".to_string())
     }
     fn run_report(&self, _run_id: &str) -> Option<RunReport> {
         None
@@ -103,5 +180,32 @@ mod tests {
         });
         assert!(refused.is_err());
         assert!(host.run_report("r1").is_none());
+    }
+
+    #[test]
+    fn simulated_runner_derives_a_fixed_plan_from_templates() {
+        let runner = SimulatedRunner;
+        let instruction = "Tidy the board.\nDO task.create {\"title\": \"One\"}\nSome prose with DO inside it.\nDO task.set_status {\"task_id\": \"x\", \"status\": \"done\"}";
+        let plan = runner.plan(instruction);
+        assert_eq!(plan.len(), 2);
+        assert_eq!(plan[0].method, "task.create");
+        assert_eq!(plan[0].params["title"], "One");
+        assert_eq!(plan[1].method, "task.set_status");
+        // Deterministic: the same instruction yields the same plan.
+        assert_eq!(runner.plan(instruction).len(), 2);
+    }
+
+    #[test]
+    fn simulated_host_reports_the_plan() {
+        let host = SimulatedAgentHost::default();
+        let report = host
+            .delegate(DelegationRequest {
+                agent_actor_id: "a".into(),
+                instruction: "DO task.create {\"title\": \"X\"}".into(),
+                about_item_id: None,
+            })
+            .unwrap();
+        assert_eq!(report.protocol_calls.len(), 1);
+        assert_eq!(report.state, RunState::Completed);
     }
 }

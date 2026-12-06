@@ -912,22 +912,46 @@ impl<S: Store + BlobStore> Domain<S> {
     pub(crate) fn agent_invoke_dispatch(
         &self,
         _credential: &ProtocolCredential,
-        _ctx: &ActorContext,
-        _params: &Value,
+        ctx: &ActorContext,
+        params: &Value,
     ) -> DispatchResult {
-        Err(DomainError::ServiceUnavailable(
-            "agent execution lands later in this milestone".to_string(),
-        )
-        .into())
+        let credential_id = param_id(params, "credential_id")?;
+        let persona_id = match params.get("persona_id").and_then(|v| v.as_str()) {
+            Some(text) => Some(
+                Id::parse(text)
+                    .ok_or_else(|| DomainError::validation("malformed identifier: persona_id"))?,
+            ),
+            None => None,
+        };
+        let instruction = param_str(params, "instruction")?;
+        let task_id = match params.get("task_id").and_then(|v| v.as_str()) {
+            Some(text) => Id::parse(text),
+            None => None,
+        };
+        let plan = crate::agents::plan_from_instruction(&instruction);
+        let session = self.invoke_agent(
+            ctx,
+            credential_id,
+            persona_id,
+            &instruction,
+            plan,
+            task_id,
+            None,
+            None,
+        )?;
+        let session = self.run_session(session.id)?;
+        Ok(serde_json::to_value(&session).unwrap_or(json!({})))
     }
     pub(crate) fn agent_session_get_dispatch(
         &self,
-        _ctx: &ActorContext,
-        _params: &Value,
+        ctx: &ActorContext,
+        params: &Value,
     ) -> DispatchResult {
-        Err(DomainError::ServiceUnavailable(
-            "agent execution lands later in this milestone".to_string(),
-        )
-        .into())
+        let session_id = param_id(params, "session_id")?;
+        let session = self
+            .agent_session(session_id)?
+            .filter(|s| s.workspace_id == ctx.workspace_id)
+            .ok_or_else(|| DomainError::not_found("session not found"))?;
+        Ok(serde_json::to_value(&session).unwrap_or(json!({})))
     }
 }

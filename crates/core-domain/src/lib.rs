@@ -7,6 +7,7 @@
 //! and no storage-driver specifics.
 
 pub mod admin;
+pub mod agents;
 pub mod calendar;
 pub mod crm;
 pub mod databases;
@@ -26,6 +27,7 @@ pub mod permissions;
 pub mod properties;
 pub mod protocol;
 pub mod richtext;
+pub mod routines;
 pub mod search;
 pub mod syncprov;
 pub mod tasks;
