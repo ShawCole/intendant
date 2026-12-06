@@ -685,6 +685,23 @@ impl<S: Store> Domain<S> {
         }
         target.state = crate::MembershipState::Removed;
         self.save(coll::MEMBERSHIPS, &target.id.to_hex(), &target)?;
+        // The S22 departure cascade (WP32, closing entry 161): a
+        // departing Member's own Skills are archived and flagged
+        // for an administrator's review. Nothing else they made
+        // is touched — removal deletes none of a person's
+        // created content (above), and Skills are the pass's one
+        // stated exception.
+        let skills: Vec<crate::skills::Skill> = self.scan(coll::SKILLS, "")?;
+        for mut skill in skills.into_iter().filter(|skill| {
+            skill.workspace_id == ctx.workspace_id
+                && skill.owner_id == target.user_id
+                && skill.state == crate::skills::SkillState::Active
+        }) {
+            skill.state = crate::skills::SkillState::Archived;
+            skill.owner_departed = true;
+            skill.updated_at = self.now();
+            self.save(coll::SKILLS, &skill.id.to_hex(), &skill)?;
+        }
         self.audit(
             Some(ctx.workspace_id),
             Some(ctx.user_id),

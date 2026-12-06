@@ -105,6 +105,11 @@ pub struct Skill {
     /// Section 9).
     pub imported: bool,
     pub built_in: bool,
+    /// Set when the Skill's owner left the Workspace and the
+    /// departure cascade archived it (WP32, closing entry 161):
+    /// the flag an administrator reviews.
+    #[serde(default)]
+    pub owner_departed: bool,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -254,6 +259,7 @@ impl<S: Store + BlobStore> Domain<S> {
                 }],
                 imported: false,
                 built_in: true,
+                owner_departed: false,
                 created_at: now,
                 updated_at: now,
             };
@@ -437,6 +443,7 @@ impl<S: Store + BlobStore> Domain<S> {
             }],
             imported: false,
             built_in: false,
+            owner_departed: false,
             created_at: now,
             updated_at: now,
         };
@@ -539,6 +546,22 @@ impl<S: Store + BlobStore> Domain<S> {
         Ok((skill, warning))
     }
 
+    /// The administrator's review list for the departure
+    /// cascade: Skills archived because their owner left, still
+    /// flagged for review. Administrators and the Owner only.
+    pub fn departed_owner_skills(&self, ctx: &ActorContext) -> DomainResult<Vec<Skill>> {
+        if !matches!(ctx.role, crate::Role::Admin | crate::Role::Owner) {
+            return Err(DomainError::unauthorised(
+                "the departure review list is an administrator surface",
+            ));
+        }
+        let all: Vec<Skill> = self.scan(crate::coll::SKILLS, "")?;
+        Ok(all
+            .into_iter()
+            .filter(|s| s.workspace_id == ctx.workspace_id && s.owner_departed)
+            .collect())
+    }
+
     pub fn archive_skill(&self, ctx: &ActorContext, skill_id: Id) -> DomainResult<Skill> {
         let _guard = self.write_guard();
         let mut skill = self.require_editable(ctx, skill_id)?;
@@ -621,6 +644,7 @@ impl<S: Store + BlobStore> Domain<S> {
             }],
             imported: source.imported,
             built_in: false,
+            owner_departed: false,
             created_at: now,
             updated_at: now,
         };
@@ -757,6 +781,7 @@ impl<S: Store + BlobStore> Domain<S> {
             }],
             imported: true,
             built_in: false,
+            owner_departed: false,
             created_at: now,
             updated_at: now,
         };

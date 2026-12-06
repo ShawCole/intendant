@@ -170,6 +170,12 @@ pub struct ExportRecord {
     /// The artefact itself (a JSON bundle), retained until the
     /// requesting administrator deletes it (entry 136).
     pub artefact: Option<String>,
+    /// The artefact as an S07 File (WP32): the bundle also rides
+    /// the file framework, so it is downloadable, shareable, and
+    /// deleted through the same machinery as every other File.
+    /// The manifest above is unchanged by the carrier.
+    #[serde(default)]
+    pub artefact_file_id: Option<Id>,
     pub created_at: i64,
 }
 
@@ -432,7 +438,13 @@ impl<S: Store> Domain<S> {
         }
         Ok(true)
     }
+}
 
+impl<S: Store + BlobStore> Domain<S> {
+    /// Delete an Export and, with it, its artefact: the record,
+    /// the File carrier (Item, record, and blob) go together, so
+    /// deleting an Export never leaves its bundle behind in the
+    /// file framework.
     pub fn delete_export(&self, ctx: &ActorContext, export_id: Id) -> DomainResult<()> {
         require_plan_admin(ctx)?;
         let record = self
@@ -443,6 +455,13 @@ impl<S: Store> Domain<S> {
             return Err(DomainError::unauthorised(
                 "an export is deleted by its requesting administrator",
             ));
+        }
+        if let Some(file_id) = record.artefact_file_id {
+            if let Some(file) = self.file_by_id(file_id)? {
+                let _ = self.store.remove_blob(&file.blob_id);
+            }
+            self.delete_record(coll::FILES, &file_id.to_hex())?;
+            self.delete_record(coll::ITEMS, &file_id.to_hex())?;
         }
         self.delete_record(coll::EXPORTS, &export_id.to_hex())?;
         self.audit(
@@ -457,9 +476,37 @@ impl<S: Store> Domain<S> {
         )?;
         Ok(())
     }
-}
 
-impl<S: Store + BlobStore> Domain<S> {
+    /// Download an Export's artefact: through its File carrier
+    /// when one exists (the WP32 path), else from the record's
+    /// retained bundle. Administrator or Owner only, like the
+    /// Export itself.
+    pub fn download_export(
+        &self,
+        ctx: &ActorContext,
+        export_item_id: Id,
+    ) -> DomainResult<(String, Vec<u8>)> {
+        require_plan_admin(ctx)?;
+        let record: ExportRecord = self
+            .load(coll::EXPORTS, &export_item_id.to_hex())?
+            .filter(|r: &ExportRecord| r.workspace_id == ctx.workspace_id)
+            .ok_or_else(|| DomainError::not_found("export not found"))?;
+        let filename = format!("workspace-export-{}.json", export_item_id.to_hex());
+        if let Some(file_id) = record.artefact_file_id {
+            if let Some(file) = self.file_by_id(file_id)? {
+                let bytes = self
+                    .store
+                    .get_blob(&file.blob_id)?
+                    .ok_or_else(|| DomainError::not_found("export artefact missing"))?;
+                return Ok((filename, bytes));
+            }
+        }
+        let text = record
+            .artefact
+            .ok_or_else(|| DomainError::not_found("export artefact missing"))?;
+        Ok((filename, text.into_bytes()))
+    }
+
     /// Run an Export now: assemble the point-in-time bundle and
     /// its manifest. A class that cannot be extracted fails the
     /// whole Export, named — never a partial presented as
@@ -477,6 +524,7 @@ impl<S: Store + BlobStore> Domain<S> {
             manifest: Vec::new(),
             failure_reason: None,
             artefact: None,
+            artefact_file_id: None,
             created_at: as_of,
         };
         let mut bundle = serde_json::Map::new();
@@ -563,7 +611,45 @@ impl<S: Store + BlobStore> Domain<S> {
             }
         }
         record.state = "completed".to_string();
-        record.artefact = Some(serde_json::Value::Object(bundle).to_string());
+        let artefact_text = serde_json::Value::Object(bundle).to_string();
+        record.artefact = Some(artefact_text.clone());
+        // The artefact rides the file framework (WP32): a File
+        // Item and its blob, created through the same substrate
+        // as every other File, so download, sharing, and
+        // deletion treat the Export like any other content.
+        {
+            let bytes = artefact_text.as_bytes();
+            let file_item = self.create_item(
+                ctx,
+                "File",
+                &format!("Workspace export {}", record.item_id.to_hex()),
+            )?;
+            let blob_id = format!("blob:{}", self.new_id().to_hex());
+            self.store.put_blob(&blob_id, bytes)?;
+            let file_record = crate::FileRecord {
+                item_id: file_item.id,
+                workspace_id: ctx.workspace_id,
+                name: file_item.title.clone(),
+                folder_id: None,
+                origin: crate::FileOrigin::SystemGenerated,
+                state: crate::FileState::Ready,
+                size: bytes.len() as u64,
+                fingerprint: crate::foundation::sha256_hex(bytes),
+                version: 1,
+                blob_id,
+                content_type: "application/json".to_string(),
+                extracted_text: None,
+                extraction_failed: false,
+                preview_available: false,
+                source_item_id: None,
+                source_position: None,
+                inherits_source_sharing: false,
+                deleted_at: None,
+                created_at: self.now(),
+            };
+            self.save(coll::FILES, &file_record.item_id.to_hex(), &file_record)?;
+            record.artefact_file_id = Some(file_item.id);
+        }
         self.save(coll::EXPORTS, &record.item_id.to_hex(), &record)?;
         self.audit(
             Some(ctx.workspace_id),
