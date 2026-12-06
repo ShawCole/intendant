@@ -1222,3 +1222,62 @@ code lands, not retrospectively.
      yet cascade to Skill records; archive exists as an explicit
      act, and the automatic cascade is recorded here as an
      unbuilt edge, not silently dropped.
+
+## WP24 entries (2026-12-05)
+
+162. **The extractor set is two, declared.** Derivation reads
+     structured facts only. This build declares exactly two
+     extractors: task-assignment (one Assertion per Task
+     assignee, from the Task record) and document-authorship
+     (one per Document, from its owner). The framework is
+     extractor-shaped — a new extractor is a new declared entry
+     with its own derivation keys — but no extractor reads free
+     text, and none was invented beyond these two for this
+     milestone.
+163. **Refresh is an explicit operation, not a schedule.** The
+     pass's cadence is nightly and the amendment establishes
+     there is no refresh-now control in the reference's
+     interface. This build exposes Refresh as a domain
+     operation any Member may run, recorded with counts like
+     any Refresh; actuating it nightly is a deployment concern,
+     the same honesty boundary as M3's provider ports. The
+     builder-identity simplification rides with it: Refresh
+     executes under the triggering Member's context with
+     domain-internal reads, rather than under a separate system
+     Agent Actor — the observable record (time, scope, counts)
+     is the pass's either way.
+164. **A corrected Assertion whose Sources vanish is left
+     standing, not Removed.** Rule 5 removes derived
+     Assertions at Refresh; rule 7 says corrections persist.
+     Where both apply, this build keeps the corrected record
+     (the live filter already hides it while its Sources are
+     unopenable, so nothing leaks) and lets a returning Source
+     re-match it. Uncorrected Assertions are Removed on
+     schedule, as the pass directs.
+165. **Contradiction-flagging of Member-authored Assertions is
+     not implemented.** The pass permits a Refresh to flag a
+     Member-authored Assertion Disputed when derivation
+     contradicts it; no deterministic contradiction detector
+     exists in this build, and inventing one would put words in
+     Members' mouths. Member-authored Assertions are never
+     revised by Refresh (the pass's hard rule); the optional
+     flag is the recorded gap.
+166. **The Privacy Review refuses on a declared family.** The
+     observation record shows the reference's write path
+     refusing when its privacy review cannot clear a write;
+     this build's review is a deterministic component refusing
+     three named conditions — an empty statement,
+     credential-shaped material (the same declared pattern
+     family as entry 156, here a refusal rather than a
+     warning), and a cited Source the author cannot open.
+     Every verdict, pass or refuse, is recorded and the log is
+     administrators-only.
+167. **Inference caution (S23 Section 9) is addressed by
+     construction, partially.** Answers are composed only from
+     Assertions that survived the live filter, citations name
+     only Sources the asker can open, and invisible Assertions
+     contribute nothing — not even to counts. What the build
+     does not do is reason about what a visible Assertion might
+     let an asker infer about an invisible one beyond the
+     filter itself; that residual is recorded here rather than
+     claimed solved.

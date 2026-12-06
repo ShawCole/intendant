@@ -21,6 +21,7 @@ pub mod inbox;
 pub mod layout;
 pub mod links;
 pub mod mail;
+pub mod memory;
 pub mod messaging;
 pub mod model;
 pub mod permissions;
@@ -410,6 +411,7 @@ pub mod coll {
     pub const SKILL_ATTACHMENTS: &str = "skill_attachments";
     pub const SKILL_LOADS: &str = "skill_loads";
     pub const MEMORY_DOCUMENTS: &str = "memory_documents";
+    pub const MEMORY_SETTINGS: &str = "memory_settings";
     pub const MEMORY_REFRESHES: &str = "memory_refreshes";
     pub const MEMORY_EXCLUSIONS: &str = "memory_exclusions";
     pub const AGENT_CONNECTIONS: &str = "agent_connections";

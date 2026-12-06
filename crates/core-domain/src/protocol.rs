@@ -994,25 +994,49 @@ impl<S: Store + BlobStore> Domain<S> {
         }))
     }
 
+    /// S23: a memory query through the protocol. The asker is
+    /// the credential's holder (the Member in delegate modes,
+    /// the agent's own account in account-holder mode — S24's
+    /// refinement), and rule 3 filters live against that
+    /// asker's access: an answer cites Sources, never
+    /// Assertions, and an invisible Assertion leaves no trace.
     pub(crate) fn memory_query_dispatch(
         &self,
-        _ctx: &ActorContext,
-        _params: &Value,
+        ctx: &ActorContext,
+        params: &Value,
     ) -> DispatchResult {
-        Err(DomainError::ServiceUnavailable(
-            "team memory lands later in this milestone".to_string(),
-        )
-        .into())
+        let text = param_str(params, "text")?;
+        let answer = self.memory_query(ctx, &text)?;
+        Ok(serde_json::to_value(&answer).unwrap_or(json!({})))
     }
+
+    /// S23: the conversational write path. A Member-directed
+    /// update arrives as an assertion; the Privacy Review gates
+    /// it, and a refusal names the review's reasons.
     pub(crate) fn memory_assert_dispatch(
         &self,
-        _ctx: &ActorContext,
-        _params: &Value,
+        ctx: &ActorContext,
+        params: &Value,
     ) -> DispatchResult {
-        Err(DomainError::ServiceUnavailable(
-            "team memory lands later in this milestone".to_string(),
-        )
-        .into())
+        let statement = param_str(params, "statement")?;
+        let mut source_ids = Vec::new();
+        if let Some(list) = params.get("source_ids").and_then(|v| v.as_array()) {
+            for entry in list {
+                let text = entry.as_str().ok_or_else(|| {
+                    DomainError::validation("source_ids must be identifier strings")
+                })?;
+                source_ids.push(
+                    Id::parse(text)
+                        .ok_or_else(|| DomainError::validation("a source id is malformed"))?,
+                );
+            }
+        }
+        let topic = params.get("topic").and_then(|v| v.as_str());
+        let outcome = self.memory_assert(ctx, &statement, &source_ids, topic)?;
+        Ok(json!({
+            "assertion_id": outcome.assertion.id.to_hex(),
+            "warning": outcome.warning,
+        }))
     }
     pub(crate) fn agent_invoke_dispatch(
         &self,
