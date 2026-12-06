@@ -1,0 +1,8 @@
+[package]
+name = "intendant-core-store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Persistence boundary (traits) for the intendant core, plus an in-memory reference implementation for tests."
+
+[dependencies]

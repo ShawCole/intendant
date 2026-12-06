@@ -1,0 +1,9 @@
+//! Server library for the intendant workspace product: the core
+//! plus its transports, the PostgreSQL implementation of the
+//! store boundary, workers, and provider integrations.
+
+pub mod http;
+pub mod pgstore;
+
+pub use http::{serve_listener, App};
+pub use pgstore::PgStore;

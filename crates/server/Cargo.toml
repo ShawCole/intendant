@@ -1,0 +1,15 @@
+[package]
+name = "intendant-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Server binary for the intendant workspace product: core plus transports, PostgreSQL store implementation, workers, and provider integrations."
+
+[dependencies]
+intendant-core-domain = { path = "../core-domain" }
+intendant-core-store = { path = "../core-store" }
+intendant-core-sync = { path = "../core-sync" }
+intendant-core-protocol = { path = "../core-protocol" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+postgres = "0.19"

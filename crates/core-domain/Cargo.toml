@@ -1,0 +1,12 @@
+[package]
+name = "intendant-core-domain"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Domain model, state transitions, Actor Context derivation, and permission evaluation for the intendant workspace core."
+
+[dependencies]
+intendant-core-store = { path = "../core-store" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"

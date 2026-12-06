@@ -1,0 +1,896 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  api,
+  ApiError,
+  InboxEntryView,
+  LayoutDocument,
+  loadSession,
+  PaneState,
+  saveSession,
+  Session,
+} from "./api";
+import {
+  GO_SEQUENCE_WINDOW_MS,
+  GO_TO,
+  goToFor,
+  INBOX_BINDINGS,
+  isTypingTarget,
+  SHELL_BINDINGS,
+} from "./keymap";
+
+const DEVICE_CLASS = "desktop";
+const MAX_PANES = 6;
+
+type ThemePref = "light" | "dark" | "device";
+
+function useTheme(): [string, (t: ThemePref) => void] {
+  const [pref, setPref] = useState<ThemePref>(
+    () => (localStorage.getItem("intendant.theme") as ThemePref) || "device",
+  );
+  const [systemDark, setSystemDark] = useState(
+    () => window.matchMedia("(prefers-color-scheme: dark)").matches,
+  );
+  useEffect(() => {
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = (e: MediaQueryListEvent) => setSystemDark(e.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+  const theme = pref === "device" ? (systemDark ? "dark" : "light") : pref;
+  const choose = (t: ThemePref) => {
+    localStorage.setItem("intendant.theme", t);
+    setPref(t);
+  };
+  return [theme, choose];
+}
+
+export default function App() {
+  const [session, setSession] = useState<Session | null>(() => loadSession());
+  const [theme, chooseTheme] = useTheme();
+  if (!session || !session.workspaceId) {
+    return (
+      <div className="app" data-theme={theme}>
+        <SignIn
+          existing={session}
+          onSignedIn={(s) => {
+            saveSession(s);
+            setSession(s);
+          }}
+        />
+      </div>
+    );
+  }
+  return (
+    <div className="app" data-theme={theme}>
+      <Shell
+        session={session}
+        theme={theme}
+        chooseTheme={chooseTheme}
+        onSignOut={() => {
+          saveSession(null);
+          localStorage.removeItem("intendant.theme");
+          setSession(null);
+        }}
+      />
+    </div>
+  );
+}
+
+function SignIn({
+  existing,
+  onSignedIn,
+}: {
+  existing: Session | null;
+  onSignedIn: (s: Session) => void;
+}) {
+  const [email, setEmail] = useState("");
+  const [code, setCode] = useState("");
+  const [devCode, setDevCode] = useState<string | null>(null);
+  const [workspaceName, setWorkspaceName] = useState("");
+  const [token, setToken] = useState<string | null>(existing?.accessToken ?? null);
+  const [error, setError] = useState<string | null>(null);
+
+  const requestCode = async () => {
+    setError(null);
+    try {
+      const result = await api.requestCode(email);
+      // Development surface: the server returns the code because
+      // this deployment has no mail transport.
+      setDevCode(result.code);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "failed");
+    }
+  };
+  const redeem = async () => {
+    setError(null);
+    try {
+      const result = await api.redeemCode(email, code);
+      setToken(result.access_token);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "failed");
+    }
+  };
+  const createWorkspace = async () => {
+    if (!token) return;
+    setError(null);
+    try {
+      const ws = await api.createWorkspace(
+        { accessToken: token, workspaceId: "" },
+        workspaceName || "My Workspace",
+      );
+      onSignedIn({ accessToken: token, workspaceId: ws.id });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "failed");
+    }
+  };
+
+  return (
+    <div className="signin">
+      <h1>Intendant</h1>
+      {error && <p className="error">{error}</p>}
+      {!token && (
+        <>
+          <label>
+            Email
+            <input value={email} onChange={(e) => setEmail(e.target.value)} type="email" />
+          </label>
+          <button onClick={requestCode}>Send sign-in code</button>
+          {devCode && (
+            <p className="notice">
+              Development build: your code is <strong>{devCode}</strong> (a production
+              deployment mails it instead).
+            </p>
+          )}
+          <label>
+            Code
+            <input value={code} onChange={(e) => setCode(e.target.value)} />
+          </label>
+          <button onClick={redeem}>Sign in</button>
+        </>
+      )}
+      {token && (
+        <>
+          <p className="notice">Signed in. Create your first workspace:</p>
+          <label>
+            Workspace name
+            <input
+              value={workspaceName}
+              onChange={(e) => setWorkspaceName(e.target.value)}
+            />
+          </label>
+          <button onClick={createWorkspace}>Create workspace</button>
+        </>
+      )}
+    </div>
+  );
+}
+
+interface ShellProps {
+  session: Session;
+  theme: string;
+  chooseTheme: (t: ThemePref) => void;
+  onSignOut: () => void;
+}
+
+function Shell({ session, theme, chooseTheme, onSignOut }: ShellProps) {
+  const [layout, setLayout] = useState<LayoutDocument | null>(null);
+  const [counts, setCounts] = useState<Record<string, number>>({});
+  const [overlay, setOverlay] = useState<"none" | "commands" | "keymap">("none");
+  const [notice, setNotice] = useState<string | null>(null);
+  const gPending = useRef<number>(0);
+  const saveTimer = useRef<number | undefined>(undefined);
+
+  const refreshCounts = useCallback(async () => {
+    try {
+      setCounts(await api.inboxCounts(session));
+    } catch {
+      // Counts are an indicator; a failure leaves the last values.
+    }
+  }, [session]);
+
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      try {
+        await api.pumpInbox(session);
+        const loaded = await api.getLayout(session, DEVICE_CLASS);
+        if (live) setLayout(loaded.document);
+        await refreshCounts();
+      } catch (e) {
+        if (live) {
+          setNotice(
+            e instanceof ApiError && e.status === 401
+              ? "Session expired — sign in again."
+              : "Could not load the shell state.",
+          );
+          if (e instanceof ApiError && e.status === 401) onSignOut();
+        }
+      }
+    })();
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const persist = useCallback(
+    (next: LayoutDocument) => {
+      setLayout(next);
+      window.clearTimeout(saveTimer.current);
+      // Layout changes persist immediately, debounced at most.
+      saveTimer.current = window.setTimeout(() => {
+        api.putLayout(session, DEVICE_CLASS, next).catch(() => {
+          setNotice("Layout could not be saved; your arrangement is kept on screen.");
+        });
+      }, 250);
+    },
+    [session],
+  );
+
+  const openSurface = useCallback(
+    (pane: PaneState) => {
+      if (!layout) return;
+      // One item, one pane: focus the existing pane instead.
+      if (pane.item_id) {
+        const existing = layout.panes.findIndex((p) => p.item_id === pane.item_id);
+        if (existing >= 0) {
+          persist({ ...layout, focused: existing });
+          return;
+        }
+      }
+      const focusedPane = layout.panes[layout.focused];
+      const nextPanes = [...layout.panes];
+      if (focusedPane && !focusedPane.item_id && focusedPane.surface === pane.surface && !pane.item_id) {
+        nextPanes[layout.focused] = pane;
+        persist({ panes: nextPanes, focused: layout.focused });
+        return;
+      }
+      if (nextPanes.length >= MAX_PANES) {
+        // At the recorded pane bound: replace the
+        // least-recently-used pane (the first unfocused one) and
+        // tell the member — never a silent refusal.
+        const replaceAt = nextPanes.findIndex((_, i) => i !== layout.focused);
+        nextPanes[replaceAt] = pane;
+        persist({ panes: nextPanes, focused: replaceAt });
+        setNotice("Pane limit reached; the least recently used pane was replaced.");
+        return;
+      }
+      nextPanes.push(pane);
+      persist({ panes: nextPanes, focused: nextPanes.length - 1 });
+    },
+    [layout, persist],
+  );
+
+  const closePane = useCallback(
+    (index: number) => {
+      if (!layout || layout.panes.length <= 1) return;
+      const panes = layout.panes.filter((_, i) => i !== index);
+      persist({
+        panes,
+        focused: Math.min(layout.focused, panes.length - 1),
+      });
+    },
+    [layout, persist],
+  );
+
+  // The keyboard contract: overlays first, then text entry, then
+  // the focused surface, then shell-global bindings.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setOverlay((o) => (o === "commands" ? "none" : "commands"));
+        return;
+      }
+      if (e.key === "Escape") {
+        if (gPending.current) {
+          gPending.current = 0;
+          return;
+        }
+        if (overlay !== "none") {
+          setOverlay("none");
+          return;
+        }
+        return;
+      }
+      if (overlay !== "none") return;
+      if (isTypingTarget(e.target)) return;
+      if (mod && e.key === "\\") {
+        e.preventDefault();
+        if (layout && layout.panes.length < MAX_PANES) {
+          persist({
+            panes: [...layout.panes, { surface: "inbox", arg: "default" }],
+            focused: layout.panes.length,
+          });
+        }
+        return;
+      }
+      if (mod && e.shiftKey && e.key.toLowerCase() === "w") {
+        e.preventDefault();
+        if (layout) closePane(layout.focused);
+        return;
+      }
+      if (e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+        e.preventDefault();
+        if (layout) {
+          const delta = e.key === "ArrowRight" ? 1 : -1;
+          const focused =
+            (layout.focused + delta + layout.panes.length) % layout.panes.length;
+          persist({ ...layout, focused });
+        }
+        return;
+      }
+      if (gPending.current && Date.now() - gPending.current <= GO_SEQUENCE_WINDOW_MS) {
+        gPending.current = 0;
+        if (e.key === "?") {
+          setOverlay("keymap");
+          return;
+        }
+        const dest = goToFor(e.key);
+        if (dest) {
+          e.preventDefault();
+          openSurface({ surface: dest.surface, arg: dest.arg });
+        }
+        return;
+      }
+      if (e.key === "g" && !mod && !e.altKey) {
+        gPending.current = Date.now();
+        return;
+      }
+      // Surface bindings (the inbox handles its own keys inside
+      // its pane; nothing shell-global remains).
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [layout, overlay, persist, closePane, openSurface]);
+
+  if (!layout) {
+    return (
+      <div className="shell">
+        <p className="notice">{notice ?? "Restoring your layout…"}</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="shell">
+      <aside className="sidebar">
+        <div className="brand">Intendant</div>
+        <button className="nav" onClick={() => openSurface({ surface: "inbox", arg: "default" })}>
+          Inbox
+          {(counts["default"] ?? 0) > 0 && <span className="badge">{counts["default"]}</span>}
+        </button>
+        <button className="nav" onClick={() => openSurface({ surface: "files" })}>
+          Files
+        </button>
+        <button className="nav" onClick={() => openSurface({ surface: "search" })}>
+          Search
+        </button>
+        <button className="nav" onClick={() => setOverlay("commands")}>
+          Command menu <kbd>Ctrl K</kbd>
+        </button>
+        <button className="nav" onClick={() => setOverlay("keymap")}>
+          Keymap <kbd>g ?</kbd>
+        </button>
+        <div className="sidebar-foot">
+          <label className="theme-picker">
+            Theme
+            <select
+              value={
+                localStorage.getItem("intendant.theme") === "light"
+                  ? "light"
+                  : localStorage.getItem("intendant.theme") === "dark"
+                    ? "dark"
+                    : "device"
+              }
+              onChange={(e) => chooseTheme(e.target.value as ThemePref)}
+            >
+              <option value="device">Follow device</option>
+              <option value="light">Light</option>
+              <option value="dark">Dark</option>
+            </select>
+          </label>
+          <span className="theme-now">now: {theme}</span>
+          <button className="nav" onClick={onSignOut}>
+            Sign out
+          </button>
+        </div>
+      </aside>
+      <main className="panes">
+        {notice && (
+          <div className="notice-bar" role="status">
+            {notice}
+            <button onClick={() => setNotice(null)}>Dismiss</button>
+          </div>
+        )}
+        <div className="pane-row">
+          {layout.panes.map((pane, i) => (
+            <section
+              key={i}
+              className={i === layout.focused ? "pane focused" : "pane"}
+              onClick={() => {
+                if (layout.focused !== i) persist({ ...layout, focused: i });
+              }}
+            >
+              <header className="pane-head">
+                <span>{paneTitle(pane)}</span>
+                {layout.panes.length > 1 && (
+                  <button
+                    className="pane-close"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      closePane(i);
+                    }}
+                    aria-label="Close pane"
+                  >
+                    ×
+                  </button>
+                )}
+              </header>
+              <PaneBody
+                session={session}
+                pane={pane}
+                active={i === layout.focused}
+                openSurface={openSurface}
+                onInboxChanged={refreshCounts}
+              />
+            </section>
+          ))}
+        </div>
+      </main>
+      {overlay === "commands" && (
+        <CommandMenu
+          session={session}
+          close={() => setOverlay("none")}
+          openSurface={(p) => {
+            setOverlay("none");
+            openSurface(p);
+          }}
+        />
+      )}
+      {overlay === "keymap" && <KeymapOverlay close={() => setOverlay("none")} />}
+    </div>
+  );
+}
+
+function paneTitle(pane: PaneState): string {
+  if (pane.item_id) return "Item";
+  switch (pane.surface) {
+    case "inbox":
+      return pane.arg === "signal" ? "Email — Signal" : "Inbox";
+    case "files":
+      return "Files";
+    case "search":
+      return "Search";
+    default:
+      return pane.surface.charAt(0).toUpperCase() + pane.surface.slice(1);
+  }
+}
+
+function PaneBody({
+  session,
+  pane,
+  active,
+  openSurface,
+  onInboxChanged,
+}: {
+  session: Session;
+  pane: PaneState;
+  active: boolean;
+  openSurface: (p: PaneState) => void;
+  onInboxChanged: () => void;
+}) {
+  if (pane.item_id) {
+    return (
+      <div className="surface">
+        <h2>Item</h2>
+        <p className="muted">Item surface — its owning surface renders here in full.</p>
+        <p className="mono">{pane.item_id}</p>
+      </div>
+    );
+  }
+  switch (pane.surface) {
+    case "inbox":
+      return (
+        <InboxPane
+          session={session}
+          initialView={pane.arg === "signal" ? "signal" : "default"}
+          active={active}
+          openSurface={openSurface}
+          onChanged={onInboxChanged}
+        />
+      );
+    case "files":
+      return <FilesPane session={session} />;
+    case "search":
+      return <SearchPane session={session} openSurface={openSurface} />;
+    default:
+      return (
+        <div className="surface">
+          <h2>{paneTitle(pane)}</h2>
+          <p className="muted">
+            This destination's surface lands with its owning milestone. The destination,
+            its go-to letter, and its pane are live now.
+          </p>
+        </div>
+      );
+  }
+}
+
+function InboxPane({
+  session,
+  initialView,
+  active,
+  openSurface,
+  onChanged,
+}: {
+  session: Session;
+  initialView: string;
+  active: boolean;
+  openSurface: (p: PaneState) => void;
+  onChanged: () => void;
+}) {
+  const [view, setView] = useState(initialView);
+  const [entries, setEntries] = useState<InboxEntryView[]>([]);
+  const [selected, setSelected] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const result = await api.inboxList(session, view);
+      setEntries(result.entries);
+      setSelected(0);
+      setError(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "failed to load");
+    }
+  }, [session, view]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const act = async (fn: () => Promise<unknown>) => {
+    try {
+      await fn();
+      await load();
+      onChanged();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "action failed");
+    }
+  };
+
+  useEffect(() => {
+    if (!active) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (isTypingTarget(e.target)) return;
+      if (e.key === "j") {
+        setSelected((s) => Math.min(s + 1, entries.length - 1));
+      } else if (e.key === "k") {
+        setSelected((s) => Math.max(s - 1, 0));
+      } else if (e.key === "e") {
+        const entry = entries[selected];
+        if (entry) act(() => api.inboxDone(session, entry.id));
+      } else if (e.key === "s") {
+        const entry = entries[selected];
+        if (entry) {
+          const tomorrow = Date.now() + 24 * 3600 * 1000;
+          act(() => api.inboxSnooze(session, entry.id, tomorrow));
+        }
+      } else if (e.key === "Enter") {
+        const entry = entries[selected];
+        if (entry) openSurface({ surface: "item", item_id: entry.target_item_id });
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [active, entries, selected, session]);
+
+  return (
+    <div className="surface">
+      <div className="tabs">
+        {["default", "signal", "noise", "snoozed", "done"].map((v) => (
+          <button key={v} className={v === view ? "tab active" : "tab"} onClick={() => setView(v)}>
+            {v}
+          </button>
+        ))}
+        <button className="tab" onClick={load}>
+          Refresh
+        </button>
+      </div>
+      {error && <p className="error">{error}</p>}
+      {entries.length === 0 && <p className="muted">Nothing here.</p>}
+      <ul className="entries">
+        {entries.map((entry, i) => (
+          <li
+            key={entry.id}
+            className={i === selected ? "entry selected" : "entry"}
+            onClick={() => setSelected(i)}
+          >
+            <div className="entry-main">
+              <span className={entry.seen === "Unseen" ? "unseen" : undefined}>
+                {entry.target_title ?? "(untitled)"}
+              </span>
+              <span className="muted">
+                {entry.target_type} · {entry.reasons.join(", ")} · {entry.classification}
+              </span>
+            </div>
+            <div className="entry-actions">
+              {view !== "done" && (
+                <button onClick={() => act(() => api.inboxDone(session, entry.id))}>
+                  Done
+                </button>
+              )}
+              {view === "default" && (
+                <button
+                  onClick={() =>
+                    act(() => api.inboxSnooze(session, entry.id, Date.now() + 24 * 3600 * 1000))
+                  }
+                >
+                  Snooze
+                </button>
+              )}
+              {(view === "done" || view === "snoozed") && (
+                <button onClick={() => act(() => api.inboxReopen(session, entry.id))}>
+                  Reopen
+                </button>
+              )}
+              <button
+                onClick={() =>
+                  openSurface({ surface: "item", item_id: entry.target_item_id })
+                }
+              >
+                Open
+              </button>
+            </div>
+          </li>
+        ))}
+      </ul>
+      <p className="muted hint">Keys: j/k move · e done · s snooze · Enter open</p>
+    </div>
+  );
+}
+
+function FilesPane({ session }: { session: Session }) {
+  const [files, setFiles] = useState<
+    { item_id: string; name: string; size: number; state: string; content_type: string }[]
+  >([]);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(async () => {
+    try {
+      const result = await api.files(session);
+      setFiles(result.files);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "failed");
+    }
+  }, [session]);
+  useEffect(() => {
+    load();
+  }, [load]);
+  const onUpload = async (file: File | undefined) => {
+    if (!file) return;
+    const buffer = await file.arrayBuffer();
+    let binary = "";
+    const bytes = new Uint8Array(buffer);
+    for (let i = 0; i < bytes.length; i += 8192) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+    }
+    try {
+      await api.uploadFile(session, file.name, file.type || "application/octet-stream", btoa(binary));
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "upload failed");
+    }
+  };
+  return (
+    <div className="surface">
+      {error && <p className="error">{error}</p>}
+      <label className="upload">
+        Upload a file
+        <input type="file" onChange={(e) => onUpload(e.target.files?.[0])} />
+      </label>
+      {files.length === 0 && <p className="muted">No files yet.</p>}
+      <ul className="entries">
+        {files.map((f) => (
+          <li key={f.item_id} className="entry">
+            <div className="entry-main">
+              <span>{f.name}</span>
+              <span className="muted">
+                {f.content_type} · {f.size} bytes · {f.state}
+              </span>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function SearchPane({
+  session,
+  openSurface,
+}: {
+  session: Session;
+  openSurface: (p: PaneState) => void;
+}) {
+  const [text, setText] = useState("");
+  const [results, setResults] = useState<
+    { item_id: string; title: string; item_type: string; snippet: string | null; related: boolean }[]
+  >([]);
+  const [error, setError] = useState<string | null>(null);
+  const run = async () => {
+    try {
+      const result = await api.search(session, text);
+      setResults(result.results);
+      setError(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "search failed");
+    }
+  };
+  return (
+    <div className="surface">
+      <div className="search-box">
+        <input
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") run();
+          }}
+          placeholder="Search — try type:Task or a title word"
+        />
+        <button onClick={run}>Search</button>
+      </div>
+      {error && <p className="error">{error}</p>}
+      <ul className="entries">
+        {results.map((r) => (
+          <li key={r.item_id} className="entry">
+            <div className="entry-main">
+              <span>{r.title}</span>
+              <span className="muted">
+                {r.item_type}
+                {r.related ? " · related" : ""}
+                {r.snippet ? ` — ${r.snippet}` : ""}
+              </span>
+            </div>
+            <button onClick={() => openSurface({ surface: "item", item_id: r.item_id })}>
+              Open
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function CommandMenu({
+  session,
+  close,
+  openSurface,
+}: {
+  session: Session;
+  close: () => void;
+  openSurface: (p: PaneState) => void;
+}) {
+  const [filter, setFilter] = useState("");
+  const [menu, setMenu] = useState<{
+    commands: { id: string; label: string; enabled: boolean }[];
+    recent: { item_id: string; title: string; item_type: string }[];
+    people: { user_id: string; display_name: string; email: string }[];
+  } | null>(null);
+  useEffect(() => {
+    let live = true;
+    api.commands(session, filter).then((m) => {
+      if (live) setMenu(m);
+    });
+    return () => {
+      live = false;
+    };
+  }, [session, filter]);
+  return (
+    <div className="overlay" onClick={close}>
+      <div className="menu" onClick={(e) => e.stopPropagation()}>
+        <input
+          autoFocus
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+          placeholder="Type a command or search…"
+        />
+        {menu && (
+          <>
+            <h3>Commands</h3>
+            <ul>
+              {menu.commands.map((c) => (
+                <li key={c.id}>
+                  <button
+                    disabled={!c.enabled}
+                    onClick={() => {
+                      if (c.id.startsWith("create-")) {
+                        const type =
+                          c.id === "create-task"
+                            ? "Task"
+                            : c.id === "create-document"
+                              ? "Document"
+                              : "Document";
+                        api
+                          .createItem(session, type, `Untitled ${type.toLowerCase()}`)
+                          .then((item) => openSurface({ surface: "item", item_id: item.id }));
+                      } else {
+                        close();
+                      }
+                    }}
+                  >
+                    {c.label}
+                  </button>
+                </li>
+              ))}
+            </ul>
+            {menu.recent.length > 0 && (
+              <>
+                <h3>Recent</h3>
+                <ul>
+                  {menu.recent.map((r) => (
+                    <li key={r.item_id}>
+                      <button
+                        onClick={() => openSurface({ surface: "item", item_id: r.item_id })}
+                      >
+                        {r.title} <span className="muted">{r.item_type}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+            {menu.people.length > 0 && (
+              <>
+                <h3>People</h3>
+                <ul>
+                  {menu.people.map((p) => (
+                    <li key={p.user_id}>
+                      {p.display_name} <span className="muted">{p.email}</span>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function KeymapOverlay({ close }: { close: () => void }) {
+  return (
+    <div className="overlay" onClick={close}>
+      <div className="menu keymap" onClick={(e) => e.stopPropagation()}>
+        <h3>Go to (g, then a letter)</h3>
+        <ul>
+          {GO_TO.map((d) => (
+            <li key={d.letter}>
+              <kbd>g {d.letter}</kbd> {d.label}
+            </li>
+          ))}
+        </ul>
+        <h3>Shell</h3>
+        <ul>
+          {SHELL_BINDINGS.map((b) => (
+            <li key={b.keys}>
+              <kbd>{b.keys}</kbd> {b.action}
+            </li>
+          ))}
+        </ul>
+        <h3>Inbox</h3>
+        <ul>
+          {INBOX_BINDINGS.map((b) => (
+            <li key={b.keys}>
+              <kbd>{b.keys}</kbd> {b.action}
+            </li>
+          ))}
+        </ul>
+        <p className="muted">The keymap is fixed; there is no remapping.</p>
+        <button onClick={close}>Close</button>
+      </div>
+    </div>
+  );
+}

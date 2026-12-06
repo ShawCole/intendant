@@ -1,0 +1,12 @@
+[package]
+name = "intendant-core-sync"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Sync engine for the intendant core: streams, checkpoints, health, and authority rules."
+
+[dependencies]
+intendant-core-domain = { path = "../core-domain" }
+intendant-core-store = { path = "../core-store" }
+
+serde = { version = "1", features = ["derive"] }

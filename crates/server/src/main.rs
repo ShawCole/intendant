@@ -1,0 +1,45 @@
+//! Server binary entry point.
+//!
+//! Configuration is environment-only: DATABASE_URL (required),
+//! BIND (default 127.0.0.1:8080), UI_DIST (default apps/ui/dist).
+//! The connection string is never printed.
+
+use intendant_core_domain::Domain;
+use intendant_server::{serve_listener, App, PgStore};
+use std::net::TcpListener;
+use std::sync::Arc;
+
+fn main() {
+    let connection = match std::env::var("DATABASE_URL") {
+        Ok(value) if !value.is_empty() => value,
+        _ => {
+            eprintln!("intendant-server: DATABASE_URL is not set");
+            std::process::exit(2);
+        }
+    };
+    let store = match PgStore::connect(&connection) {
+        Ok(store) => store,
+        Err(e) => {
+            eprintln!("intendant-server: store connection failed: {e}");
+            std::process::exit(2);
+        }
+    };
+    let bind = std::env::var("BIND").unwrap_or_else(|_| "127.0.0.1:8080".to_string());
+    let dist = std::env::var("UI_DIST").unwrap_or_else(|_| "apps/ui/dist".to_string());
+    let app = Arc::new(App {
+        domain: Domain::with_defaults(store),
+        dist: dist.into(),
+    });
+    let listener = match TcpListener::bind(&bind) {
+        Ok(listener) => listener,
+        Err(e) => {
+            eprintln!("intendant-server: cannot bind {bind}: {e}");
+            std::process::exit(2);
+        }
+    };
+    println!("intendant-server: listening on {bind}");
+    if let Err(e) = serve_listener(app, listener) {
+        eprintln!("intendant-server: serve failed: {e}");
+        std::process::exit(1);
+    }
+}

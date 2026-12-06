@@ -1,0 +1,390 @@
+# Limits and Decisions Ledger (Divergence Ledger)
+
+This is the recreation's living record of build choices, bounded values
+implemented at chosen points, deliberate divergences from the reference
+product's observed behaviour, and flagged spec insufficiencies. Every entry
+is the recreation's own decision — flippable by the project owner, recorded
+here, never presented as a specification fact. Entries are added when the
+code lands, not retrospectively.
+
+## Seeded register — M1 build choices (from the M1 Build Brief, Section 5)
+
+1. One-time-code validity **three minutes**, single-use (WP1) — plan
+   Section 3, from the observed bracket (>153s, ≤181s).
+2. Invitation expiry, session absolute lifetime, idle timeout:
+   deployment-configurable with recorded defaults set at WP1 build time
+   (WP1) — pass UNKNOWNs, observed lower bounds only.
+3. Refresh tokens rotating and single-use (WP1) — unspecified in the pass;
+   chosen.
+4. Sign-in, code, and invitation rate limits exist as configurable values
+   with recorded defaults (WP1) — pass requires limits; values UNKNOWN;
+   observation tripped none at the tested volumes.
+5. Removal authority: Admin removes Members; removing an Admin or the Owner
+   is Owner-only (WP1/WP9) — **invented**; the pass's three-role amendment
+   does not re-specify removal.
+6. Domain-join: exact-domain match on the creator's sign-in domain, toggle
+   ON by default at creation, Admin/Owner-changeable, join creates a
+   Membership without an Invitation record (WP1) — toggle existence and
+   default are walkthrough-established; the rest is **partly invented**.
+7. Channel Sharing default level per Item Type recorded per type (Editor
+   for document-class Items; Viewer where the owning pass is silent) (WP2)
+   — pass leaves the default an open verification item.
+8. In-flight requests honour the access decision made at request start
+   (WP2/WP5) — the pass requires the build to choose.
+9. Mention label rendering follows the pass (current label at read),
+   diverging from the observed original (WP3) — **decided by Shaw
+   2026-12-05: follow the pass.** Closed.
+10. Graph ceilings as deployment configuration; Backlink and candidate page
+    size **50** (WP3) — pass UNKNOWNs.
+11. Pasted raw Item addresses do not auto-resolve to mentions; copied
+    in-system references do (WP3) — unspecified in the pass; chosen.
+12. Property Numbers stored with double semantics (WP4) — matches
+    observation; diverges consciously from the pass's decimal framing.
+13. Unwritten Property defaults are display defaults, not stored values
+    (WP4) — the pass requires the choice be stated.
+14. Empty text is unset (WP4) — the pass requires the choice be stated.
+15. All four definition scopes (Database, Project, Item Type, Workspace)
+    supported from day one (WP4) — the pass leaves Task scope unresolved
+    and forbids cheap retrofit.
+16. Typing a new Tag name while assigning creates the Tag (WP4) — pass
+    leaves it open; chosen.
+17. Formula expression language deferred to M2; the type and its invariants
+    are M1's (WP4) — grammar unspecified in the pass.
+18. File Reference implemented minimally as a File-specialised Item
+    Reference (WP4/WP5) — **invented**; the type is enumerated and
+    specified nowhere.
+19. File size ceiling defaults to 25 mebibytes, configurable;
+    upload transport is chunked and resumable (WP5) — ceiling is the
+    observed instance's stated value; transport shape is the builder's
+    under the pass's no-partial-File rule.
+20. Trash retention defaults to thirty days, operator-configurable (WP5) —
+    Trash/Restore existence established; length unstated.
+21. No replace-contents action and no prior-version list in M1, though
+    versions are stored (WP5) — target behaviour unestablished; scoping
+    decision.
+22. Quarantine release per plan decision D1: administrator release,
+    audited, after re-screening (WP5) — the target's process is a terminal
+    UNKNOWN.
+23. Search maximum page size, Snippet bound, timeout bound, stale-token
+    semantics, Recent List retention, and rate limits as recorded
+    deployment values; freshness build target five seconds for M1 types
+    (WP6) — pass/observation leave these open or lower-bounded.
+24. Saved Search not built in M1 (WP6) — negative finding bounded, not
+    established; scoping decision.
+25. Classification Rules apply to future Entries only; no automatic Noise
+    classification in M1 (WP7) — **decided by Shaw 2026-12-05: follow the
+    observation for M1.** S05 test 23's automatic-classification expectation
+    is formally amended here as M1's one declared acceptance exception,
+    deferred to M3, where the automatic layer takes the form of a
+    per-Member sensitivity sliding scale (off / conservative / aggressive)
+    under the Member's control. Scale range, default position, and
+    interaction with rule precedence are M3 scope.
+26. Done-state retention operator-configurable with a recorded default;
+    counts lag implemented at zero for M1 scale (WP7) — pass UNKNOWNs.
+27. Go-to letter mapping and split/arrange bindings chosen by the build and
+    published in the keymap (WP8) — **invented**; the pass names
+    destinations, not letters, and requires publication.
+28. Layout stored server-side per (Member, Workspace, device class) (WP8)
+    — plan decision D9's default; diverges from the S26 pass's own
+    per-device recommendation.
+29. Shell numeric limits (Panes, history, cache, Layout size, go-to
+    window) set as recorded values (WP8) — pass UNKNOWNs.
+30. Windows desktop shell shipped (WP8) — stack-decision consequence (plan
+    Section 10.1); beyond the spec's named platforms.
+31. Branding basics = Workspace name, icon/initial mark, one accent colour,
+    stored as Workspace policy data (WP9) — **invented** beyond the name;
+    the pass specifies nothing more.
+32. Re-authentication for role changes = a fresh sign-in factor within a
+    recorded window (WP9) — mechanism unspecified in the pass; chosen.
+
+## WP0 entries (2026-12-05)
+
+33. **Provisional codename.** The repository and all crates/packages are
+    named with the codename "recreation" until the project owner decides
+    the product name. Flagged as a placeholder in docs/PROVENANCE.md.
+34. **License file content.** docs/LICENSE carries the Apache License,
+    Version 2.0 text, per the plan's recommendation; provisional until the
+    owner's final license call, which gates the first public release, not
+    this build.
+35. **Zero external dependencies at WP0.** The Rust workspace and the UI
+    package start with no third-party crates or npm packages. Every later
+    dependency enters through docs/dependency-audit.md at introduction.
+36. **In-memory store placement.** core-store carries the persistence
+    traits plus an in-memory reference implementation used by tests and by
+    pre-database development. Production drivers (PostgreSQL in the server,
+    the embedded store in the shells) live outside the core, per the stack
+    record; the in-memory implementation is a test/reference driver, not a
+    production one. Recorded because the stack record describes core-store
+    as traits-only; this is the build's reading of that line, flagged.
+37. **Build venue and repository birth.** At the owner's direction
+    (2026-12-05) the repository is created on the owner's GCP VM
+    (the Clean Room programme's observation host) at /home/friday/recreation, so the first commit
+    and the provenance statement happen there, on the owner's
+    infrastructure — also M1's first deployment target. Toolchain on the
+    VM: Rust 1.94.0 and Node 24.18.0 from the machine's Nix store, linked
+    into ~/bin (see the audit log).
+38. **Commit cadence.** At the owner's direction (2026-12-05): the first
+    commit is made when M1 (WP0–WP9) is complete and its acceptance tests
+    pass, containing the complete M1 with provenance statement, license,
+    and this ledger. Until then the working tree on the VM is the record;
+    dated snapshots of the tree are kept outside the repository at package
+    boundaries as work-in-progress safety.
+39. **GitHub remote.** The repository is prepared for publication under the
+    owner's GitHub account (ShawCole/recreation; the name is provisional
+    and renames cheaply). Git operations use the fleet's existing ShawCole
+    key, copied machine-to-machine from the fleet VPS to this VM at the
+    owner's direction and verified against GitHub as ShawCole on
+    2026-12-05; the push happens after the first commit at M1's end. (A
+    key generated on this VM for this purpose earlier the same day was
+    deleted unused, at the owner's direction.)
+
+## WP1–WP4 entries (2026-12-05, build continuation)
+
+40. **PostgreSQL state found.** The database role and database the build
+    needs were found already present on the VM with zero tables and the
+    service active (their creation predates this run and its outcome had
+    been flagged uncertain). The role password was not recoverable, so it
+    was reset as ordinary fresh setup; the connection string lives in a
+    permission-restricted file outside the repository. No schema existed
+    to preserve or migrate.
+41. **Persistence design.** Domain records are JSON documents behind a
+    (collection, key) store boundary with atomic multi-record write
+    batches; domain mutations are serialised through one write lock so
+    multi-record operations are atomic at the domain level. The
+    PostgreSQL implementation of the boundary lands with the server
+    package in M1; the in-memory reference implementation backs the
+    acceptance suites.
+42. **WP1 landed — lifetimes and limits as configured defaults.** Refresh
+    token life 30 days; session absolute lifetime 30 days; session idle
+    timeout 7 days; invitation life 7 days; re-authentication window
+    5 minutes; one-time-code attempts 5; code requests 10 per hour per
+    address; invitation creates 50 per hour per member. All are
+    deployment-configurable (entry 2, entry 4).
+43. **WP2 landed — supported-level registry.** The set of grantable
+    access levels is registered per item type (the canvas type has no
+    Owner level); a grant of an unregistered level is rejected as a
+    validation error, never silently downgraded. File sharing
+    inheritance from a source item is exactly one hop. Space placements
+    created through the link flow are bound to their structural link's
+    lifetime (entry 7's defaults are realised per type at placement
+    time by the caller).
+44. **WP3 landed — date forms resolve in UTC.** The "tomorrow" and
+    "next week" date-reference forms resolve to start-of-day UTC at
+    creation and never re-resolve; a member-timezone resolution is the
+    more faithful behaviour and is recorded here as a known
+    simplification. Backlink ordering: link kind, source item type,
+    most recent occurrence first, source label in code-point order,
+    identifier.
+45. **WP4 landed — built-in registry and property choices.** Seeded per
+    workspace at creation: Task (Status with the five established
+    options and a Not Started display default; Assignees; Due Date;
+    Start Date; Companies; Contacts), Project (Status with the three
+    established options and a Not Started display default; Due Date),
+    Company (Stage with the four established options and no default —
+    unplaced records read as unset; Owner; Revenue; Last Interaction),
+    Contact (Email; Phone; Company). **No Priority definition is
+    seeded**: the label set is not publicly established and the pass
+    forbids inventing it. Option identifiers are slugs of their
+    labels. Definition deletion requires the caller to confirm the
+    exact affected-item count and cascades to values in the same
+    atomic step; built-in definitions refuse deletion outright.
+    Option deletion requires an explicit remap-or-clear decision
+    while in use. Project- and Database-scoped definitions are stored
+    with their scope but do not apply to items at this layer; their
+    owning subsystems bind them. Formula definitions are creatable
+    and their writes are rejected; the expression language remains
+    deferred (entry 17).
+46. **Cross-service locking convention.** Every public mutating
+    operation takes the domain write lock; when one service must
+    write through another mid-operation (property writes maintaining
+    relation links), it calls the other service's lock-free internal
+    variant. Read operations never take the lock.
+
+47. **License gate refinement (2026-12-05).** The license gate now
+    evaluates SPDX expressions rather than substrings: an OR
+    expression passes when one alternative is copyleft-free, and the
+    election is recorded in the dependency audit (one crate in the
+    current tree, a platform-interface crate pulled in transitively,
+    offers MIT alongside a copyleft alternative; MIT is elected and
+    the copyleft alternative is not taken). A license with no
+    copyleft-free path still fails the gate.
+
+48. **Naming gate refinement (2026-12-05).** The naming gate now
+    matches the vendor words standing alone, not as components of a
+    hyphenated compound: a third-party crate in the tree carries the
+    generic term as one component of its own hyphenated name, and the
+    dependency audit is required to record crate names exactly. The
+    rule keeps its force over the recreation code, identifiers,
+    comments, and prose, and the gate negative demonstration still
+    fires on a standalone use.
+
+49. **WP5 files (2026-12-05).** The ingestion pipeline runs
+    synchronously at ingestion: screening, type confirmation,
+    preview capability, text extraction, then Ready,
+    ProcessingFailed, or Quarantined. Screening matches content
+    against a per-workspace signature list held in the store;
+    the seeded default is the standard antivirus test string, and
+    replacing the list is an administrator act, audited. Text
+    extraction in this milestone covers the text family of types
+    only; PDF text extraction is deferred and recorded as an
+    insufficiency of the milestone, not of the specification.
+    The D1 quarantine release is implemented as decided in the
+    plan: administrator role plus a fresh reauthentication,
+    a re-screen at release, refusal (audited) while the content
+    still matches, and a pipeline re-run on release. Upload
+    sessions enforce the declared size at session start against
+    the 25 MiB ceiling; a completion whose staged bytes disagree
+    with the declared size discards the staged data and creates
+    no file. Attachment ingestion is idempotent per (source item,
+    position). Downloads verify the stored SHA-256 fingerprint on
+    every read.
+
+50. **WP9 administration surface (2026-12-05).** The
+    administration surface adds one rule of its own on top of the
+    identity service: role changes through the administration
+    surface require a fresh reauthentication grant, because the
+    surface is where a hijacked administrator session would do
+    the most damage; the identity service's own role change keeps
+    the pass's behaviour. The surface exposes no content-read
+    path at all — administration is a role, not a back door —
+    and that absence is structural (no function exists) rather
+    than permission-checked. Branding validation accepts CSS hex
+    colours in short or long form.
+
+51. **WP6 search (2026-12-05).** The search index in this
+    milestone is the stored state itself, read fresh at query
+    time: freshness lag is zero by construction, and the pass's
+    bounded-lag posture is satisfied trivially at this scale.
+    The operator set is the published set (type, status,
+    priority, assignee, author, tag, inbox, from, to) with two
+    build-documented additions: due-date and creation-date
+    comparisons in ISO date form. In this milestone `from`
+    evaluates as author and `to` as assignee; their mail-shaped
+    meanings arrive with the mail milestone. Status and priority
+    values match a choice option's full label or its slug form,
+    so multi-word options stay addressable in queries. People
+    values that resolve to no member fall back to plain words,
+    per the pass's amendment behaviour, while unresolvable type,
+    status, and tag values fail the whole query. Saved searches
+    are not built in this milestone (register entry 24 stands).
+
+52. **WP7 inbox (2026-12-05).** Entries are stored per
+    (member, target) with their classification decided at
+    creation; the entry record gained two fields the model
+    lacked — its classification and its handled-at instant for
+    Done ordering. Producers reach the feed only through the
+    event pump over the domain event log, with a per-workspace
+    cursor; the live mappings are direct grants (Share),
+    comment-context person mentions (Mention), and the
+    resolution of a mention when its occurrence is removed.
+    Grant revocation is enforced at read — the entry stops
+    being listable and stops counting, continuously — rather
+    than by pump action, so re-granting through any path raises
+    or aggregates the entry again through that grant's own
+    event. Wake evaluation is lazy at read; no promoter runs in
+    this milestone. Access is re-evaluated on every list and
+    count, so revocation and member removal take effect
+    immediately and silently, as the pass requires.
+
+53. **Identifier serialisation (2026-12-05).** Identifiers now
+    serialise as their hex string everywhere, never as a number.
+    The first end-to-end run with real entropy exposed the flaw:
+    a full-width 128-bit identifier exceeds the range JSON
+    numbers carry, so record persistence itself failed outside
+    the deterministic test entropy. The hex form was already the
+    identifier's public representation on every surface; making
+    it the stored form too removes the whole class. No stored
+    data existed in the old form (the development database held
+    no domain records), so no migration was needed.
+
+54. **WP8 shell (2026-12-05).** Layout is stored server-side
+    keyed by (member, workspace, device class), per plan
+    decision D9; the classes are desktop (the Tauri shell and
+    the web deployment are one class, sharing one codebase) and
+    mobile. Recorded shell limits the pass leaves unknown: at
+    most six panes per layout; a layout document is at most
+    256 KiB serialised; a go-to sequence waits one second for
+    its letter. At the pane bound the shell replaces the
+    least-recently-used pane and tells the member — never a
+    silent refusal, never unbounded growth. The go-to letter
+    assignments are this build's invention, published in the
+    shell's keymap module and in the in-app reference (g then
+    ?): h Home, n Notifications, a Agents, e Email in its
+    Signal view, s Sent, f Files, d Documents, t Tasks,
+    c Calendar, l Channels, u Customers. Split bindings are
+    likewise invented and published: Ctrl/Cmd+\ adds a pane,
+    Ctrl/Cmd+Shift+W closes the focused pane, Alt+arrows move
+    pane focus. The desktop shell is a Tauri project in its own
+    cargo workspace (so the product workspace's dependency
+    rules stand exactly as the stack record states); it
+    compiles clean on this machine and carries platform
+    bridges only. The Windows shell ships as a consequence of
+    the stack decision, recorded as beyond-spec scope. Sign-out
+    removes the member's stored layouts for every device class
+    in the workspace, so the next person on a device starts
+    from the first-run layout.
+
+55. **Server, protocol, and sync landings (2026-12-05).** The
+    PostgreSQL store maps the boundary directly: one records
+    table keyed by (collection, key), one blobs table, and
+    transact as one database transaction. The HTTP transport is
+    a small standard-library server (no web framework entered
+    the dependency set): JSON API plus static serving of the UI
+    build, errors in the protocol's {class, message} shape.
+    This deployment has no mail transport, so the sign-in code
+    endpoint returns the code to the caller; that is a
+    development surface, labelled as such in the UI, and a
+    production deployment delivers the code by mail and never
+    returns it. The protocol crate carries the wire envelope,
+    the operation vocabulary, and the pass's caps as constants;
+    the surfaces those caps bind land in later milestones. The
+    sync engine pages the domain event log by checkpoint;
+    item creation now emits its event (a creation that emitted
+    nothing would have been invisible to replicas). The agent
+    host is a typed contract with a plainly-refusing
+    unavailable implementation, as M1 requires.
+
+56. **Naming gate, underscore compounds (2026-12-05).** The
+    naming gate's compound rule (entry 48) now covers
+    underscored compounds as well as hyphenated ones: the
+    desktop shell's dependency tree contains a third-party
+    crate whose name ends in the generic term after an
+    underscore, and the audit must record crate names exactly.
+    The negative demonstration still fires on a standalone use.
+
+57. **Query tokenisation alignment (2026-12-05).** The live
+    end-to-end run exposed a tokenisation disagreement: document
+    text splits into words on non-alphanumerics, but a plain
+    query term was matched whole, so a hyphenated term could
+    never match the hyphenated word it names. Plain query terms
+    now tokenise exactly as document text does — one term per
+    word — while operator values and quoted phrases keep their
+    own rules. Covered by a WP6 regression test.
+
+58. **Product name decided: Seneschal (2026-12-05).** The
+    provisional codename used through the M1 build was rejected
+    by the project owner, who directed that a product name be
+    chosen. The name chosen is **Seneschal** — the officer who
+    ran the great household: correspondence, records, accounts,
+    and staff, so the owner only made decisions. The rename was
+    applied mechanically across the repository, crates, and
+    packages, the server binary, the shared UI, and the
+    PostgreSQL role and database before any publication, so the
+    public history never carries the codename. Earlier entries
+    in this ledger that use the codename stand as written: they
+    are the record of the build as it happened.
+
+59. **Product name corrected: Intendant (2026-12-05).** Entry 58
+    records the choice of Seneschal, made earlier the same
+    evening and superseded by this entry. The project owner
+    liked the household-officer direction but directed the same
+    office under a different title: the final name is
+    **Intendant** — the king's official who ran a whole
+    province: its money, its records, its order, answering only
+    to the king (the same root as "superintendent"). The rename
+    was applied onward — repository, crates, packages, server
+    binary, shared UI, and the PostgreSQL role and database
+    — again before any publication, so the public history
+    carries neither the provisional codename nor the first
+    chosen name. Earlier entries that use either stand as
+    written, as the record of the path taken.

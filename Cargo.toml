@@ -1,0 +1,18 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/core-domain",
+    "crates/core-store",
+    "crates/core-sync",
+    "crates/core-protocol",
+    "crates/server",
+    "crates/agent-host",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+
+[profile.dev]
+debug = 1
