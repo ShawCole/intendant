@@ -20,6 +20,7 @@ pub mod imports;
 pub mod inbox;
 pub mod layout;
 pub mod links;
+pub mod machines;
 pub mod mail;
 pub mod memory;
 pub mod messaging;

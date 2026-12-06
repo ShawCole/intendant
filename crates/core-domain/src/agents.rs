@@ -84,6 +84,17 @@ pub struct AgentSession {
     pub task_id: Option<Id>,
     pub task_session_id: Option<Id>,
     pub routine_id: Option<Id>,
+    /// Delegate mode (S24 Modes A/B): where set, the session
+    /// acts as this Member — Workspace acts are attributed to
+    /// the holder and bounded by the holder's standing,
+    /// intersected with the session's effective scope. Absent
+    /// for account-holder agents, which act as themselves.
+    #[serde(default)]
+    pub delegate_holder: Option<Id>,
+    /// The connection this session arrived over, where one
+    /// applies (provenance for the attribution chain).
+    #[serde(default)]
+    pub connection_ref: Option<String>,
     /// Which runner executed the session (provenance, not
     /// identity): "simulated" in this build — no live model wire
     /// exists and none is claimed.
@@ -302,6 +313,8 @@ impl<S: Store + BlobStore> Domain<S> {
             task_id,
             task_session_id,
             routine_id,
+            delegate_holder: None,
+            connection_ref: None,
             runner: "simulated".to_string(),
             result_summary: None,
             failure: None,
@@ -379,6 +392,25 @@ impl<S: Store + BlobStore> Domain<S> {
     /// fails, or reaches a gate. Execution is synchronous at the
     /// domain level; the transcript records every call and its
     /// outcome.
+    /// The session-settled event: emitted once at every
+    /// terminal transition (completed, failed, stopped). The
+    /// notification engine (S27) consumes it; the event is a
+    /// pointer, the session record is the truth.
+    fn emit_session_settled(&self, session: &AgentSession) -> DomainResult<()> {
+        self.emit(
+            session.workspace_id,
+            "agent.session_settled",
+            Some(session.agent_id),
+            serde_json::json!({
+                "session_id": session.id.to_hex(),
+                "agent_id": session.agent_id.to_hex(),
+                "invoker_id": session.invoker_id.to_hex(),
+                "state": format!("{:?}", session.state),
+            }),
+        )?;
+        Ok(())
+    }
+
     pub fn run_session(&self, session_id: Id) -> DomainResult<AgentSession> {
         let mut session = self
             .agent_session(session_id)?
@@ -406,6 +438,7 @@ impl<S: Store + BlobStore> Domain<S> {
                 session.ended_at = Some(self.now());
                 self.push_transcript(&mut session, "error", &reason);
                 self.save_session(&session)?;
+                self.emit_session_settled(&session)?;
                 return Ok(session);
             }
             // Gates are enforced here, before dispatch.
@@ -446,6 +479,7 @@ impl<S: Store + BlobStore> Domain<S> {
             self.execute_plan_call(&mut session, &call)?;
             if session.state == AgentSessionState::Failed {
                 self.save_session(&session)?;
+                self.emit_session_settled(&session)?;
                 return Ok(session);
             }
         }
@@ -463,6 +497,7 @@ impl<S: Store + BlobStore> Domain<S> {
         session.result_summary = Some(summary.clone());
         self.push_transcript(&mut session, "result", &summary);
         self.save_session(&session)?;
+        self.emit_session_settled(&session)?;
         Ok(session)
     }
 
@@ -472,11 +507,31 @@ impl<S: Store + BlobStore> Domain<S> {
         call: &PlannedCall,
     ) -> DomainResult<()> {
         let credential = self.session_credential(session);
-        let ctx = ActorContext {
-            user_id: session.agent_id,
-            workspace_id: session.workspace_id,
-            membership_id: session.agent_id,
-            role: crate::Role::Member,
+        // In delegate mode the session acts as its holder: the
+        // dispatch context is the holder's own, so attribution
+        // and standing are the holder's (S24 Section 7). The
+        // session credential still caps what may be done.
+        let ctx = match session.delegate_holder {
+            Some(holder) => match self.active_membership(session.workspace_id, holder)? {
+                Some(membership) => ActorContext {
+                    user_id: holder,
+                    workspace_id: session.workspace_id,
+                    membership_id: membership.id,
+                    role: membership.role,
+                },
+                None => ActorContext {
+                    user_id: session.agent_id,
+                    workspace_id: session.workspace_id,
+                    membership_id: session.agent_id,
+                    role: crate::Role::Member,
+                },
+            },
+            None => ActorContext {
+                user_id: session.agent_id,
+                workspace_id: session.workspace_id,
+                membership_id: session.agent_id,
+                role: crate::Role::Member,
+            },
         };
         self.push_transcript(
             session,
@@ -536,6 +591,7 @@ impl<S: Store + BlobStore> Domain<S> {
         session.ended_at = Some(self.now());
         self.push_transcript(&mut session, "result", "stopped; applied work stands");
         self.save_session(&session)?;
+        self.emit_session_settled(&session)?;
         let requests: Vec<ApprovalRequest> = self.scan(crate::coll::APPROVAL_REQUESTS, "")?;
         for mut r in requests
             .into_iter()

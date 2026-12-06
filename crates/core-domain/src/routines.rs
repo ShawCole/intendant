@@ -347,6 +347,23 @@ impl<S: Store + BlobStore> Domain<S> {
             ended_at: Some(self.now()),
         };
         self.save(crate::coll::ROUTINE_RUNS, &run.id.to_hex(), &run)?;
+        // The run-finished event: the notification engine (S27)
+        // carries the routine-run classes from it.
+        self.emit(
+            ctx.workspace_id,
+            if failed {
+                "routine.run_failed"
+            } else {
+                "routine.run_finished"
+            },
+            None,
+            serde_json::json!({
+                "routine_id": routine.id.to_hex(),
+                "run_id": run.id.to_hex(),
+                "owner_id": routine.owner_id.to_hex(),
+                "session_id": session.id.to_hex(),
+            }),
+        )?;
         let mut updated = routine.clone();
         updated.last_run_at = Some(self.now());
         if failed {

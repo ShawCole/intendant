@@ -1281,3 +1281,50 @@ code lands, not retrospectively.
      let an asker infer about an invisible one beyond the
      filter itself; that residual is recorded here rather than
      claimed solved.
+
+## WP25 entries (2026-12-05)
+
+168. **The bridge is simulated at a declared contract.** No
+     live bridge exists in this build and none is claimed.
+     The contract the simulation implements: the bridge
+     connects outward only and authenticates with a secret
+     shown once at pairing (the Workspace keeps its hash); a
+     second live connection replaces the first and the
+     replacement is recorded (the pass offers either behaviour
+     and requires the build to state its choice); online means
+     connected with a heartbeat inside 120 seconds (a build
+     choice — the pass fixes no window); folder acts are
+     path-checked in the Workspace, and a refused act leaves
+     no record. A real bridge implements the same surface
+     against a real folder.
+169. **Mode B execution is a session flag, not a second
+     engine.** A local-agent session is an ordinary agent
+     session whose dispatch context is the holder's (delegate
+     holder recorded on the session), capped by the Machine's
+     permission catalogue as the invocation scope cap. The
+     transcript opens with the delegation line naming mode,
+     holder, machine, and agent, so the attribution chain the
+     pass requires is in the session's own record.
+170. **Pairing approval by a non-account is refused before it
+     can count.** An approval attempt under a context whose
+     user does not exist (an agent context, a routine's
+     session) fails as not-found and does not consume one of
+     the code's five attempts: the attempt cap guards against
+     Members guessing at someone else's pairing, and a Routine
+     — which may invoke external agents but may never pair a
+     Machine — has no path to the approval act at all.
+171. **The pairing review is rendered from the request.** What
+     the approver is shown (named computer, named agents with
+     custom-command warnings, named folder, the permission
+     catalogue's consent summary) is a deterministic rendering
+     of the recorded request plus the approved permissions,
+     both of which persist — so what was shown is what stands,
+     auditable after the fact.
+172. **Forward events for the notification engine.** Three
+     event additions land with this package, all pointers the
+     S27 engine consumes: agent.session_settled at every
+     terminal session transition, routine.run_finished /
+     routine.run_failed at run completion, and comment ids
+     (plus a document.comment_reply event) on document
+     comments. Consumers read the records the events point at;
+     the events carry no content of their own.

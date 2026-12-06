@@ -1295,7 +1295,10 @@ impl<S: Store> Domain<S> {
                 ctx.workspace_id,
                 "document.comment_created",
                 Some(ctx.user_id),
-                serde_json::json!({ "document_id": document_id.to_hex() }),
+                serde_json::json!({
+                    "document_id": document_id.to_hex(),
+                    "comment_id": comment.id.to_hex(),
+                }),
             )?;
             comment
         };
@@ -1354,6 +1357,16 @@ impl<S: Store> Domain<S> {
             created_at: self.now(),
         });
         self.save_comment(&comment)?;
+        self.emit(
+            ctx.workspace_id,
+            "document.comment_reply",
+            Some(ctx.user_id),
+            serde_json::json!({
+                "document_id": comment.document_id.to_hex(),
+                "comment_id": comment.id.to_hex(),
+                "parent_author_id": comment.author_id.to_hex(),
+            }),
+        )?;
         Ok(comment)
     }
 
