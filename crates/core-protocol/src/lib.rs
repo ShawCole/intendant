@@ -1,14 +1,15 @@
 //! The public protocol (specification pass S09): wire types for
 //! the surface that in-product agents and external tooling call.
 //!
-//! The protocol's authority rule is holder access: a caller
-//! presents a credential, the credential resolves to an actor,
-//! and every operation is evaluated as that actor under the
-//! ordinary permission rules. The protocol defines no scopes of
-//! its own anywhere — the pass is explicit on this — so these
-//! types carry no scope field and no code path consults one.
-//! Narrowing an agent's reach is done with standing (what the
-//! agent's own membership can open), never with protocol scopes.
+//! M4 supersedes the M1 holder-access reading with the project
+//! plan's scopes decision (Option C): a caller presents a
+//! credential, the credential resolves to an actor and carries a
+//! per-surface scope chosen at issue, and every operation is
+//! evaluated first against that scope and then as that actor
+//! under the ordinary permission rules — one authorisation path,
+//! shared with the interface. The scope types live in the domain
+//! (the scope is domain state, issued and revoked there); these
+//! wire types carry the call and its envelope.
 //!
 //! Responses are envelopes: every call returns either a result
 //! or a structured error whose class matches the domain's error
@@ -103,6 +104,26 @@ pub mod methods {
     // Layout (S26 shell state).
     pub const LAYOUT_GET: &str = "layout.get";
     pub const LAYOUT_PUT: &str = "layout.put";
+    // Tasks (S12) through the protocol.
+    pub const TASK_LIST: &str = "task.list";
+    pub const TASK_CREATE: &str = "task.create";
+    pub const TASK_CREATE_BULK: &str = "task.create_bulk";
+    pub const TASK_SET_STATUS: &str = "task.set_status";
+    // Documents (S13).
+    pub const DOCUMENT_GET: &str = "document.get";
+    pub const DOCUMENT_EDIT: &str = "document.edit";
+    // Messaging (S11).
+    pub const MESSAGE_LIST: &str = "message.list";
+    pub const MESSAGE_SEND: &str = "message.send";
+    // Mail (S10): drafts, and the gated send.
+    pub const MAIL_DRAFT_CREATE: &str = "mail.draft.create";
+    pub const MAIL_SEND: &str = "mail.send";
+    // Team Memory (S23).
+    pub const MEMORY_QUERY: &str = "memory.query";
+    pub const MEMORY_ASSERT: &str = "memory.assert";
+    // Agent execution (S20).
+    pub const AGENT_INVOKE: &str = "agent.invoke";
+    pub const AGENT_SESSION_GET: &str = "agent.session.get";
 }
 
 /// Protocol-level caps from the pass, applied by servers before

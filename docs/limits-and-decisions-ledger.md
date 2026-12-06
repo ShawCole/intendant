@@ -1066,3 +1066,29 @@ code lands, not retrospectively.
      exports outgrow record storage should move artefacts to
      files behind the same record — the manifest and
      verification contract do not change.
+144. **M4 build source note (process).** The M4 build brief file
+     as delivered to the builder was truncated on disk partway
+     through WP20 (a literal truncation marker sits where the
+     remainder was cut). The build proceeds from the brief's
+     surviving head, the recreation plan, and the spec passes —
+     the passes are the only requirements source in any case —
+     and the seeded register items that were cut are re-derived
+     from the passes and recorded here as choices land.
+145. **Option C scopes are implemented; the holder-access reading
+     is retired.** A protocol credential carries a per-surface
+     scope (None / Read / Write over the fourteen surfaces); the
+     two documented classes are presets. The consent summary
+     shown at issue is generated from the stored scope, so what
+     was shown is what runs. Scope change is revocation plus
+     reissue, never an edit.
+146. **Identity methods are scope-exempt.** session.whoami and
+     workspace.list carry no surface: a caller must be able to
+     learn who it is before any scope question is meaningful.
+     Every other method is scope-checked before the owning
+     subsystem's permission evaluation runs.
+147. **Mail send through the protocol.** The dispatcher refuses
+     an unapproved agent-authored draft with the domain's own
+     rule and message; an approved send runs through the hosting
+     surface's provider port (the domain holds no provider), so
+     the protocol arm reports that boundary rather than inventing
+     a transport.

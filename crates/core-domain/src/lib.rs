@@ -24,6 +24,7 @@ pub mod messaging;
 pub mod model;
 pub mod permissions;
 pub mod properties;
+pub mod protocol;
 pub mod richtext;
 pub mod search;
 pub mod syncprov;
@@ -37,6 +38,10 @@ pub use foundation::{
 pub use identity::{AcceptOutcome, SessionTokens};
 pub use model::*;
 pub use properties::{OptionDecision, PropertyValueView};
+pub use protocol::{
+    CatalogueEntry, CredentialError, DispatchError, IssuedCredential, ProtocolCredential, Scope,
+    ScopeLevel,
+};
 pub use search::{
     Command, CommandMenu, CommandOutcome, CommandPerson, Facet, SearchQuery, SearchResponse,
     SearchResult, SearchScope, SearchSort,
@@ -389,6 +394,24 @@ pub mod coll {
     pub const PLAN_ASSIGNMENTS: &str = "plan_assignments";
     pub const EXPORTS: &str = "exports";
     pub const DB_QUERIES: &str = "db_queries";
+    pub const PROTOCOL_CREDENTIALS: &str = "protocol_credentials";
+    pub const BULK_CALLS: &str = "bulk_calls";
+    pub const AGENT_PERSONAS: &str = "agent_personas";
+    pub const AGENT_SESSIONS: &str = "agent_sessions";
+    pub const APPROVAL_REQUESTS: &str = "approval_requests";
+    pub const ROUTINES: &str = "routines";
+    pub const ROUTINE_RUNS: &str = "routine_runs";
+    pub const STANDING_APPROVALS: &str = "standing_approvals";
+    pub const SKILLS: &str = "skills";
+    pub const SKILL_ATTACHMENTS: &str = "skill_attachments";
+    pub const MEMORY_ASSERTIONS: &str = "memory_assertions";
+    pub const MEMORY_REVIEWS: &str = "memory_reviews";
+    pub const MACHINES: &str = "machines";
+    pub const PAIRING_CODES: &str = "pairing_codes";
+    pub const LOCAL_AGENTS: &str = "local_agents";
+    pub const NOTIF_PREFS: &str = "notification_preferences";
+    pub const NOTIF_DELIVERIES: &str = "notification_deliveries";
+    pub const NOTIF_ITEM_RULES: &str = "notification_item_rules";
 }
 
 /// Rate-limit helper: counts actions in the current hour bucket for a
