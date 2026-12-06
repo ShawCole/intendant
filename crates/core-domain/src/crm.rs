@@ -661,6 +661,46 @@ impl<S: Store> Domain<S> {
     /// A record's timeline: live associations whose targets the
     /// viewer can open (an unopenable target contributes nothing,
     /// not even its existence), newest first.
+    /// The record whose timeline holds `target_id`, if any
+    /// (used by import undo's built-upon check).
+    pub fn crm_records_referencing(
+        &self,
+        workspace_id: crate::Id,
+        target_id: crate::Id,
+    ) -> DomainResult<Option<crate::Id>> {
+        let Some(setup) = self.crm_setup_record(workspace_id)? else {
+            return Ok(None);
+        };
+        let rows: Vec<crate::databases::DbRecord> = self
+            .scan::<crate::databases::DbRecord>(crate::coll::DB_RECORDS, "")?
+            .into_iter()
+            .filter(|r: &crate::databases::DbRecord| {
+                r.object_id == setup.associations_object_id && !r.deleted
+            })
+            .collect();
+        for row in rows {
+            let suppressed = matches!(
+                row.cells.get(&setup.association_suppressed_field.to_hex()),
+                Some(CellValue::Bool(true))
+            );
+            if suppressed {
+                continue;
+            }
+            if row.cells.get(&setup.association_target_ref_field.to_hex())
+                == Some(&CellValue::Text(target_id.to_hex()))
+            {
+                if let Some(CellValue::Relation(records)) =
+                    row.cells.get(&setup.association_record_field.to_hex())
+                {
+                    if let Some(record_id) = records.first() {
+                        return Ok(Some(*record_id));
+                    }
+                }
+            }
+        }
+        Ok(None)
+    }
+
     pub fn crm_timeline(
         &self,
         ctx: &ActorContext,

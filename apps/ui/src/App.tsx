@@ -11,6 +11,8 @@ import {
   CalendarEventView,
   CrmRecordView,
   EnrichmentOfferView,
+  ImportBatchView,
+  ImportPreviewEntryView,
   DatabaseView,
   MailDraftView,
   MailMessageView,
@@ -2034,7 +2036,132 @@ function CrmPane({ session }: { session: Session }) {
 }
 
 function ImportsPane({ session }: { session: Session }) {
-  return <M3PendingPane session={session} title="Imports" />;
+  const [targetId, setTargetId] = useState("");
+  const [objectsJson, setObjectsJson] = useState(
+    '[{ "source_id": "L1", "fields": { "name": "Ann", "email": "ann@x.com" } }]',
+  );
+  const [mappingJson, setMappingJson] = useState("");
+  const [planId, setPlanId] = useState("");
+  const [preview, setPreview] = useState<ImportPreviewEntryView[]>([]);
+  const [batch, setBatch] = useState<ImportBatchView | null>(null);
+  const [report, setReport] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  const act = async (fn: () => Promise<unknown>) => {
+    try {
+      await fn();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "failed");
+    }
+  };
+
+  return (
+    <div className="surface">
+      {error && <p className="error">{error}</p>}
+      <h3>Imports</h3>
+      <p className="muted">
+        Nothing imports without a Plan and a preview: stage the Plan, read the preview, then
+        execute. The Batch outcome must match the preview.
+      </p>
+      <div className="composer">
+        <input
+          placeholder="target object id (from the Databases pane)"
+          value={targetId}
+          onChange={(e) => setTargetId(e.target.value)}
+        />
+        <button
+          onClick={() =>
+            act(async () => {
+              const view = await api.getDatabase(session, targetId);
+              const nameField = view.fields.find((f) => f.name === "name") ?? view.fields[0];
+              const emailField = view.fields.find((f) => f.name === "email");
+              const mapping = [{ source_field: "name", target: nameField.id }];
+              if (emailField) mapping.push({ source_field: "email", target: emailField.id });
+              setMappingJson(JSON.stringify(mapping));
+            })
+          }
+        >
+          Map name/email fields
+        </button>
+      </div>
+      <textarea
+        rows={5}
+        value={objectsJson}
+        onChange={(e) => setObjectsJson(e.target.value)}
+        placeholder="objects JSON"
+      />
+      <textarea rows={2} value={mappingJson} onChange={(e) => setMappingJson(e.target.value)} placeholder="mapping JSON" />
+      <div className="composer">
+        <button
+          onClick={() =>
+            act(async () => {
+              const result = await api.stageImport(session, {
+                source_kind: "json",
+                target: { kind: "object", id: targetId },
+                mapping: JSON.parse(mappingJson || "[]"),
+                objects: JSON.parse(objectsJson),
+                duplicate_policy: "skip",
+              });
+              setPlanId(result.plan.id);
+              const previewResult = await api.importPreview(session, result.plan.id);
+              setPreview(previewResult.preview);
+            })
+          }
+        >
+          Stage plan + preview
+        </button>
+        <button
+          disabled={!planId}
+          onClick={() =>
+            act(async () => {
+              const result = await api.executeImport(session, planId);
+              setBatch(result.batch);
+            })
+          }
+        >
+          Execute import
+        </button>
+        <button
+          disabled={!batch}
+          onClick={() => act(async () => setBatch((await api.undoImport(session, batch!.item_id)).batch))}
+        >
+          Undo batch
+        </button>
+        <button
+          disabled={!batch}
+          onClick={() =>
+            act(async () => setReport((await api.importFailureReport(session, batch!.item_id)).report))
+          }
+        >
+          Failure report
+        </button>
+      </div>
+      {preview.length > 0 && (
+        <>
+          <h4>Preview</h4>
+          {preview.map((entry) => (
+            <p key={entry.source_id} className="muted">
+              {entry.source_id}: {entry.class} — {entry.reason}
+            </p>
+          ))}
+        </>
+      )}
+      {batch && (
+        <>
+          <h4>
+            Batch: {batch.state}
+          </h4>
+          {batch.notification && <p className="muted">{batch.notification}</p>}
+          {batch.outcomes.map((outcome) => (
+            <p key={outcome.source_id} className="muted">
+              {outcome.source_id}: {outcome.outcome} — {outcome.reason}
+            </p>
+          ))}
+        </>
+      )}
+      {report && <pre className="muted">{report}</pre>}
+    </div>
+  );
 }
 
 function ExportPane({ session }: { session: Session }) {

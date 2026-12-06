@@ -1832,6 +1832,124 @@ impl<S: Store + BlobStore> App<S> {
             }
             // ---- mail (WP15) ----
 
+            // ---- imports (WP18) ----
+            ("POST", ["api", "imports", "plans"]) => {
+                let ctx = self.ctx(req)?;
+                let body = body(req)?;
+                let target = match body["target"]["kind"].as_str() {
+                    Some("tasks") => intendant_core_domain::imports::ImportTarget::Tasks,
+                    Some("documents") => intendant_core_domain::imports::ImportTarget::Documents,
+                    _ => {
+                        let object_id = body["target"]["id"]
+                            .as_str()
+                            .and_then(Id::parse)
+                            .ok_or_else(|| {
+                                Response::error(400, "validation", "target.id is required")
+                            })?;
+                        intendant_core_domain::imports::ImportTarget::Object(object_id)
+                    }
+                };
+                let mapping: Vec<intendant_core_domain::imports::FieldMapping> = body["mapping"]
+                    .as_array()
+                    .map(|arr| {
+                        arr.iter()
+                            .map(|m| intendant_core_domain::imports::FieldMapping {
+                                source_field: m["source_field"].as_str().unwrap_or("").to_string(),
+                                target: m["target"].as_str().unwrap_or("").to_string(),
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let defaults: Vec<(String, String)> = body["defaults"]
+                    .as_object()
+                    .map(|obj| {
+                        obj.iter()
+                            .map(|(k, v)| (k.clone(), v.as_str().unwrap_or("").to_string()))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let ignored_fields: Vec<String> = body["ignored_fields"]
+                    .as_array()
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let objects: Vec<intendant_core_domain::imports::ImportObject> = body["objects"]
+                    .as_array()
+                    .map(|arr| {
+                        arr.iter()
+                            .map(|o| intendant_core_domain::imports::ImportObject {
+                                source_id: o["source_id"].as_str().unwrap_or("").to_string(),
+                                fields: o["fields"]
+                                    .as_object()
+                                    .map(|obj| {
+                                        obj.iter()
+                                            .map(|(k, v)| {
+                                                (k.clone(), v.as_str().unwrap_or("").to_string())
+                                            })
+                                            .collect()
+                                    })
+                                    .unwrap_or_default(),
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let policy = match body["duplicate_policy"].as_str() {
+                    Some("update") => intendant_core_domain::imports::DuplicatePolicy::Update,
+                    _ => intendant_core_domain::imports::DuplicatePolicy::Skip,
+                };
+                let plan = self
+                    .domain
+                    .stage_import(
+                        &ctx,
+                        body["source_kind"].as_str().unwrap_or("custom"),
+                        target,
+                        mapping,
+                        defaults,
+                        ignored_fields,
+                        body["timezone_offset_minutes"].as_i64().unwrap_or(0),
+                        body["currency"].as_str().unwrap_or("USD"),
+                        policy,
+                        body["notify_assignees"].as_bool().unwrap_or(false),
+                        objects,
+                    )
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "plan": plan }))
+            }
+            ("GET", ["api", "imports", "plans", _id, "preview"]) => {
+                let ctx = self.ctx(req)?;
+                let preview = self
+                    .domain
+                    .preview_import(&ctx, id_at(3)?)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "preview": preview }))
+            }
+            ("POST", ["api", "imports", "plans", _id, "execute"]) => {
+                let ctx = self.ctx(req)?;
+                let batch = self
+                    .domain
+                    .execute_import(&ctx, id_at(3)?)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "batch": batch }))
+            }
+            ("POST", ["api", "imports", "batches", _id, "undo"]) => {
+                let ctx = self.ctx(req)?;
+                let batch = self
+                    .domain
+                    .undo_import(&ctx, id_at(3)?)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "batch": batch }))
+            }
+            ("GET", ["api", "imports", "batches", _id, "failure-report"]) => {
+                let ctx = self.ctx(req)?;
+                let report = self
+                    .domain
+                    .import_failure_report(&ctx, id_at(3)?)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "report": report }))
+            }
             // ---- CRM (WP17) ----
             ("POST", ["api", "crm", "setup"]) => {
                 let ctx = self.ctx(req)?;

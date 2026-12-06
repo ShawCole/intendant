@@ -361,6 +361,22 @@ export const api = {
     call<{ offers: EnrichmentOfferView[] }>(session, "GET", "/api/crm/enrichment-queue"),
   crmApplyEnrichment: (session: Session, offerId: string) =>
     call<{ offer: EnrichmentOfferView }>(session, "POST", `/api/crm/enrichment/${offerId}/apply`),
+
+  // ---- M3: imports ----
+  stageImport: (session: Session, body: Record<string, unknown>) =>
+    call<{ plan: ImportPlanView }>(session, "POST", "/api/imports/plans", body),
+  importPreview: (session: Session, planId: string) =>
+    call<{ preview: ImportPreviewEntryView[] }>(
+      session,
+      "GET",
+      `/api/imports/plans/${planId}/preview`,
+    ),
+  executeImport: (session: Session, planId: string) =>
+    call<{ batch: ImportBatchView }>(session, "POST", `/api/imports/plans/${planId}/execute`),
+  undoImport: (session: Session, batchId: string) =>
+    call<{ batch: ImportBatchView }>(session, "POST", `/api/imports/batches/${batchId}/undo`),
+  importFailureReport: (session: Session, batchId: string) =>
+    call<{ report: string }>(session, "GET", `/api/imports/batches/${batchId}/failure-report`),
 };
 
 export interface ProviderConnectionView {
@@ -463,6 +479,26 @@ export interface EnrichmentOfferView {
   field_name: string;
   source: string;
   status: string;
+}
+
+
+export interface ImportPlanView {
+  id: string;
+  source_kind: string;
+  executed: boolean;
+}
+
+export interface ImportPreviewEntryView {
+  source_id: string;
+  class: string;
+  reason: string;
+}
+
+export interface ImportBatchView {
+  item_id: string;
+  state: string;
+  notification: string | null;
+  outcomes: { source_id: string; outcome: string; reason: string }[];
 }
 
 export interface FileView {

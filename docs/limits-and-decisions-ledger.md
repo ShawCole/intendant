@@ -1034,3 +1034,21 @@ code lands, not retrospectively.
      and Documents by target kind), and association source and
      suppression state live on the Junction Record, which is
      what makes suppression durable across re-sync.
+136. **Retention defaults.** Done Inbox Entries are pruned on
+     the M1 schedule; Booking Links carry no expiry unless the
+     owner sets one (entry 134); Export artefacts are retained
+     until the requesting administrator deletes them. No other
+     retention default is introduced by M3.
+137. **Import sources are adapters.** Tabular data, markdown
+     files, and the three dedicated source shapes discovery
+     established (a document/notes export, a task-tracker
+     export, a team-chat export) are adapters producing staged
+     objects over the one Plan / preview / Batch contract; no
+     source has its own execution path. The team-chat adapter
+     imports channel archives as documents — it does not
+     pretend to recreate live channels, and no Import artefact
+     claims to be a Sync. The Update-conflict rule is the
+     build's stated choice where the pass leaves it open: a
+     field whose current value differs from what the import
+     last wrote is member-edited and is kept, and the Batch
+     outcome names it.

@@ -1065,3 +1065,125 @@ fn http_m3_crm_end_to_end() {
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["board"][0]["records"].as_array().unwrap().len(), 1);
 }
+
+// ---- WP18 (S25) HTTP surface ----
+
+#[test]
+fn http_m3_imports_end_to_end() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let app = Arc::new(App {
+        domain: Domain::with_defaults(MemStore::new()),
+        dist: std::path::PathBuf::from("/nonexistent-dist"),
+        provider: Default::default(),
+    });
+    std::thread::spawn(move || {
+        let _ = serve_listener(app, listener);
+    });
+    let client = Client { port };
+    let (status, body) = client.call(
+        "POST",
+        "/api/auth/code",
+        None,
+        None,
+        Some(serde_json::json!({ "email": "owner@example.com" })),
+    );
+    assert_eq!(status, 200, "{body}");
+    let code = body["code"].as_str().unwrap().to_string();
+    let (status, body) = client.call(
+        "POST",
+        "/api/auth/redeem",
+        None,
+        None,
+        Some(serde_json::json!({ "email": "owner@example.com", "code": code })),
+    );
+    assert_eq!(status, 200, "{body}");
+    let token = body["access_token"].as_str().unwrap().to_string();
+    let (status, body) = client.call(
+        "POST",
+        "/api/workspaces",
+        Some(&token),
+        None,
+        Some(serde_json::json!({ "name": "Team" })),
+    );
+    assert_eq!(status, 200, "{body}");
+    let ws = body["id"].as_str().unwrap().to_string();
+    // A target database through the M2 surface.
+    let (status, body) = client.call(
+        "POST",
+        "/api/databases",
+        Some(&token),
+        Some(&ws),
+        Some(serde_json::json!({
+            "name": "Leads",
+            "fields": [{ "name": "name", "label": "Name", "type": "text" }]
+        })),
+    );
+    assert_eq!(status, 200, "{body}");
+    let object_id = body["id"].as_str().unwrap().to_string();
+    let (status, body) = client.call(
+        "GET",
+        &format!("/api/databases/{object_id}"),
+        Some(&token),
+        Some(&ws),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    let name_field = body["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["name"] == "name")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (status, body) = client.call(
+        "POST",
+        "/api/imports/plans",
+        Some(&token),
+        Some(&ws),
+        Some(serde_json::json!({
+            "source_kind": "json",
+            "target": { "kind": "object", "id": object_id },
+            "mapping": [{ "source_field": "name", "target": name_field }],
+            "objects": [
+                { "source_id": "L1", "fields": { "name": "Ann" } },
+                { "source_id": "L2", "fields": { "name": "Bob" } }
+            ],
+            "duplicate_policy": "skip"
+        })),
+    );
+    assert_eq!(status, 200, "{body}");
+    let plan_id = body["plan"]["id"].as_str().unwrap().to_string();
+    let (status, body) = client.call(
+        "GET",
+        &format!("/api/imports/plans/{plan_id}/preview"),
+        Some(&token),
+        Some(&ws),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["preview"].as_array().unwrap().len(), 2);
+    assert_eq!(body["preview"][0]["class"], "create");
+    let (status, body) = client.call(
+        "POST",
+        &format!("/api/imports/plans/{plan_id}/execute"),
+        Some(&token),
+        Some(&ws),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["batch"]["state"], "completed");
+    assert_eq!(body["batch"]["outcomes"][0]["outcome"], "created");
+    let batch_id = body["batch"]["item_id"].as_str().unwrap().to_string();
+    let (status, body) = client.call(
+        "POST",
+        &format!("/api/imports/batches/{batch_id}/undo"),
+        Some(&token),
+        Some(&ws),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["batch"]["state"], "undone");
+}
