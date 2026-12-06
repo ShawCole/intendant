@@ -9,7 +9,8 @@
 
 use intendant_core_domain::documents::Placement;
 use intendant_core_domain::inbox::InboxView;
-use intendant_core_domain::richtext::RichText;
+use intendant_core_domain::messaging::{ChannelVisibility, NotificationPreference, SendMessage};
+use intendant_core_domain::richtext::{Inline, RichText};
 use intendant_core_domain::tasks::{
     AssigneeKind, CreateTask, GroupBy, Priority, TaskSort, TaskStatus, TaskViewKind,
 };
@@ -65,6 +66,92 @@ fn project_json(project: &intendant_core_domain::tasks::Project) -> serde_json::
         "updated_at": project.updated_at,
     })
 }
+
+fn space_json(space: &intendant_core_domain::messaging::MessagingSpace) -> serde_json::Value {
+    serde_json::json!({
+        "id": space.space_id.to_hex(),
+        "kind": format!("{:?}", space.kind),
+        "visibility": space.visibility.map(|v| format!("{v:?}")),
+        "name": space.name,
+        "picture": space.picture,
+        "archived": space.archived,
+        "created_by": space.created_by.to_hex(),
+        "created_at": space.created_at,
+    })
+}
+
+fn message_json(view: &intendant_core_domain::messaging::MessageView) -> serde_json::Value {
+    let message = &view.message;
+    serde_json::json!({
+        "id": message.id.to_hex(),
+        "space_id": message.space_id.to_hex(),
+        "author_id": message.author_id.to_hex(),
+        "author_kind": format!("{:?}", message.author_kind),
+        "text": message.visible_text(),
+        "thread_root": message.thread_root.map(|r| r.to_hex()),
+        "position": message.position,
+        "edited_at": message.edited_at,
+        "deleted": message.deleted,
+        "created_at": message.created_at,
+        "reply_count": view.reply_count,
+        "collapsed_count": view.collapsed_count,
+        "inline_replies": view.inline_replies.iter().map(|r| serde_json::json!({
+            "id": r.id.to_hex(),
+            "author_id": r.author_id.to_hex(),
+            "text": r.visible_text(),
+            "position": r.position,
+            "created_at": r.created_at,
+        })).collect::<Vec<_>>(),
+        "reactions": view.reactions.iter().map(|r| serde_json::json!({
+            "symbol": r.symbol,
+            "count": r.count,
+            "mine": r.mine,
+        })).collect::<Vec<_>>(),
+    })
+}
+
+/// Build a message body from the wire shape: plain text plus
+/// optional mention identifier arrays (member and item).
+fn message_body(body: &serde_json::Value) -> RichText {
+    let text = body["text"].as_str().unwrap_or("");
+    let mut inlines = vec![Inline::plain(text)];
+    if let Some(members) = body["mention_member_ids"].as_array() {
+        for member in members {
+            if let Some(id) = member.as_str().and_then(Id::parse) {
+                inlines.push(Inline::mention_member(
+                    id,
+                    format!(" @{}", &id.to_hex()[..8]),
+                ));
+            }
+        }
+    }
+    if let Some(items) = body["mention_item_ids"].as_array() {
+        for item in items {
+            if let Some(id) = item.as_str().and_then(Id::parse) {
+                inlines.push(Inline::mention_item(
+                    id,
+                    format!(" [{}]", &id.to_hex()[..8]),
+                ));
+            }
+        }
+    }
+    RichText {
+        blocks: vec![intendant_core_domain::richtext::Block::Paragraph { inlines }],
+    }
+}
+
+fn id_array(body: &serde_json::Value, key: &str) -> Vec<Id> {
+    body[key]
+        .as_array()
+        .map(|entries| {
+            entries
+                .iter()
+                .filter_map(|v| v.as_str().and_then(Id::parse))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 use intendant_core_store::{BlobStore, Store};
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -923,6 +1010,280 @@ impl<S: Store + BlobStore> App<S> {
                         "index": i, "text": text,
                     })).collect::<Vec<_>>(),
                 }))
+            }
+
+            // ---- messaging (S11) ----
+            ("POST", ["api", "messaging", "channels"]) => {
+                let ctx = self.ctx(req)?;
+                let body = req
+                    .json()
+                    .map_err(|(s, m)| Response::error(s, "validation", &m))?;
+                let visibility = match body["visibility"].as_str().unwrap_or("team") {
+                    "private" => ChannelVisibility::Private,
+                    _ => ChannelVisibility::TeamVisible,
+                };
+                let created = self
+                    .domain
+                    .create_channel(
+                        &ctx,
+                        body["name"].as_str().unwrap_or(""),
+                        visibility,
+                        body["picture"].as_str().map(|s| s.to_string()),
+                        &id_array(&body, "participant_ids"),
+                    )
+                    .map_err(domain_error)?;
+                ok(space_json(&created))
+            }
+            ("GET", ["api", "messaging", "directory"]) => {
+                let ctx = self.ctx(req)?;
+                let spaces = self.domain.channel_directory(&ctx).map_err(domain_error)?;
+                ok(serde_json::json!({
+                    "spaces": spaces.iter().map(space_json).collect::<Vec<_>>(),
+                }))
+            }
+            ("GET", ["api", "messaging", "spaces"]) => {
+                let ctx = self.ctx(req)?;
+                let spaces = self.domain.list_my_spaces(&ctx).map_err(domain_error)?;
+                let mut out = Vec::new();
+                for space in &spaces {
+                    let mut entry = space_json(space);
+                    entry["unread_count"] = serde_json::json!(self
+                        .domain
+                        .unread_count(&ctx, space.space_id)
+                        .unwrap_or(0));
+                    out.push(entry);
+                }
+                ok(serde_json::json!({ "spaces": out }))
+            }
+            ("POST", ["api", "messaging", "dm"]) => {
+                let ctx = self.ctx(req)?;
+                let body = req
+                    .json()
+                    .map_err(|(s, m)| Response::error(s, "validation", &m))?;
+                let other = parse_id(body["user_id"].as_str().unwrap_or(""))?;
+                let space = self
+                    .domain
+                    .open_direct_message(&ctx, other)
+                    .map_err(domain_error)?;
+                ok(space_json(&space))
+            }
+            ("POST", ["api", "messaging", "groups"]) => {
+                let ctx = self.ctx(req)?;
+                let body = req
+                    .json()
+                    .map_err(|(s, m)| Response::error(s, "validation", &m))?;
+                let space = self
+                    .domain
+                    .create_group_conversation(
+                        &ctx,
+                        body["name"].as_str(),
+                        &id_array(&body, "participant_ids"),
+                    )
+                    .map_err(domain_error)?;
+                ok(space_json(&space))
+            }
+            ("POST", ["api", "messaging", "spaces", id, "join"]) => {
+                let ctx = self.ctx(req)?;
+                let space_id = parse_id(id)?;
+                let space = self
+                    .domain
+                    .join_channel(&ctx, space_id)
+                    .map_err(domain_error)?;
+                ok(space_json(&space))
+            }
+            ("POST", ["api", "messaging", "spaces", id, "leave"]) => {
+                let ctx = self.ctx(req)?;
+                let space_id = parse_id(id)?;
+                self.domain
+                    .leave_messaging_space(&ctx, space_id)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "left": true }))
+            }
+            ("POST", ["api", "messaging", "spaces", id, "archive"]) => {
+                let ctx = self.ctx(req)?;
+                let space_id = parse_id(id)?;
+                let space = self
+                    .domain
+                    .archive_space(&ctx, space_id)
+                    .map_err(domain_error)?;
+                ok(space_json(&space))
+            }
+            ("POST", ["api", "messaging", "spaces", id, "participants"]) => {
+                let ctx = self.ctx(req)?;
+                let space_id = parse_id(id)?;
+                let body = req
+                    .json()
+                    .map_err(|(s, m)| Response::error(s, "validation", &m))?;
+                let user_id = parse_id(body["user_id"].as_str().unwrap_or(""))?;
+                self.domain
+                    .add_member_to_space(&ctx, space_id, user_id)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "added": true }))
+            }
+            ("POST", ["api", "messaging", "spaces", id, "read"]) => {
+                let ctx = self.ctx(req)?;
+                let space_id = parse_id(id)?;
+                let position = self
+                    .domain
+                    .mark_space_read(&ctx, space_id)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "read_position": position }))
+            }
+            ("POST", ["api", "messaging", "spaces", id, "unread"]) => {
+                let ctx = self.ctx(req)?;
+                let space_id = parse_id(id)?;
+                let body = req
+                    .json()
+                    .map_err(|(s, m)| Response::error(s, "validation", &m))?;
+                let at = body["message_id"].as_str().and_then(Id::parse);
+                let position = self
+                    .domain
+                    .mark_space_unread(&ctx, space_id, at)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "read_position": position }))
+            }
+            ("POST", ["api", "messaging", "spaces", id, "preference"]) => {
+                let ctx = self.ctx(req)?;
+                let space_id = parse_id(id)?;
+                let body = req
+                    .json()
+                    .map_err(|(s, m)| Response::error(s, "validation", &m))?;
+                let preference = match body["preference"].as_str().unwrap_or("") {
+                    "mentions_only" => NotificationPreference::MentionsOnly,
+                    "muted" => NotificationPreference::Muted,
+                    "snoozed" => NotificationPreference::Snoozed,
+                    _ => NotificationPreference::AllActivity,
+                };
+                let participant = self
+                    .domain
+                    .set_notification_preference(
+                        &ctx,
+                        space_id,
+                        preference,
+                        body["snooze_until"].as_i64(),
+                    )
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({
+                    "preference": format!("{:?}", participant.preference),
+                    "snooze_until": participant.snooze_until,
+                }))
+            }
+            ("GET", ["api", "messaging", "spaces", id, "messages"]) => {
+                let ctx = self.ctx(req)?;
+                let space_id = parse_id(id)?;
+                let cursor: Option<u64> = req.query_param("cursor").and_then(|c| c.parse().ok());
+                let page = self
+                    .domain
+                    .list_history(&ctx, space_id, cursor)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({
+                    "messages": page.messages.iter().map(message_json).collect::<Vec<_>>(),
+                    "next_cursor": page.next_cursor,
+                }))
+            }
+            ("POST", ["api", "messaging", "spaces", id, "messages"]) => {
+                let ctx = self.ctx(req)?;
+                let space_id = parse_id(id)?;
+                let body = req
+                    .json()
+                    .map_err(|(s, m)| Response::error(s, "validation", &m))?;
+                let thread_root = body["thread_root"].as_str().and_then(Id::parse);
+                let message = self
+                    .domain
+                    .send_message(
+                        &ctx,
+                        space_id,
+                        SendMessage {
+                            body: message_body(&body),
+                            thread_root,
+                            attachments: id_array(&body, "attachment_ids"),
+                            composition_id: body["composition_id"].as_str().map(|s| s.to_string()),
+                        },
+                    )
+                    .map_err(domain_error)?;
+                let view = self
+                    .domain
+                    .get_message_view(&ctx, message.id)
+                    .map_err(domain_error)?;
+                ok(message_json(&view))
+            }
+            ("GET", ["api", "messaging", "messages", id, "thread"]) => {
+                let ctx = self.ctx(req)?;
+                let message_id = parse_id(id)?;
+                let thread = self
+                    .domain
+                    .get_thread(&ctx, message_id)
+                    .map_err(domain_error)?;
+                let root_view = self
+                    .domain
+                    .get_message_view(&ctx, thread.root.id)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({
+                    "root": message_json(&root_view),
+                    "replies": thread.replies.iter().map(|r| serde_json::json!({
+                        "id": r.id.to_hex(),
+                        "author_id": r.author_id.to_hex(),
+                        "author_kind": format!("{:?}", r.author_kind),
+                        "text": r.visible_text(),
+                        "position": r.position,
+                        "edited_at": r.edited_at,
+                        "deleted": r.deleted,
+                        "created_at": r.created_at,
+                    })).collect::<Vec<_>>(),
+                }))
+            }
+            ("POST", ["api", "messaging", "messages", id, "react"]) => {
+                let ctx = self.ctx(req)?;
+                let message_id = parse_id(id)?;
+                let body = req
+                    .json()
+                    .map_err(|(s, m)| Response::error(s, "validation", &m))?;
+                let present = self
+                    .domain
+                    .toggle_reaction(&ctx, message_id, body["symbol"].as_str().unwrap_or(""))
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "present": present }))
+            }
+            ("POST", ["api", "messaging", "messages", id, "edit"]) => {
+                let ctx = self.ctx(req)?;
+                let message_id = parse_id(id)?;
+                let body = req
+                    .json()
+                    .map_err(|(s, m)| Response::error(s, "validation", &m))?;
+                let message = self
+                    .domain
+                    .edit_message(&ctx, message_id, message_body(&body))
+                    .map_err(domain_error)?;
+                let view = self
+                    .domain
+                    .get_message_view(&ctx, message.id)
+                    .map_err(domain_error)?;
+                ok(message_json(&view))
+            }
+            ("POST", ["api", "messaging", "messages", id, "delete"]) => {
+                let ctx = self.ctx(req)?;
+                let message_id = parse_id(id)?;
+                let message = self
+                    .domain
+                    .delete_message(&ctx, message_id)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "deleted": message.deleted }))
+            }
+            ("POST", ["api", "messaging", "messages", id, "task"]) => {
+                let ctx = self.ctx(req)?;
+                let message_id = parse_id(id)?;
+                let body = req
+                    .json()
+                    .map_err(|(s, m)| Response::error(s, "validation", &m))?;
+                let task = self
+                    .domain
+                    .create_task_from_message(
+                        &ctx,
+                        message_id,
+                        body["title"].as_str().unwrap_or("Task from message"),
+                    )
+                    .map_err(domain_error)?;
+                ok(task_json(&task))
             }
             // ---- layout ----
             ("GET", ["api", "layout"]) => {

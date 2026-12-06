@@ -405,3 +405,180 @@ fn http_documents_end_to_end() {
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["documents"].as_array().unwrap().len(), 2);
 }
+
+// ---- WP12 (S11) HTTP surface ----
+
+#[test]
+fn http_messaging_end_to_end() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let app = Arc::new(App {
+        domain: Domain::with_defaults(MemStore::new()),
+        dist: std::path::PathBuf::from("/nonexistent-dist"),
+    });
+    std::thread::spawn(move || {
+        let _ = serve_listener(app, listener);
+    });
+    let client = Client { port };
+    let (status, body) = client.call(
+        "POST",
+        "/api/auth/code",
+        None,
+        None,
+        Some(serde_json::json!({ "email": "owner@example.com" })),
+    );
+    assert_eq!(status, 200, "{body}");
+    let code = body["code"].as_str().unwrap().to_string();
+    let (status, body) = client.call(
+        "POST",
+        "/api/auth/redeem",
+        None,
+        None,
+        Some(serde_json::json!({ "email": "owner@example.com", "code": code })),
+    );
+    assert_eq!(status, 200, "{body}");
+    let token = body["access_token"].as_str().unwrap().to_string();
+    let (status, body) = client.call(
+        "POST",
+        "/api/workspaces",
+        Some(&token),
+        None,
+        Some(serde_json::json!({ "name": "Team" })),
+    );
+    assert_eq!(status, 200, "{body}");
+    let ws = body["id"].as_str().unwrap().to_string();
+
+    // Create a channel, post, reply in a thread, react, read.
+    let (status, body) = client.call(
+        "POST",
+        "/api/messaging/channels",
+        Some(&token),
+        Some(&ws),
+        Some(serde_json::json!({ "name": "general", "visibility": "team" })),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["kind"], "Channel");
+    let space_id = body["id"].as_str().unwrap().to_string();
+    let (status, body) = client.call(
+        "POST",
+        &format!("/api/messaging/spaces/{space_id}/messages"),
+        Some(&token),
+        Some(&ws),
+        Some(serde_json::json!({ "text": "hello channel" })),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["text"], "hello channel");
+    let message_id = body["id"].as_str().unwrap().to_string();
+    let (status, body) = client.call(
+        "POST",
+        &format!("/api/messaging/spaces/{space_id}/messages"),
+        Some(&token),
+        Some(&ws),
+        Some(serde_json::json!({ "text": "threaded reply", "thread_root": message_id })),
+    );
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = client.call(
+        "GET",
+        &format!("/api/messaging/messages/{message_id}/thread"),
+        Some(&token),
+        Some(&ws),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["replies"].as_array().unwrap().len(), 1);
+    let (status, body) = client.call(
+        "POST",
+        &format!("/api/messaging/messages/{message_id}/react"),
+        Some(&token),
+        Some(&ws),
+        Some(serde_json::json!({ "symbol": "👍" })),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["present"], true);
+    let (status, body) = client.call(
+        "GET",
+        &format!("/api/messaging/spaces/{space_id}/messages"),
+        Some(&token),
+        Some(&ws),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["messages"].as_array().unwrap().len(), 2);
+    assert_eq!(body["messages"][0]["reply_count"], 1);
+    assert_eq!(body["messages"][0]["reactions"][0]["count"], 1);
+
+    // Task from a message, edit, preference, read, archive.
+    let (status, body) = client.call(
+        "POST",
+        &format!("/api/messaging/messages/{message_id}/task"),
+        Some(&token),
+        Some(&ws),
+        Some(serde_json::json!({ "title": "Follow up" })),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["title"], "Follow up");
+    let (status, body) = client.call(
+        "POST",
+        &format!("/api/messaging/messages/{message_id}/edit"),
+        Some(&token),
+        Some(&ws),
+        Some(serde_json::json!({ "text": "hello channel, edited" })),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["text"], "hello channel, edited");
+    assert!(body["edited_at"].is_number());
+    let (status, body) = client.call(
+        "POST",
+        &format!("/api/messaging/spaces/{space_id}/preference"),
+        Some(&token),
+        Some(&ws),
+        Some(serde_json::json!({ "preference": "mentions_only" })),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["preference"], "MentionsOnly");
+    let (status, body) = client.call(
+        "POST",
+        &format!("/api/messaging/spaces/{space_id}/read"),
+        Some(&token),
+        Some(&ws),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["read_position"], 2);
+    let (status, body) = client.call(
+        "GET",
+        "/api/messaging/spaces",
+        Some(&token),
+        Some(&ws),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["spaces"][0]["unread_count"], 0);
+    let (status, body) = client.call(
+        "POST",
+        &format!("/api/messaging/spaces/{space_id}/archive"),
+        Some(&token),
+        Some(&ws),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["archived"], true);
+    let (status, _body) = client.call(
+        "POST",
+        &format!("/api/messaging/spaces/{space_id}/messages"),
+        Some(&token),
+        Some(&ws),
+        Some(serde_json::json!({ "text": "too late" })),
+    );
+    assert_eq!(status, 409);
+    // Directory lists the team channel.
+    let (status, body) = client.call(
+        "GET",
+        "/api/messaging/directory",
+        Some(&token),
+        Some(&ws),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["spaces"].as_array().unwrap().len(), 1);
+}

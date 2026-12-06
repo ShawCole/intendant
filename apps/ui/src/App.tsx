@@ -5,7 +5,10 @@ import {
   InboxEntryView,
   LayoutDocument,
   loadSession,
+  MessageReplyView,
+  MessageView,
   PaneState,
+  SpaceView,
   saveSession,
   Session,
 } from "./api";
@@ -370,6 +373,9 @@ function Shell({ session, theme, chooseTheme, onSignOut }: ShellProps) {
         <button className="nav" onClick={() => openSurface({ surface: "documents" })}>
           Documents
         </button>
+        <button className="nav" onClick={() => openSurface({ surface: "messages" })}>
+          Messages
+        </button>
         <button className="nav" onClick={() => openSurface({ surface: "search" })}>
           Search
         </button>
@@ -513,6 +519,8 @@ function PaneBody({
       return <TasksPane session={session} />;
     case "documents":
       return <DocumentsPane session={session} />;
+    case "messages":
+      return <MessagesPane session={session} />;
     case "search":
       return <SearchPane session={session} openSurface={openSurface} />;
     default:
@@ -1100,6 +1108,201 @@ function KeymapOverlay({ close }: { close: () => void }) {
         <p className="muted">The keymap is fixed; there is no remapping.</p>
         <button onClick={close}>Close</button>
       </div>
+    </div>
+  );
+}
+
+function MessagesPane({ session }: { session: Session }) {
+  const [spaces, setSpaces] = useState<SpaceView[]>([]);
+  const [directory, setDirectory] = useState<SpaceView[]>([]);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [messages, setMessages] = useState<MessageView[]>([]);
+  const [draft, setDraft] = useState("");
+  const [channelName, setChannelName] = useState("");
+  const [thread, setThread] = useState<{ root: MessageView; replies: MessageReplyView[] } | null>(
+    null,
+  );
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const loadSpaces = useCallback(async () => {
+    try {
+      const [mine, all] = await Promise.all([
+        api.messagingSpaces(session),
+        api.messagingDirectory(session),
+      ]);
+      setSpaces(mine.spaces);
+      setDirectory(all.spaces);
+      if (!selected && mine.spaces.length > 0) setSelected(mine.spaces[0].id);
+    } catch {
+      setNotice("Could not load spaces.");
+    }
+  }, [session, selected]);
+
+  const loadMessages = useCallback(async () => {
+    if (!selected) return;
+    try {
+      const result = await api.spaceMessages(session, selected);
+      setMessages(result.messages);
+    } catch {
+      setNotice("Could not load messages.");
+    }
+  }, [session, selected]);
+
+  useEffect(() => {
+    void loadSpaces();
+  }, [loadSpaces]);
+  useEffect(() => {
+    void loadMessages();
+  }, [loadMessages]);
+
+  const send = async () => {
+    if (!selected || !draft.trim()) return;
+    try {
+      await api.sendMessage(session, selected, draft);
+      setDraft("");
+      await loadMessages();
+      await api.markSpaceRead(session, selected);
+    } catch {
+      setNotice("Message was not sent.");
+    }
+  };
+
+  const openThread = async (message: MessageView) => {
+    try {
+      setThread(await api.messageThread(session, message.id));
+    } catch {
+      setNotice("Could not open the thread.");
+    }
+  };
+
+  return (
+    <div className="surface">
+      <h2>Messages</h2>
+      {notice && <p className="notice">{notice}</p>}
+      <div className="row">
+        <input
+          value={channelName}
+          onChange={(e) => setChannelName(e.target.value)}
+          placeholder="New channel name"
+        />
+        <button
+          onClick={async () => {
+            if (!channelName.trim()) return;
+            await api.createChannel(session, channelName.trim(), "team");
+            setChannelName("");
+            await loadSpaces();
+          }}
+        >
+          Create channel
+        </button>
+      </div>
+      <ul className="list">
+        {spaces.map((space) => (
+          <li key={space.id}>
+            <button className="nav" onClick={() => setSelected(space.id)}>
+              {space.name}
+              {space.archived ? " (archived)" : ""}
+              {(space.unread_count ?? 0) > 0 && (
+                <span className="badge">{space.unread_count}</span>
+              )}
+            </button>
+          </li>
+        ))}
+      </ul>
+      {directory.filter((d) => !spaces.some((s) => s.id === d.id)).length > 0 && (
+        <>
+          <h3>Directory</h3>
+          <ul className="list">
+            {directory
+              .filter((d) => !spaces.some((s) => s.id === d.id))
+              .map((space) => (
+                <li key={space.id}>
+                  {space.name}{" "}
+                  <button
+                    onClick={async () => {
+                      await api.joinSpace(session, space.id);
+                      await loadSpaces();
+                    }}
+                  >
+                    Join
+                  </button>
+                </li>
+              ))}
+          </ul>
+        </>
+      )}
+      {selected && (
+        <>
+          <ul className="list">
+            {messages.map((message) => (
+              <li key={message.id}>
+                <span className="mono">{message.author_id.slice(0, 8)}</span>{" "}
+                {message.deleted ? <em>Message deleted</em> : message.text}
+                {message.edited_at ? <span className="muted"> (edited)</span> : null}{" "}
+                {message.reactions.map((r) => (
+                  <button
+                    key={r.symbol}
+                    onClick={async () => {
+                      await api.reactToMessage(session, message.id, r.symbol);
+                      await loadMessages();
+                    }}
+                  >
+                    {r.symbol} {r.count}
+                  </button>
+                ))}
+                <button
+                  onClick={async () => {
+                    await api.reactToMessage(session, message.id, "👍");
+                    await loadMessages();
+                  }}
+                >
+                  👍
+                </button>
+                {message.reply_count > 0 && (
+                  <button onClick={() => void openThread(message)}>
+                    Thread ({message.reply_count}
+                    {message.collapsed_count > 0
+                      ? `, ${message.collapsed_count} more`
+                      : ""}
+                    )
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+          {thread && (
+            <div>
+              <h3>Thread</h3>
+              <p>{thread.root.text}</p>
+              <ul className="list">
+                {thread.replies.map((reply) => (
+                  <li key={reply.id}>{reply.text}</li>
+                ))}
+              </ul>
+              <button onClick={() => setThread(null)}>Close thread</button>
+            </div>
+          )}
+          <div className="row">
+            <input
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              placeholder="Write a message (drafts stay on this device)"
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void send();
+              }}
+            />
+            <button onClick={() => void send()}>Send</button>
+            <button
+              onClick={async () => {
+                await api.markSpaceRead(session, selected);
+                await loadSpaces();
+              }}
+            >
+              Mark read
+            </button>
+          </div>
+        </>
+      )}
     </div>
   );
 }

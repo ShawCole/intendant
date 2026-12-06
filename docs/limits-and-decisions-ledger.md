@@ -666,3 +666,105 @@ code lands, not retrospectively.
      name on every backend surface, amendment item 6) is findable
      by its body. Permission filtering remains the search layer's
      own, before ranking and counting.
+
+## WP12 entries (2026-12-05)
+
+104. **Message edit and delete (build choice 64 realised).**
+     Editing is author-only; the edited Message carries an
+     edited indication (an edited-at timestamp) and its prior
+     bodies are retained on the Message record for the author
+     and audit only — no other Participant can read them, and
+     no history surface exposes them. Deletion is by the author,
+     or by a Workspace Admin or Owner (audited when not the
+     author). A deleted Message becomes a deletion marker: its
+     body is emptied, Thread structure and Reactions are
+     preserved, its mention occurrences are removed so the
+     Links it sourced end, and it leaves the search corpus.
+     Attempting to reply to a deleted Message, react to one,
+     edit one, or create a Task from one is refused.
+105. **Space lifecycle (build choice 65 realised).** Archival
+     is implemented: an archived space is closed to new
+     Messages (a conflict result) and remains readable by its
+     Participants; unarchival is offered as its inverse. No
+     space deletion operation exists in the messaging surface.
+106. **Priority Classification rule for Conversation Activity
+     intake.** A Conversation Activity Entry is raised for a
+     Participant when a Message arrives in a Direct Message,
+     Group Conversation, or Agent Conversation space they
+     participate in, or when a Message replies in a Thread
+     they participate in (as root author, prior replier, or
+     mentioned Member). Ordinary unmentioned Channel traffic
+     raises no Entry, whatever the preference level. The
+     Entry classification is decided by the S05 intake itself
+     (the member classification rules, else the Signal
+     default). Notification Preference gates intake: Mentions
+     only and Muted suppress Conversation Activity Entries;
+     Snoozed does not (the Entry stays visible in the Inbox);
+     a direct Mention Entry is never suppressed by any level,
+     including Muted.
+107. **Messaging kinds on the Conversation Space substrate.**
+     The substrate kind set is fixed (Team, Private, Direct)
+     and immutable, so the messaging kind (Channel, Direct
+     Message, Group Conversation, Agent Conversation) and the
+     Channel visibility are carried on the messaging space
+     record, mapped onto the substrate as: Team-visible
+     Channel to Team, Private Channel and Group Conversation
+     to Private, Direct Message and Agent Conversation to
+     Direct. Direct Message uniqueness is enforced on the
+     messaging record unordered pair per Workspace.
+108. **Agent representation in spaces.** An Agent Actor holds
+     no Membership; agent identifiers are registered per
+     Workspace when an agent first participates or is
+     mentioned into a session. Because the member-mention path
+     requires a Membership target, a mention of an Agent is
+     written directly as a Person Reference Link with its
+     occurrence. Mentioning an Agent that is not yet a
+     Participant adds it as one and opens the session Thread
+     record on the Message; a second mention on the same root
+     reuses the open session. Agent sends run through the same
+     acceptance path with the Agent as author.
+109. **Message Items and sharing derivation.** A Message is an
+     Item of the newly registered Message type. At acceptance
+     the Message Item is placed into its space at Viewer
+     level, so S02 filtering, search, and the S05 intake
+     access check all agree on who can open it. A mentioned
+     Item is placed into the space at Viewer level when the
+     author holds at least Editor standing on it (the S02
+     placement rule); when the author holds less, the mention
+     Link is still created and the placement is skipped — the
+     mention renders, the sharing derivation does not widen.
+     A mention of an Item the author cannot open at all
+     degrades to plain text, per the S03 fallback; a mention
+     of a missing or deleted Item rejects the send whole.
+110. **Reaction symbol set.** The standard set is fixed in the
+     domain as ten pictorial symbols; an unrecognised symbol
+     is a validation error, never stored as free text. The
+     toggle behaviour of the pass is implemented as specified.
+111. **Rejoin Read Position.** A rejoining Participant keeps
+     the Read Position held at leaving (the pass Section 5.1
+     specification), so absence traffic is unread in the
+     space view; no Inbox Entries arise for the absence
+     period because intake iterates active Participants only.
+112. **Mark-unread semantics (established operation).** With a
+     target Message, the Read Position moves to just before
+     it; without one, to just before the latest Message.
+     Read Positions never move backwards through any other
+     operation.
+113. **Drafts.** The server stores no drafts (settled
+     negative): there is no draft record, collection, or
+     endpoint. The UI draft is component-local state, and a
+     rejected send returns its reason while the client keeps
+     the composition.
+114. **Guest participation in spaces.** A Guest is admitted
+     to exactly the space their Guest Participation record is
+     bound to (scope kind "space", the space as scope
+     reference); the Guest Participant is keyed by the
+     participation identifier, and the guest space list and
+     history read run under the participation alone.
+115. **Message search corpus.** The S04 field builder loads
+     the Message record for Message Items and indexes the
+     body plain-text projection; a deleted Message indexes
+     nothing. Permission filtering remains the search layer's
+     own, before ranking and counting, so a Private Channel
+     and its Messages are invisible to non-Participants in
+     results and counts alike.

@@ -578,6 +578,15 @@ impl<S: Store> Domain<S> {
                 fields.body_text.push(record.body.plain_text());
             }
         }
+        if item.item_type == "Message" {
+            if let Some(record) =
+                self.load::<crate::messaging::Message>(coll::MESSAGES, &item.id.to_hex())?
+            {
+                if !record.deleted {
+                    fields.body_text.push(record.body.plain_text());
+                }
+            }
+        }
         if item.item_type == "File" {
             if let Some(record) = self.load::<crate::FileRecord>(coll::FILES, &item.id.to_hex())? {
                 if let Some(text) = record.extracted_text {

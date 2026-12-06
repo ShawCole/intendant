@@ -176,6 +176,40 @@ export const api = {
     call<{ projects: ProjectView[] }>(session, "GET", "/api/projects"),
   createProject: (session: Session, name: string) =>
     call<ProjectView>(session, "POST", "/api/projects", { name }),
+
+  messagingSpaces: (session: Session) =>
+    call<{ spaces: SpaceView[] }>(session, "GET", "/api/messaging/spaces"),
+  messagingDirectory: (session: Session) =>
+    call<{ spaces: SpaceView[] }>(session, "GET", "/api/messaging/directory"),
+  createChannel: (session: Session, name: string, visibility: string) =>
+    call<SpaceView>(session, "POST", "/api/messaging/channels", { name, visibility }),
+  joinSpace: (session: Session, spaceId: string) =>
+    call<SpaceView>(session, "POST", `/api/messaging/spaces/${spaceId}/join`),
+  spaceMessages: (session: Session, spaceId: string, cursor?: number) =>
+    call<{ messages: MessageView[]; next_cursor: number | null }>(
+      session,
+      "GET",
+      `/api/messaging/spaces/${spaceId}/messages${cursor ? `?cursor=${cursor}` : ""}`,
+    ),
+  sendMessage: (session: Session, spaceId: string, text: string, threadRoot?: string) =>
+    call<MessageView>(session, "POST", `/api/messaging/spaces/${spaceId}/messages`, {
+      text,
+      thread_root: threadRoot ?? null,
+    }),
+  messageThread: (session: Session, messageId: string) =>
+    call<{ root: MessageView; replies: MessageReplyView[] }>(
+      session,
+      "GET",
+      `/api/messaging/messages/${messageId}/thread`,
+    ),
+  reactToMessage: (session: Session, messageId: string, symbol: string) =>
+    call<{ present: boolean }>(session, "POST", `/api/messaging/messages/${messageId}/react`, {
+      symbol,
+    }),
+  markSpaceRead: (session: Session, spaceId: string) =>
+    call<{ read_position: number }>(session, "POST", `/api/messaging/spaces/${spaceId}/read`),
+  setSpacePreference: (session: Session, spaceId: string, preference: string) =>
+    call(session, "POST", `/api/messaging/spaces/${spaceId}/preference`, { preference }),
   files: (session: Session) =>
     call<{ files: FileView[] }>(session, "GET", "/api/files"),
   uploadFile: (session: Session, name: string, contentType: string, contentBase64: string) =>
@@ -258,4 +292,39 @@ export interface ProjectView {
   status: string;
   priority: string | null;
   team_shared: boolean;
+}
+
+export interface SpaceView {
+  id: string;
+  kind: string;
+  visibility: string | null;
+  name: string;
+  picture: string | null;
+  archived: boolean;
+  unread_count?: number;
+}
+
+export interface MessageReplyView {
+  id: string;
+  author_id: string;
+  text: string;
+  position: number;
+  created_at: number;
+}
+
+export interface MessageView {
+  id: string;
+  space_id: string;
+  author_id: string;
+  author_kind: string;
+  text: string;
+  thread_root: string | null;
+  position: number;
+  edited_at: number | null;
+  deleted: boolean;
+  created_at: number;
+  reply_count: number;
+  collapsed_count: number;
+  inline_replies: MessageReplyView[];
+  reactions: { symbol: string; count: number; mine: boolean }[];
 }
