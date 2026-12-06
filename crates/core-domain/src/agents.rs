@@ -164,6 +164,24 @@ pub struct ApprovalRequest {
     pub expires_at: i64,
 }
 
+/// A per-agent Standing Approval: one user's bounded,
+/// expiring cover for one gate class on one Agent Actor,
+/// applying to any session that user invokes. This is the
+/// mechanism by which a user who selects the Maximally
+/// Permissive setting lets agents act autonomously: the scope
+/// stops refusing, and these grants cover the gates.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgentStandingApproval {
+    pub id: Id,
+    pub workspace_id: Id,
+    pub agent_id: Id,
+    pub gate_class: GateClass,
+    pub granted_by: Id,
+    pub created_at: i64,
+    pub expires_at: i64,
+    pub revoked_at: Option<i64>,
+}
+
 /// Approval Requests stay live for one hour (recorded default).
 pub const APPROVAL_LIFE_MILLIS: i64 = 60 * 60 * 1000;
 
@@ -600,28 +618,138 @@ impl<S: Store + BlobStore> Domain<S> {
         }))
     }
 
-    /// Whether a standing approval covers this gated call. WP21
-    /// defines the check against WP22's standing approvals: a
-    /// routine's session is covered when a live standing approval
-    /// names the routine, the class, and has not expired. For
-    /// non-routine sessions there is no standing cover.
+    /// Whether a standing approval covers this gated call.
+    /// Two cover sources, both explicit grants by a user, both
+    /// bounded and expiring: a Routine's standing approval
+    /// (WP22) for routine sessions, and a per-agent standing
+    /// approval granted by the session's invoker (Shaw's
+    /// maximal-permissiveness requirement: a user who chooses
+    /// the maximal setting covers gate classes this way, so
+    /// agents act autonomously under it — the gate classes
+    /// themselves are never removed by any scope, maximal or
+    /// otherwise).
     fn standing_covers(
         &self,
         session: &AgentSession,
         class: GateClass,
         _call: &PlannedCall,
     ) -> DomainResult<bool> {
-        let Some(routine_id) = session.routine_id else {
-            return Ok(false);
-        };
-        let approvals: Vec<crate::routines::StandingApproval> =
-            self.scan(crate::coll::STANDING_APPROVALS, "")?;
+        if let Some(routine_id) = session.routine_id {
+            let approvals: Vec<crate::routines::StandingApproval> =
+                self.scan(crate::coll::STANDING_APPROVALS, "")?;
+            if approvals.iter().any(|a| {
+                a.routine_id == routine_id
+                    && a.gate_class == class
+                    && a.revoked_at.is_none()
+                    && a.expires_at > self.now()
+            }) {
+                return Ok(true);
+            }
+        }
+        self.agent_standing_covers(session, class)
+    }
+
+    /// Per-agent cover, for sessions not driven by a Routine.
+    fn agent_standing_covers(
+        &self,
+        session: &AgentSession,
+        class: GateClass,
+    ) -> DomainResult<bool> {
+        let approvals: Vec<AgentStandingApproval> =
+            self.scan(crate::coll::AGENT_STANDING_APPROVALS, "")?;
         Ok(approvals.iter().any(|a| {
-            a.routine_id == routine_id
+            a.agent_id == session.agent_id
                 && a.gate_class == class
+                && a.granted_by == session.invoker_id
                 && a.revoked_at.is_none()
                 && a.expires_at > self.now()
         }))
+    }
+
+    /// Grant a per-agent standing approval: the invoking user's
+    /// bounded, expiring cover for one gate class on one Agent
+    /// Actor, for any session that user invokes (routine-driven
+    /// or not). The granter must be an Owner or Administrator,
+    /// or the issuer of a live credential the agent holds.
+    pub fn grant_agent_standing_approval(
+        &self,
+        ctx: &ActorContext,
+        agent_id: Id,
+        gate_class: GateClass,
+        expires_at: i64,
+    ) -> DomainResult<AgentStandingApproval> {
+        let _guard = self.write_guard();
+        let registered: Option<Id> = self.load(crate::coll::MSG_AGENTS, &agent_id.to_hex())?;
+        if registered != Some(ctx.workspace_id) {
+            return Err(DomainError::not_found("agent not found"));
+        }
+        let is_issuer = self.list_credentials(ctx)?.iter().any(|c| {
+            c.holder_id == agent_id
+                && c.holder_is_agent
+                && c.issuer_id == ctx.user_id
+                && c.state == CredentialState::Active
+        });
+        if ctx.role == crate::Role::Member && !is_issuer {
+            return Err(DomainError::unauthorised(
+                "standing approvals are granted by an owner, an administrator, or the credential's issuer",
+            ));
+        }
+        if expires_at <= self.now() {
+            return Err(DomainError::validation("expiry must be in the future"));
+        }
+        let approval = AgentStandingApproval {
+            id: self.new_id(),
+            workspace_id: ctx.workspace_id,
+            agent_id,
+            gate_class,
+            granted_by: ctx.user_id,
+            created_at: self.now(),
+            expires_at,
+            revoked_at: None,
+        };
+        self.save(
+            crate::coll::AGENT_STANDING_APPROVALS,
+            &approval.id.to_hex(),
+            &approval,
+        )?;
+        Ok(approval)
+    }
+
+    pub fn revoke_agent_standing_approval(
+        &self,
+        ctx: &ActorContext,
+        approval_id: Id,
+    ) -> DomainResult<AgentStandingApproval> {
+        let _guard = self.write_guard();
+        let mut approval: AgentStandingApproval = self
+            .load(crate::coll::AGENT_STANDING_APPROVALS, &approval_id.to_hex())?
+            .filter(|a: &AgentStandingApproval| a.workspace_id == ctx.workspace_id)
+            .ok_or_else(|| DomainError::not_found("standing approval not found"))?;
+        if approval.granted_by != ctx.user_id && ctx.role == crate::Role::Member {
+            return Err(DomainError::unauthorised(
+                "only the granter or an administrator may revoke",
+            ));
+        }
+        approval.revoked_at = Some(self.now());
+        self.save(
+            crate::coll::AGENT_STANDING_APPROVALS,
+            &approval.id.to_hex(),
+            &approval,
+        )?;
+        Ok(approval)
+    }
+
+    pub fn list_agent_standing_approvals(
+        &self,
+        ctx: &ActorContext,
+        agent_id: Id,
+    ) -> DomainResult<Vec<AgentStandingApproval>> {
+        let all: Vec<AgentStandingApproval> =
+            self.scan(crate::coll::AGENT_STANDING_APPROVALS, "")?;
+        Ok(all
+            .into_iter()
+            .filter(|a| a.workspace_id == ctx.workspace_id && a.agent_id == agent_id)
+            .collect())
     }
 
     /// Pending approval requests for a workspace, oldest first —

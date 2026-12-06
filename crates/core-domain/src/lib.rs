@@ -404,6 +404,7 @@ pub mod coll {
     pub const ROUTINES: &str = "routines";
     pub const ROUTINE_RUNS: &str = "routine_runs";
     pub const STANDING_APPROVALS: &str = "standing_approvals";
+    pub const AGENT_STANDING_APPROVALS: &str = "agent_standing_approvals";
     pub const SKILLS: &str = "skills";
     pub const SKILL_ATTACHMENTS: &str = "skill_attachments";
     pub const MEMORY_ASSERTIONS: &str = "memory_assertions";

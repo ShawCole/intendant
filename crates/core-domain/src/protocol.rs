@@ -65,6 +65,33 @@ impl Scope {
     pub fn read_and_write() -> Scope {
         Scope::uniform(ScopeLevel::Write)
     }
+    /// Preset: Maximally Permissive — the first-class,
+    /// user-selectable maximal setting (Shaw's requirement,
+    /// 2026-12-05): every surface at Read-and-Write, chosen as
+    /// one setting, not assembled surface by surface. This is
+    /// the holder-access equivalent under Option C: scope never
+    /// refuses a call for a credential or persona carrying it.
+    /// (Approval gates are a separate mechanism; see the agents
+    /// module for how they behave under this setting.)
+    pub fn maximally_permissive() -> Scope {
+        Scope::uniform(ScopeLevel::Write)
+    }
+    /// Whether this scope is the maximal setting: Write on
+    /// every surface, with none narrower.
+    pub fn is_maximally_permissive(&self) -> bool {
+        SURFACES.iter().all(|s| self.level(s) == ScopeLevel::Write)
+    }
+    /// The preset this scope exactly matches, if any — surfaces
+    /// name the setting the user chose, not a reconstruction.
+    pub fn preset_name(&self) -> Option<&'static str> {
+        if self.is_maximally_permissive() {
+            Some("Maximally Permissive")
+        } else if SURFACES.iter().all(|s| self.level(s) == ScopeLevel::Read) {
+            Some("Read Only")
+        } else {
+            None
+        }
+    }
     pub fn custom(pairs: &[(&str, ScopeLevel)]) -> DomainResult<Scope> {
         let mut scope = Scope::uniform(ScopeLevel::None);
         for (surface, level) in pairs {

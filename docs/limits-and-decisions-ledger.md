@@ -1122,3 +1122,33 @@ code lands, not retrospectively.
      now depends on serde_json (already in the workspace lock
      and the dependency audit via the protocol crate) to build
      template plans; no new crate enters the tree.
+152. **Maximally Permissive is a first-class preset (Shaw's
+     requirement, 2026-12-05).** "So long as maximally
+     permissive is a setting the user can employ, great." The
+     scope model gains a named preset alongside Read Only:
+     Maximally Permissive — every one of the fourteen surfaces
+     at Write, chosen as a single setting for a credential or a
+     persona, never assembled surface by surface. It is the
+     holder-access equivalent under Option C: a credential or
+     persona carrying it is refused by scope on nothing, and
+     the Tool Catalogue generated for it offers every method.
+     Scope::is_maximally_permissive / preset_name make the
+     setting recognisable as chosen, not reconstructed.
+153. **Gate behaviour under the maximal setting (resolution).**
+     The six S20 4.4 gate classes are structural, not scope:
+     the maximal setting does NOT remove them, and no scope
+     setting silently approves a gated class. Autonomy under
+     the maximal setting comes from explicit cover, as Shaw's
+     requirement directs: standing approvals — previously
+     Routine-scoped only (entry 150) — are now also grantable
+     per Agent Actor by the invoking user (an Owner, an
+     Administrator, or the issuer of a live credential the
+     agent holds), covering any session that user invokes.
+     Cover is personal (another user's grant does not cover my
+     session), bounded, expiring, and revocable with immediate
+     effect; expired or revoked cover leaves the gate holding.
+     The no-re-ask-after-decline rule is unchanged: it governs
+     declines, not grants, and binds at maximal scope exactly
+     as elsewhere. Where the M4 brief's routine-only standing
+     approval design conflicted with this requirement, the
+     requirement governed.
