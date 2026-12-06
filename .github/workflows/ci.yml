@@ -7,8 +7,37 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: intendant
+          POSTGRES_PASSWORD: intendant
+          POSTGRES_DB: intendant_dev
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U intendant -d intendant_dev"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      # The server smoke test exercises the PostgreSQL store for real
+      # when DATABASE_URL is set; CI provides the database above so
+      # the test runs here instead of standing down.
+      DATABASE_URL: postgres://intendant:intendant@localhost:5432/intendant_dev
     steps:
-      - uses: actions/checkout@v4
+      # This repository uses git's SHA-256 object format.
+      # actions/checkout initialises its local repository with the
+      # SHA-1 format, and fetching a SHA-256 repository into it is
+      # refused ("mismatched algorithms"), so the checkout is done
+      # manually with an explicit SHA-256 initialisation.
+      - name: Check out the repository (SHA-256 object format)
+        run: |
+          git init --object-format=sha256 .
+          git remote add origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
+          git fetch --depth=1 origin "${{ github.ref }}"
+          git checkout --detach FETCH_HEAD
       - name: Install Rust (stable, with rustfmt and clippy)
         run: |
           rustup toolchain install stable --component rustfmt --component clippy
