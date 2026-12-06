@@ -1655,3 +1655,26 @@ code lands, not retrospectively.
      design work), and the hosted-tier and spec-publication
      calls. None of them is silently assumed anywhere in the
      tree.
+209. **Enter submits single-input creation forms (live
+     feedback, 2026-12-06).** Shaw's first hands-on session
+     with the stand-up: pressing Enter in the workspace-name
+     field did nothing; the create button had to be clicked.
+     The shell now treats Enter in a single-input creation
+     field as the field's create action, invoking the same
+     handler the button invokes, so each handler's own
+     guards (empty input refused inside the handler) govern
+     both paths identically. Covered: workspace creation,
+     database creation, add-row, task creation, channel
+     creation, and the mail and calendar connect-account
+     fields (the channel and connect handlers were extracted
+     from their buttons so both paths call one function).
+     Already conforming and unchanged: search (Enter runs
+     the search) and the message composer (Enter sends).
+     Deliberately unchanged: multi-field forms (CRM company
+     and contact, guest booking), the document comment
+     composer, the document editor, the mail composer, the
+     command palette filter, and the import staging form —
+     Enter keeps its existing meaning there, or none.
+     The UI has no key-handling test harness; verification
+     is by typecheck, production build, and driving the
+     rebuilt UI over HTTP against the redeployed stand-up.

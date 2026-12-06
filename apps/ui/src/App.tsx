@@ -174,6 +174,9 @@ function SignIn({
             <input
               value={workspaceName}
               onChange={(e) => setWorkspaceName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void createWorkspace();
+              }}
             />
           </label>
           <button onClick={createWorkspace}>Create workspace</button>
@@ -927,6 +930,9 @@ function DatabasesPane({ session }: { session: Session }) {
           <input
             value={name}
             onChange={(e) => setName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") void create();
+            }}
             placeholder="New database name"
           />
           <button className="nav" onClick={() => void create()}>
@@ -960,6 +966,9 @@ function DatabasesPane({ session }: { session: Session }) {
             <input
               value={rowLabel}
               onChange={(e) => setRowLabel(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void addRow();
+              }}
               placeholder="New row label"
             />
             <button className="nav" onClick={() => void addRow()}>
@@ -1028,6 +1037,9 @@ function TasksPane({ session }: { session: Session }) {
         <input
           value={title}
           onChange={(e) => setTitle(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") void create();
+          }}
           placeholder="New task title"
         />
         <button className="nav" onClick={create}>
@@ -1321,6 +1333,13 @@ function MessagesPane({ session }: { session: Session }) {
     }
   };
 
+  const createChannel = async () => {
+    if (!channelName.trim()) return;
+    await api.createChannel(session, channelName.trim(), "team");
+    setChannelName("");
+    await loadSpaces();
+  };
+
   return (
     <div className="surface">
       <h2>Messages</h2>
@@ -1329,18 +1348,12 @@ function MessagesPane({ session }: { session: Session }) {
         <input
           value={channelName}
           onChange={(e) => setChannelName(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") void createChannel();
+          }}
           placeholder="New channel name"
         />
-        <button
-          onClick={async () => {
-            if (!channelName.trim()) return;
-            await api.createChannel(session, channelName.trim(), "team");
-            setChannelName("");
-            await loadSpaces();
-          }}
-        >
-          Create channel
-        </button>
+        <button onClick={() => void createChannel()}>Create channel</button>
       </div>
       <ul className="list">
         {spaces.map((space) => (
@@ -1504,6 +1517,16 @@ function MailPane({ session }: { session: Session }) {
     }
   };
 
+  const connect = () =>
+    act(() =>
+      api.connectProvider(session, {
+        kind: "mail",
+        account,
+        scope: ["INBOX"],
+        credential_ref: "vault:mail",
+      }),
+    );
+
   return (
     <div className="surface">
       {error && <p className="error">{error}</p>}
@@ -1547,21 +1570,11 @@ function MailPane({ session }: { session: Session }) {
           placeholder="account email"
           value={account}
           onChange={(e) => setAccount(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") void connect();
+          }}
         />
-        <button
-          onClick={() =>
-            act(() =>
-              api.connectProvider(session, {
-                kind: "mail",
-                account,
-                scope: ["INBOX"],
-                credential_ref: "vault:mail",
-              }),
-            )
-          }
-        >
-          Connect mail account
-        </button>
+        <button onClick={() => void connect()}>Connect mail account</button>
       </div>
       <h3>Threads</h3>
       {threads.length === 0 && <p className="muted">No mail threads yet.</p>}
@@ -1711,6 +1724,16 @@ function CalendarPane({ session }: { session: Session }) {
     }
   };
 
+  const connect = () =>
+    act(() =>
+      api.connectProvider(session, {
+        kind: "calendar",
+        account,
+        scope: ["CAL1"],
+        credential_ref: "vault:cal",
+      }),
+    );
+
   return (
     <div className="surface">
       {error && <p className="error">{error}</p>}
@@ -1734,21 +1757,11 @@ function CalendarPane({ session }: { session: Session }) {
           placeholder="account email"
           value={account}
           onChange={(e) => setAccount(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") void connect();
+          }}
         />
-        <button
-          onClick={() =>
-            act(() =>
-              api.connectProvider(session, {
-                kind: "calendar",
-                account,
-                scope: ["CAL1"],
-                credential_ref: "vault:cal",
-              }),
-            )
-          }
-        >
-          Connect calendar
-        </button>
+        <button onClick={() => void connect()}>Connect calendar</button>
       </div>
       <h3>Events</h3>
       {events.length === 0 && <p className="muted">No events in range.</p>}
