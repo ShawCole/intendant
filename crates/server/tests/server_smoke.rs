@@ -868,3 +868,98 @@ fn http_m3_mail_end_to_end() {
     let (status, _body) = client.call("GET", "/api/mail/threads", None, Some(&ws), None);
     assert_eq!(status, 401);
 }
+
+// ---- WP16 (S17) HTTP surface ----
+
+#[test]
+fn http_m3_calendar_booking_end_to_end() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let app = Arc::new(App {
+        domain: Domain::with_defaults(MemStore::new()),
+        dist: std::path::PathBuf::from("/nonexistent-dist"),
+        provider: Default::default(),
+    });
+    std::thread::spawn(move || {
+        let _ = serve_listener(app, listener);
+    });
+    let client = Client { port };
+    let (status, body) = client.call(
+        "POST",
+        "/api/auth/code",
+        None,
+        None,
+        Some(serde_json::json!({ "email": "owner@example.com" })),
+    );
+    assert_eq!(status, 200, "{body}");
+    let code = body["code"].as_str().unwrap().to_string();
+    let (status, body) = client.call(
+        "POST",
+        "/api/auth/redeem",
+        None,
+        None,
+        Some(serde_json::json!({ "email": "owner@example.com", "code": code })),
+    );
+    assert_eq!(status, 200, "{body}");
+    let token = body["access_token"].as_str().unwrap().to_string();
+    let (status, body) = client.call(
+        "POST",
+        "/api/workspaces",
+        Some(&token),
+        None,
+        Some(serde_json::json!({ "name": "Team" })),
+    );
+    assert_eq!(status, 200, "{body}");
+    let ws = body["id"].as_str().unwrap().to_string();
+    let (status, body) = client.call(
+        "POST",
+        "/api/provider-connections",
+        Some(&token),
+        Some(&ws),
+        Some(serde_json::json!({
+            "kind": "calendar", "account": "owner@example.com",
+            "scope": ["CAL1"], "credential_ref": "vault:cal"
+        })),
+    );
+    assert_eq!(status, 200, "{body}");
+    let connection_id = body["connection"]["id"].as_str().unwrap().to_string();
+    let (status, body) = client.call(
+        "POST",
+        "/api/booking/links",
+        Some(&token),
+        Some(&ws),
+        Some(serde_json::json!({
+            "connection_id": connection_id, "kind": "personal", "title": "Intro",
+            "duration_minutes": 60, "window_start_minute": 540,
+            "window_end_minute": 1020, "weekdays": [0, 1, 2, 3, 4, 5, 6]
+        })),
+    );
+    assert_eq!(status, 200, "{body}");
+    let link_id = body["link"]["item_id"].as_str().unwrap().to_string();
+    // A Tuesday in the T0 week: 1_699_920_000_000 is a Tuesday.
+    let day: i64 = 1_699_920_000_000;
+    let (status, body) = client.call(
+        "GET",
+        &format!("/api/booking/links/{link_id}/slots?day={day}"),
+        Some(&token),
+        Some(&ws),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert!(!body["slots"].as_array().unwrap().is_empty());
+    let (status, body) = client.call(
+        "POST",
+        &format!("/api/booking/links/{link_id}/book"),
+        Some(&token),
+        Some(&ws),
+        Some(serde_json::json!({
+            "start_ms": day + 600 * 60_000, "guest_name": "Grace",
+            "guest_email": "grace@acme.com", "answers": {}
+        })),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["booking"]["event"]["title"], "Intro");
+    // No CRM in this workspace: the association is flagged, and
+    // the booking still stands.
+    assert!(body["booking"]["association_flag"].is_string());
+}

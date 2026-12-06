@@ -7,6 +7,8 @@ import {
   loadSession,
   MessageReplyView,
   MessageView,
+  BookingLinkView,
+  CalendarEventView,
   DatabaseView,
   MailDraftView,
   MailMessageView,
@@ -1666,7 +1668,179 @@ function MailPane({ session }: { session: Session }) {
 }
 
 function CalendarPane({ session }: { session: Session }) {
-  return <M3PendingPane session={session} title="Calendar" />;
+  const [connections, setConnections] = useState<ProviderConnectionView[]>([]);
+  const [events, setEvents] = useState<CalendarEventView[]>([]);
+  const [links, setLinks] = useState<BookingLinkView[]>([]);
+  const [slots, setSlots] = useState<Record<string, [number, number][]>>({});
+  const [account, setAccount] = useState("");
+  const [guestName, setGuestName] = useState("");
+  const [guestEmail, setGuestEmail] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const now = Date.now();
+  const dayStart = Math.floor(now / 86_400_000) * 86_400_000;
+
+  const load = useCallback(async () => {
+    try {
+      const [conns, evts] = await Promise.all([
+        api.providerConnections(session),
+        api.calendarEvents(session, dayStart - 86_400_000, dayStart + 7 * 86_400_000),
+      ]);
+      setConnections(conns.connections.filter((c) => c.kind === "calendar"));
+      setEvents(evts.events);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "failed");
+    }
+  }, [session, dayStart]);
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const act = async (fn: () => Promise<unknown>) => {
+    try {
+      await fn();
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "failed");
+    }
+  };
+
+  return (
+    <div className="surface">
+      {error && <p className="error">{error}</p>}
+      <h3>Calendars</h3>
+      {connections.length === 0 && <p className="muted">No calendars connected.</p>}
+      <ul className="entries">
+        {connections.map((conn) => (
+          <li key={conn.id} className="entry">
+            <div className="entry-main">
+              <span>{conn.external_account}</span>
+              <span className="muted">
+                {conn.state}
+                {conn.source_disconnected ? " · source disconnected (booking paused)" : ""}
+              </span>
+            </div>
+          </li>
+        ))}
+      </ul>
+      <div className="composer">
+        <input
+          placeholder="account email"
+          value={account}
+          onChange={(e) => setAccount(e.target.value)}
+        />
+        <button
+          onClick={() =>
+            act(() =>
+              api.connectProvider(session, {
+                kind: "calendar",
+                account,
+                scope: ["CAL1"],
+                credential_ref: "vault:cal",
+              }),
+            )
+          }
+        >
+          Connect calendar
+        </button>
+      </div>
+      <h3>Events</h3>
+      {events.length === 0 && <p className="muted">No events in range.</p>}
+      <ul className="entries">
+        {events.map((event) => (
+          <li key={event.item_id} className="entry">
+            <div className="entry-main">
+              <span>{event.title}</span>
+              <span className="muted">
+                {new Date(event.start_ms).toISOString()} · {event.state}
+                {event.association_flag ? ` · association flagged: ${event.association_flag}` : ""}
+              </span>
+            </div>
+            <button onClick={() => act(() => api.cancelEvent(session, event.item_id))}>
+              Cancel
+            </button>
+          </li>
+        ))}
+      </ul>
+      <h3>Booking links</h3>
+      {links.map((link) => (
+        <div key={link.item_id} className="entry">
+          <div className="entry-main">
+            <span>
+              {link.title} ({link.kind}, {link.duration_minutes} min)
+            </span>
+            <span className="muted">{link.paused ? "paused" : "live"}</span>
+          </div>
+          <button
+            onClick={() =>
+              act(async () => {
+                const result = await api.bookingSlots(session, link.item_id, dayStart);
+                setSlots((prev) => ({ ...prev, [link.item_id]: result.slots }));
+              })
+            }
+          >
+            Show today's slots
+          </button>
+          <button onClick={() => act(() => api.pauseBookingLink(session, link.item_id, !link.paused))}>
+            {link.paused ? "Resume" : "Pause"}
+          </button>
+          {(slots[link.item_id] ?? []).map(([start, end]) => (
+            <div key={start} className="entry-main">
+              <span className="muted">
+                {new Date(start).toISOString()} – {new Date(end).toISOString()}
+              </span>
+              <button
+                onClick={() =>
+                  act(async () => {
+                    const outcome = await api.bookSlot(session, link.item_id, {
+                      start_ms: start,
+                      guest_name: guestName,
+                      guest_email: guestEmail,
+                    });
+                    if (outcome.booking.association_flag) {
+                      setError(`booked; CRM association flagged: ${outcome.booking.association_flag}`);
+                    }
+                  })
+                }
+              >
+                Book as guest
+              </button>
+            </div>
+          ))}
+        </div>
+      ))}
+      <div className="composer">
+        <input
+          placeholder="guest name"
+          value={guestName}
+          onChange={(e) => setGuestName(e.target.value)}
+        />
+        <input
+          placeholder="guest email"
+          value={guestEmail}
+          onChange={(e) => setGuestEmail(e.target.value)}
+        />
+        <button
+          disabled={connections.length === 0}
+          onClick={() =>
+            act(async () => {
+              const result = await api.createBookingLink(session, {
+                connection_id: connections[0].id,
+                kind: "personal",
+                title: "Intro call",
+                duration_minutes: 60,
+                window_start_minute: 540,
+                window_end_minute: 1020,
+                weekdays: [0, 1, 2, 3, 4, 5, 6],
+              });
+              setLinks((prev) => [...prev, result.link]);
+            })
+          }
+        >
+          Create booking link
+        </button>
+      </div>
+    </div>
+  );
 }
 
 function CrmPane({ session }: { session: Session }) {

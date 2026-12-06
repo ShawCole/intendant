@@ -283,6 +283,42 @@ export const api = {
     call<{ sensitivity: string }>(session, "PUT", "/api/mail/classification-sensitivity", {
       sensitivity,
     }),
+
+  // ---- M3: calendar + booking ----
+  calendarEvents: (session: Session, from: number, to: number) =>
+    call<{ events: CalendarEventView[] }>(
+      session,
+      "GET",
+      `/api/calendar/events?from=${from}&to=${to}`,
+    ),
+  createEvent: (session: Session, body: Record<string, unknown>) =>
+    call<{ event: CalendarEventView }>(session, "POST", "/api/calendar/events", body),
+  respondEvent: (session: Session, eventId: string, response: string) =>
+    call<{ event: CalendarEventView }>(session, "POST", `/api/calendar/events/${eventId}/respond`, {
+      response,
+    }),
+  cancelEvent: (session: Session, eventId: string) =>
+    call<{ event: CalendarEventView }>(session, "POST", `/api/calendar/events/${eventId}/cancel`),
+  freeBusy: (session: Session, member: string, from: number, to: number) =>
+    call<{ intervals: [number, number][] }>(
+      session,
+      "GET",
+      `/api/calendar/free-busy?member=${member}&from=${from}&to=${to}`,
+    ),
+  createBookingLink: (session: Session, body: Record<string, unknown>) =>
+    call<{ link: BookingLinkView }>(session, "POST", "/api/booking/links", body),
+  bookingSlots: (session: Session, linkId: string, day: number) =>
+    call<{ slots: [number, number][] }>(
+      session,
+      "GET",
+      `/api/booking/links/${linkId}/slots?day=${day}`,
+    ),
+  bookSlot: (session: Session, linkId: string, body: Record<string, unknown>) =>
+    call<{ booking: BookingOutcomeView }>(session, "POST", `/api/booking/links/${linkId}/book`, body),
+  pauseBookingLink: (session: Session, linkId: string, paused: boolean) =>
+    call<{ link: BookingLinkView }>(session, "POST", `/api/booking/links/${linkId}/pause`, {
+      paused,
+    }),
 };
 
 export interface ProviderConnectionView {
@@ -337,6 +373,35 @@ export interface MailDraftView {
   author_is_agent: boolean;
   last_send_error: string | null;
   send_blocked: boolean;
+}
+
+
+export interface CalendarEventView {
+  item_id: string;
+  title: string;
+  start_ms: number;
+  end_ms: number;
+  all_day: boolean;
+  busy: boolean;
+  state: string;
+  organizer_email: string;
+  attendees: { email: string; response: string }[];
+  association_flag: string | null;
+}
+
+export interface BookingLinkView {
+  item_id: string;
+  title: string;
+  kind: string;
+  duration_minutes: number;
+  paused: boolean;
+  expires_at: number | null;
+}
+
+export interface BookingOutcomeView {
+  event: CalendarEventView;
+  contact_item_id: string | null;
+  association_flag: string | null;
 }
 
 export interface FileView {

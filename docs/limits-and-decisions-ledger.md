@@ -996,3 +996,16 @@ code lands, not retrospectively.
      which toolchain ran. The two sorts were fixed with the
      lint's own suggestion (sort_by_key with Reverse); no
      behaviour changed.
+134. **Booking Link expiry.** No expiry by default; the owner
+     may set an expiry and may pause and resume a link. A paused
+     link shows no slots and accepts no bookings; an expired link
+     behaves the same. (The brief's D-defaults placed this
+     here; entry 136 records the remaining retention defaults.)
+142. **Zones without a time-zone database.** Events store
+     absolute instants; rendering follows an explicit UTC offset
+     supplied by the client, and booking windows are computed in
+     UTC day parts. The pass's originating-zone DST behaviour
+     is therefore honoured for instants (an event never moves)
+     but full named-zone DST rule rendering awaits a time-zone
+     database dependency, which this milestone does not take.
+     Stated plainly rather than simulated.

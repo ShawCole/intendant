@@ -1831,6 +1831,180 @@ impl<S: Store + BlobStore> App<S> {
                 ok(serde_json::json!({ "stream": stream }))
             }
             // ---- mail (WP15) ----
+
+            // ---- calendar + booking (WP16) ----
+            ("GET", ["api", "calendar", "events"]) => {
+                let ctx = self.ctx(req)?;
+                let from: i64 = req
+                    .query_param("from")
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0);
+                let to: i64 = req
+                    .query_param("to")
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(i64::MAX / 2);
+                let events = self
+                    .domain
+                    .member_events(ctx.workspace_id, ctx.user_id, from, to)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "events": events }))
+            }
+            ("POST", ["api", "calendar", "events"]) => {
+                let ctx = self.ctx(req)?;
+                let body = body(req)?;
+                let attendees: Vec<String> = body["attendees"]
+                    .as_array()
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let event = self
+                    .domain
+                    .create_event(
+                        &ctx,
+                        body["title"].as_str().unwrap_or("Event"),
+                        body["start_ms"].as_i64().unwrap_or(0),
+                        body["end_ms"].as_i64().unwrap_or(0),
+                        body["all_day"].as_bool().unwrap_or(false),
+                        body["busy"].as_bool().unwrap_or(true),
+                        attendees,
+                    )
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "event": event }))
+            }
+            ("POST", ["api", "calendar", "events", _id, "respond"]) => {
+                let ctx = self.ctx(req)?;
+                let body = body(req)?;
+                let response = match body["response"].as_str() {
+                    Some("accepted") => intendant_core_domain::calendar::AttendeeResponse::Accepted,
+                    Some("declined") => intendant_core_domain::calendar::AttendeeResponse::Declined,
+                    Some("tentative") => {
+                        intendant_core_domain::calendar::AttendeeResponse::Tentative
+                    }
+                    _ => intendant_core_domain::calendar::AttendeeResponse::Pending,
+                };
+                let event = self
+                    .domain
+                    .respond_to_event(&ctx, id_at(3)?, response)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "event": event }))
+            }
+            ("POST", ["api", "calendar", "events", _id, "cancel"]) => {
+                let ctx = self.ctx(req)?;
+                let event = self
+                    .domain
+                    .cancel_event(&ctx, id_at(3)?)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "event": event }))
+            }
+            ("GET", ["api", "calendar", "free-busy"]) => {
+                let ctx = self.ctx(req)?;
+                let member = req
+                    .query_param("member")
+                    .and_then(Id::parse)
+                    .unwrap_or(ctx.user_id);
+                let from: i64 = req
+                    .query_param("from")
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0);
+                let to: i64 = req
+                    .query_param("to")
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(i64::MAX / 2);
+                let intervals = self
+                    .domain
+                    .free_busy(&ctx, member, from, to)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "intervals": intervals }))
+            }
+            ("POST", ["api", "booking", "links"]) => {
+                let ctx = self.ctx(req)?;
+                let body = body(req)?;
+                let connection_id = body["connection_id"]
+                    .as_str()
+                    .and_then(Id::parse)
+                    .ok_or_else(|| {
+                        Response::error(400, "validation", "connection_id is required")
+                    })?;
+                let kind = match body["kind"].as_str() {
+                    Some("team") => intendant_core_domain::calendar::BookingLinkKind::Team,
+                    _ => intendant_core_domain::calendar::BookingLinkKind::Personal,
+                };
+                let weekdays: Vec<u8> = body["weekdays"]
+                    .as_array()
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|v| v.as_u64().map(|n| n as u8))
+                            .collect()
+                    })
+                    .unwrap_or_else(|| vec![1, 2, 3, 4, 5]);
+                let link = self
+                    .domain
+                    .create_booking_link(
+                        &ctx,
+                        connection_id,
+                        kind,
+                        body["assigned_member_id"].as_str().and_then(Id::parse),
+                        body["title"].as_str().unwrap_or("Booking"),
+                        body["duration_minutes"].as_i64().unwrap_or(30),
+                        body["window_start_minute"].as_i64().unwrap_or(540),
+                        body["window_end_minute"].as_i64().unwrap_or(1020),
+                        weekdays,
+                        Vec::new(),
+                    )
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "link": link }))
+            }
+            ("GET", ["api", "booking", "links", _id, "slots"]) => {
+                let _ctx = self.ctx(req)?;
+                let day: i64 = req
+                    .query_param("day")
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0);
+                let slots = self
+                    .domain
+                    .public_booking_slots(id_at(3)?, day)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "slots": slots }))
+            }
+            ("POST", ["api", "booking", "links", _id, "book"]) => {
+                let _ctx = self.ctx(req)?;
+                let body = body(req)?;
+                let answers: Vec<(String, String)> = body["answers"]
+                    .as_object()
+                    .map(|obj| {
+                        obj.iter()
+                            .map(|(k, v)| (k.clone(), v.as_str().unwrap_or("").to_string()))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let outcome = self
+                    .domain
+                    .book_slot(
+                        id_at(3)?,
+                        body["start_ms"].as_i64().unwrap_or(0),
+                        body["guest_name"].as_str().unwrap_or(""),
+                        body["guest_email"].as_str().unwrap_or(""),
+                        answers,
+                    )
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "booking": outcome }))
+            }
+            ("POST", ["api", "booking", "links", _id, "pause"]) => {
+                let ctx = self.ctx(req)?;
+                let body = body(req)?;
+                let link = self
+                    .domain
+                    .set_booking_link_paused(
+                        &ctx,
+                        id_at(3)?,
+                        body["paused"].as_bool().unwrap_or(true),
+                    )
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "link": link }))
+            }
             ("GET", ["api", "mail", "threads"]) => {
                 let ctx = self.ctx(req)?;
                 let connection = req.query_param("connection").and_then(Id::parse);
