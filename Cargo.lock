@@ -284,6 +284,7 @@ dependencies = [
  "intendant-core-domain",
  "intendant-core-store",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

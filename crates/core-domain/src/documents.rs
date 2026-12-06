@@ -26,7 +26,6 @@ use crate::{ActorContext, Domain, DomainError, DomainResult};
 use intendant_core_store::Store;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::Mutex;
 
 // ------------------------------------------------------------ CRDT
 
@@ -645,10 +644,30 @@ pub struct Presence {
     pub last_seen_at: i64,
 }
 
-static PRESENCE: Mutex<Option<HashMap<crate::Id, Vec<Presence>>>> = Mutex::new(None);
-
-fn presence_map() -> std::sync::MutexGuard<'static, Option<HashMap<crate::Id, Vec<Presence>>>> {
-    PRESENCE.lock().unwrap()
+fn shared_to_presence(shared: crate::SharedPresence) -> Presence {
+    let editing = shared
+        .detail
+        .get("editing")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let selection = shared
+        .detail
+        .get("selection")
+        .and_then(|v| v.as_array())
+        .and_then(|pair| {
+            if pair.len() == 2 {
+                Some((pair[0].as_u64()? as usize, pair[1].as_u64()? as usize))
+            } else {
+                None
+            }
+        });
+    Presence {
+        document_id: shared.context_id,
+        user_id: shared.user_id,
+        editing,
+        selection,
+        last_seen_at: shared.last_seen_at,
+    }
 }
 
 // ------------------------------------------------------------ service
@@ -1446,21 +1465,12 @@ impl<S: Store> Domain<S> {
         selection: Option<(usize, usize)>,
     ) -> DomainResult<Vec<Presence>> {
         let _ = self.require_document(ctx, document_id, crate::AccessLevel::Viewer)?;
-        let now = self.now();
-        {
-            let mut guard = presence_map();
-            let map = guard.get_or_insert_with(HashMap::new);
-            let list = map.entry(document_id).or_default();
-            list.retain(|p| p.user_id != ctx.user_id);
-            list.push(Presence {
-                document_id,
-                user_id: ctx.user_id,
-                editing,
-                selection,
-                last_seen_at: now,
-            });
-        }
-        self.list_presence(ctx, document_id)
+        let detail = serde_json::json!({
+            "editing": editing,
+            "selection": selection,
+        });
+        let roster = self.presence_heartbeat(ctx, document_id, "document", detail)?;
+        Ok(roster.into_iter().map(shared_to_presence).collect())
     }
 
     pub fn list_presence(
@@ -1469,22 +1479,12 @@ impl<S: Store> Domain<S> {
         document_id: crate::Id,
     ) -> DomainResult<Vec<Presence>> {
         let _ = self.require_document(ctx, document_id, crate::AccessLevel::Viewer)?;
-        let now = self.now();
-        let mut guard = presence_map();
-        let map = guard.get_or_insert_with(HashMap::new);
-        let list = map.entry(document_id).or_default();
-        // Presence expires within seconds of inactivity.
-        list.retain(|p| now - p.last_seen_at <= 30_000);
-        Ok(list.clone())
+        let roster = self.presence_roster(ctx, document_id)?;
+        Ok(roster.into_iter().map(shared_to_presence).collect())
     }
 
     pub fn leave_presence(&self, ctx: &ActorContext, document_id: crate::Id) {
-        let mut guard = presence_map();
-        if let Some(map) = guard.as_mut() {
-            if let Some(list) = map.get_mut(&document_id) {
-                list.retain(|p| p.user_id != ctx.user_id);
-            }
-        }
+        self.presence_leave(ctx, document_id);
     }
 
     // ---------------------------------------------- checklist tasks

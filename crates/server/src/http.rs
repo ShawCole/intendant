@@ -470,6 +470,9 @@ impl<S: Store + BlobStore> App<S> {
     fn route(&self, req: &Request) -> ApiResult {
         let path = req.path.as_str();
         let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+        if let Some(result) = self.route_m5(req, &segments) {
+            return result;
+        }
         if let Some(result) = self.route_m3(req, &segments) {
             return result;
         }
@@ -1700,6 +1703,100 @@ impl<S: Store + BlobStore> App<S> {
             Err(_) => Response::error(404, "not_found", "ui build not found"),
         }
     }
+    // ------------------------------------------------ M5 routes
+
+    fn route_m5(&self, req: &Request, segments: &[&str]) -> Option<ApiResult> {
+        match segments.get(1).copied() {
+            Some("sync") | Some("presence") => Some(self.route_m5_inner(req, segments)),
+            _ => None,
+        }
+    }
+
+    fn route_m5_inner(&self, req: &Request, segments: &[&str]) -> ApiResult {
+        use intendant_core_sync::{LiveSubscription, SyncEngine};
+        match (req.method.as_str(), segments) {
+            // ---- realtime subscription (WP27): a long-poll over
+            // the sync engine's live channel. The client passes
+            // its checkpoint; the server answers with the next
+            // events, waiting up to wait_ms for some to exist.
+            ("GET", ["api", "sync", "poll"]) => {
+                let ctx = self.ctx(req)?;
+                let after: u64 = req
+                    .query_param("after")
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0);
+                let wait_ms: u64 = req
+                    .query_param("wait_ms")
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0)
+                    .min(25_000);
+                let engine = SyncEngine::new(&self.domain);
+                let mut sub = LiveSubscription::open(ctx.workspace_id, after);
+                let started = std::time::Instant::now();
+                loop {
+                    let delivery = sub.poll(&engine).map_err(domain_error)?;
+                    if !delivery.events.is_empty()
+                        || started.elapsed().as_millis() as u64 >= wait_ms
+                    {
+                        return ok(serde_json::json!({
+                            "events": delivery.events,
+                            "next": delivery.next.after_seq,
+                            "has_more": delivery.has_more,
+                            "health": format!("{:?}", delivery.health).to_lowercase(),
+                        }));
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                }
+            }
+            // ---- presence on the shared registry (WP27) ----
+            ("POST", ["api", "presence", "heartbeat"]) => {
+                let ctx = self.ctx(req)?;
+                let body = req
+                    .json()
+                    .map_err(|(s, m)| Response::error(s, "validation", &m))?;
+                let item_id = body["item_id"]
+                    .as_str()
+                    .and_then(Id::parse)
+                    .ok_or_else(|| Response::error(400, "validation", "malformed item id"))?;
+                let roster = self
+                    .domain
+                    .presence_heartbeat(
+                        &ctx,
+                        item_id,
+                        body["surface"].as_str().unwrap_or("shell"),
+                        body["detail"].clone(),
+                    )
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "roster": roster }))
+            }
+            ("GET", ["api", "presence"]) => {
+                let ctx = self.ctx(req)?;
+                let item_id = req
+                    .query_param("item_id")
+                    .and_then(Id::parse)
+                    .ok_or_else(|| Response::error(400, "validation", "malformed item id"))?;
+                let roster = self
+                    .domain
+                    .presence_roster(&ctx, item_id)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "roster": roster }))
+            }
+            ("POST", ["api", "presence", "leave"]) => {
+                let ctx = self.ctx(req)?;
+                let body = req
+                    .json()
+                    .map_err(|(s, m)| Response::error(s, "validation", &m))?;
+                let item_id = body["item_id"]
+                    .as_str()
+                    .and_then(Id::parse)
+                    .ok_or_else(|| Response::error(400, "validation", "malformed item id"))?;
+                self.domain.presence_leave(&ctx, item_id);
+                ok(serde_json::json!({}))
+            }
+            _ => Err(Response::error(404, "not_found", "no such route")),
+        }
+    }
+
     // ------------------------------------------------ M3 routes
 
     fn route_m3(&self, req: &Request, segments: &[&str]) -> Option<ApiResult> {

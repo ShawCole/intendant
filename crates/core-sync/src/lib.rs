@@ -19,6 +19,9 @@
 //! stream to shells is a later milestone; the stream, checkpoint,
 //! and health types are the contract it will carry.
 
+pub mod live;
+pub use live::{LiveDelivery, LiveSubscription};
+
 use intendant_core_domain::{Domain, DomainEvent, Id};
 use intendant_core_store::Store;
 use serde::{Deserialize, Serialize};

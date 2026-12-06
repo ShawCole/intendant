@@ -1396,3 +1396,141 @@ code lands, not retrospectively.
      where a deployment claims live mail, calendar, push, or
      model execution — each recorded where it belongs, none of
      them silently assumed.
+180. **Realtime transport is an authenticated long-poll over the
+     existing HTTP surface.** The sync engine's event stream is
+     exposed as a poll with a server-held wait (capped at 25
+     seconds) against the caller's event checkpoint: no new
+     transport dependency, no socket layer, and the same session
+     authentication as every other call. A client that falls
+     behind receives what it missed in order; a deployment that
+     needs push transport can stand it behind the same
+     subscription contract.
+181. **Presence lives in the sync layer as a shared, ephemeral
+     registry.** WP11's Document presence was a process-local
+     registry because no channel existed; that insufficiency is
+     retired. One registry now serves every surface: a presence
+     record names its context Item, the Member, the surface, and
+     a surface-specific detail payload, and expires thirty
+     seconds after its last heartbeat. Presence is never
+     persisted and never appears in the event stream; rosters
+     are access-filtered, so a Member sees presence only on
+     Items they can open.
+182. **The subscription cursor is the sync checkpoint.** Live
+     delivery and catch-up are the same read at different
+     positions: a subscription opened at a checkpoint delivers
+     exactly the events after it, in order, with no gaps and no
+     duplicates, and reports its health (current, or diverged
+     when the checkpoint is ahead of the stream). Resume after
+     a disconnect is a re-open at the last delivered position.
+183. **Canvas numbers, as built.** The plane is bounded at
+     ±1,000,000 units on each axis and refusals name the bound;
+     a read page is 300 entries with a truncation flag and the
+     full count; an edit batch carries at most 100 new items,
+     whole-or-nothing, against a stated scene revision — a
+     stale base is a conflict that names both revisions, and a
+     retried batch applies once by per-operation identity.
+184. **Canvas objects follow the observation amendment; the
+     unobserved features are closed.** Native objects are
+     shapes, text, and connectors (a connector follows its
+     endpoints by reference and dies with either); grouping is
+     a scene-level field, not a container object. Canvas
+     history, comments, export, and presentation/follow modes
+     are NOT built: the evidence does not establish them, and
+     S14's closing rule — a capability with no evidence and no
+     test does not ship — closes them for this programme rather
+     than leaving them silently absent.
+185. **Call media sits behind a declared port with a simulated
+     counterpart.** No live media wire exists in this
+     environment. Signalling, lifecycle, sharing, records, and
+     artifacts are real product behaviour; transport and
+     transcription sit behind the media port, whose in-tree
+     counterpart is simulated and whose every output carries
+     the provenance string "simulated". Nothing in the tree
+     claims a live call that is not one.
+186. **A missed scheduled Call is a first-class record.** The
+     plan's wording governs where the pass leaves the question
+     open: when a scheduled Call's start passes with no
+     participant joined inside the join window (fifteen
+     minutes, the build's stated value), a sweep records the
+     Call as missed and raises the outcome in the organiser's
+     Inbox.
+187. **D3 retention, as built.** Call recordings and transcripts
+     follow a per-Workspace retention policy whose default is
+     retain-until-deleted; a finite window purges the artifact
+     content and records the purge on the Call record, which
+     itself is retained.
+188. **"Enters review" is the first of two events.** For the
+     code-change automation: a request's first review
+     submission, or its conversion from Draft to ready,
+     whichever comes first. The normative Status mapping is
+     evaluated over a Task's linked references as a set.
+189. **The code-review visibility line.** A reference's title,
+     state, and review decision are visible wherever the
+     reference is linked; bodies — diffs and comment text —
+     require host read access through the connection, granted
+     by an administrator or the connector. Out-of-scope
+     addresses degrade to plain external references: the
+     address is stored, nothing is mirrored, nothing errors.
+190. **D5 ceilings, as built.** At most 10,000 mirrored
+     requests per Code Host Connection and 1,000 mirrored
+     comments per request, as defaults an administrator can
+     set per connection; hitting a ceiling refuses the new
+     mirror and never truncates an existing one silently.
+191. **D4, as built.** The code-change Status automation has a
+     per-Workspace switch, default on, set by an administrator.
+     With it off, host events still mirror and notify; no Task
+     moves.
+192. **S18's open questions, resolved as build rules.** Ending
+     a Call for everyone belongs to the starter and to space
+     participants with edit standing; a generated Summary is
+     editable, with the generated original retained alongside;
+     Meeting Links are reusable until revoked. Each is stated
+     here because the pass leaves it open and the build had to
+     choose.
+193. **WP27 lands.** The sync engine is live: subscriptions,
+     the shared presence registry (WP11's Document presence now
+     delegates to it, its suite unmodified in expectation), the
+     server poll and presence endpoints, and shell wiring
+     points in the client API. Heartbeats for an Item the
+     Member cannot open are refused indistinguishably from a
+     missing Item, as are rosters.
+194. **WP28 lands.** Canvas placements are references with S03
+     backing links, so a placed Item's label is always its
+     current label and a deleted Item leaves no card on any
+     board; a viewer who cannot open a placed Item sees its
+     position and stacking only — no label, no type, no
+     reference. The item-deleted hook takes no actor context
+     (deletion has no actor by the time it runs); it addresses
+     link cleanup through the deleted Item's owner context,
+     recorded here because it is the one place a synthetic
+     context exists.
+195. **WP29 lands.** "CallRecord" is registered as an Item type
+     (the Call's durable record; the Call itself is a session).
+     The calls module sits in the BlobStore-bounded impl block
+     pattern of the files module, because recordings are Files.
+     At integration the participant-list operation was named
+     `call_participants`: the unqualified name already belonged
+     to the messaging module, and the collision is recorded
+     here rather than silently renamed. The simulated media
+     state is process-wide and keyed by call id, as a real
+     media service's state would be; the acceptance rig draws
+     a unique entropy seed per test so call ids never collide
+     inside one test process.
+196. **WP30 lands, with two recorded compositions.** First, the
+     Status automation's producer: WP10's three-cause ladder
+     (branch created, change opened, merged) stands for the
+     events it was built to record; WP30's host-event producer
+     implements S19's normative set evaluation through a
+     dedicated machinery entry (`apply_automation_status`) with
+     the same guards — never backwards, never a Canceled Task —
+     plus the manual-override rule judged against the host
+     event's time. Both write the same history with their cause
+     classes, so a Task's record shows which producer moved it.
+     Second, an insufficiency stated plainly: review-activity
+     Inbox entries are Item-keyed, so they target a linked Task;
+     a reference with no linked Task raises no entry for its
+     participants until a link exists. The mirror and the
+     notification-worthy event are both recorded on the
+     reference itself, so nothing is lost — but the Inbox
+     surface for unlinked references is future work, not a
+     silent gap.

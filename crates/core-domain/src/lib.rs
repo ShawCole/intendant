@@ -9,6 +9,9 @@
 pub mod admin;
 pub mod agents;
 pub mod calendar;
+pub mod calls;
+pub mod canvas;
+pub mod codereview;
 pub mod crm;
 pub mod databases;
 pub mod distribution;
@@ -27,6 +30,7 @@ pub mod messaging;
 pub mod model;
 pub mod notifications;
 pub mod permissions;
+pub mod presence;
 pub mod properties;
 pub mod protocol;
 pub mod richtext;
@@ -43,6 +47,7 @@ pub use foundation::{
 };
 pub use identity::{AcceptOutcome, SessionTokens};
 pub use model::*;
+pub use presence::SharedPresence;
 pub use properties::{OptionDecision, PropertyValueView};
 pub use protocol::{
     CatalogueEntry, CredentialError, DispatchError, IssuedCredential, ProtocolCredential, Scope,
