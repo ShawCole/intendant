@@ -588,14 +588,10 @@ impl<S: Store> Domain<S> {
                 return Ok(true);
             }
         }
-        if task.team_shared
+        Ok(task.team_shared
             && self
                 .active_membership(ctx.workspace_id, ctx.user_id)?
-                .is_some()
-        {
-            return Ok(true);
-        }
-        Ok(false)
+                .is_some())
     }
 
     pub fn can_view_project(&self, ctx: &ActorContext, project: &Project) -> DomainResult<bool> {
@@ -617,14 +613,10 @@ impl<S: Store> Domain<S> {
                 return Ok(true);
             }
         }
-        if project.team_shared
+        Ok(project.team_shared
             && self
                 .active_membership(ctx.workspace_id, ctx.user_id)?
-                .is_some()
-        {
-            return Ok(true);
-        }
-        Ok(false)
+                .is_some())
     }
 
     fn require_control_task(&self, ctx: &ActorContext, id: crate::Id) -> DomainResult<Task> {
@@ -1899,8 +1891,8 @@ impl<S: Store> Domain<S> {
 
     fn sort_tasks(tasks: &mut [Task], sort: TaskSort) {
         match sort {
-            TaskSort::UpdatedDesc => tasks.sort_by(|a, b| b.updated_at.cmp(&a.updated_at)),
-            TaskSort::CreatedDesc => tasks.sort_by(|a, b| b.created_at.cmp(&a.created_at)),
+            TaskSort::UpdatedDesc => tasks.sort_by_key(|a| std::cmp::Reverse(a.updated_at)),
+            TaskSort::CreatedDesc => tasks.sort_by_key(|a| std::cmp::Reverse(a.created_at)),
             TaskSort::DueDateAsc => tasks.sort_by(|a, b| {
                 let da = a.due_date.as_ref().and_then(|d| d.effective_millis());
                 let db = b.due_date.as_ref().and_then(|d| d.effective_millis());

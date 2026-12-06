@@ -544,3 +544,16 @@ code lands, not retrospectively.
     then the view's filters. Project-target views are stored and
     listed; their grouped application lands with the Projects
     surface expansion (the record and access rules are WP10's).
+94. **CI toolchain gate (process entry, 2026-12-05).** The WP10
+    push failed CI deterministically (exit 101 in the gate step)
+    while every local gate passed. Root cause, established by
+    reproducing the CI environment: CI installs the current
+    stable toolchain (rustc/clippy 1.100.1) while this machine
+    builds with 1.94.0, and the newer clippy rejects four sites
+    in WP10 code under -D warnings (two unnecessary_sort_by,
+    two needless_bool) that the older clippy accepts. Fixed by
+    applying the newer lints' own suggestions; no behaviour
+    change. Standing rule for the remainder of the build: every
+    package gate runs BOTH toolchains (the local check.sh and
+    the current stable clippy + test suite in a clean checkout
+    against an empty database) before pushing.
