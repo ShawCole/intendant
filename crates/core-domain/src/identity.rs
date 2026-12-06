@@ -898,6 +898,7 @@ impl<S: Store> Domain<S> {
             "Database",
             "DatabaseRow",
             "Canvas",
+            "CallRecord",
             "Conversation",
             "Message",
             "MailThread",
