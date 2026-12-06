@@ -290,6 +290,9 @@ impl<S: Store + BlobStore> Domain<S> {
     ) -> DomainResult<crate::UploadSession> {
         let _guard = self.write_guard();
         let name = validate_file_name(name)?;
+        // The plan storage entitlement, in the one refusal
+        // shape (WP19): quota, current usage, and the remedy.
+        self.check_storage_entitlement(ctx.workspace_id, declared_size)?;
         if declared_size > self.config.file_ceiling_bytes {
             return Err(DomainError::validation(format!(
                 "declared size exceeds the limit of {} bytes",

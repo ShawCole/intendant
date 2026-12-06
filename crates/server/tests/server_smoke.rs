@@ -1187,3 +1187,79 @@ fn http_m3_imports_end_to_end() {
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["batch"]["state"], "undone");
 }
+
+// ---- WP19 (S28) HTTP surface ----
+
+#[test]
+fn http_m3_plans_and_export_end_to_end() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let app = Arc::new(App {
+        domain: Domain::with_defaults(MemStore::new()),
+        dist: std::path::PathBuf::from("/nonexistent-dist"),
+        provider: Default::default(),
+    });
+    std::thread::spawn(move || {
+        let _ = serve_listener(app, listener);
+    });
+    let client = Client { port };
+    let (status, body) = client.call(
+        "POST",
+        "/api/auth/code",
+        None,
+        None,
+        Some(serde_json::json!({ "email": "owner@example.com" })),
+    );
+    assert_eq!(status, 200, "{body}");
+    let code = body["code"].as_str().unwrap().to_string();
+    let (status, body) = client.call(
+        "POST",
+        "/api/auth/redeem",
+        None,
+        None,
+        Some(serde_json::json!({ "email": "owner@example.com", "code": code })),
+    );
+    assert_eq!(status, 200, "{body}");
+    let token = body["access_token"].as_str().unwrap().to_string();
+    let (status, body) = client.call(
+        "POST",
+        "/api/workspaces",
+        Some(&token),
+        None,
+        Some(serde_json::json!({ "name": "Team" })),
+    );
+    assert_eq!(status, 200, "{body}");
+    let ws = body["id"].as_str().unwrap().to_string();
+    let (status, body) = client.call("GET", "/api/plans", Some(&token), Some(&ws), None);
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["plans"].as_array().unwrap().len(), 4);
+    let (status, body) = client.call("GET", "/api/entitlements", Some(&token), Some(&ws), None);
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["status"]["plan"]["id"], "free");
+    assert_eq!(body["status"]["ai_credits_per_seat_month"], 100);
+    let (status, body) = client.call("POST", "/api/exports", Some(&token), Some(&ws), None);
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["export"]["state"], "completed");
+    let export_id = body["export"]["item_id"].as_str().unwrap().to_string();
+    let (status, body) = client.call(
+        "POST",
+        &format!("/api/exports/{export_id}/verify"),
+        Some(&token),
+        Some(&ws),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["verified"], true);
+    let (status, body) = client.call(
+        "GET",
+        &format!("/api/exports/{export_id}/download"),
+        Some(&token),
+        Some(&ws),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert!(body["artefact"]
+        .as_str()
+        .unwrap()
+        .contains("intendant-workspace-export/1"));
+}

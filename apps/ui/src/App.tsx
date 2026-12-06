@@ -11,8 +11,11 @@ import {
   CalendarEventView,
   CrmRecordView,
   EnrichmentOfferView,
+  EntitlementStatusView,
+  ExportSummaryView,
   ImportBatchView,
   ImportPreviewEntryView,
+  PlanView,
   DatabaseView,
   MailDraftView,
   MailMessageView,
@@ -2164,8 +2167,128 @@ function ImportsPane({ session }: { session: Session }) {
   );
 }
 
+function formatBytes(bytes: number): string {
+  if (bytes >= 1 << 30) return `${(bytes / (1 << 30)).toFixed(1)} GB`;
+  if (bytes >= 1 << 20) return `${(bytes / (1 << 20)).toFixed(1)} MB`;
+  return `${bytes} B`;
+}
+
 function ExportPane({ session }: { session: Session }) {
-  return <M3PendingPane session={session} title="Export" />;
+  const [plans, setPlans] = useState<PlanView[]>([]);
+  const [status, setStatus] = useState<EntitlementStatusView | null>(null);
+  const [exports, setExports] = useState<ExportSummaryView[]>([]);
+  const [verified, setVerified] = useState<Record<string, boolean>>({});
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const [p, s, e] = await Promise.all([
+        api.plans(session),
+        api.entitlements(session),
+        api.exports(session),
+      ]);
+      setPlans(p.plans);
+      setStatus(s.status);
+      setExports(e.exports);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "failed");
+    }
+  }, [session]);
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const act = async (fn: () => Promise<unknown>) => {
+    try {
+      await fn();
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "failed");
+    }
+  };
+
+  return (
+    <div className="surface">
+      {error && <p className="error">{error}</p>}
+      <h3>Plans</h3>
+      {plans.map((plan) => (
+        <p key={plan.id} className="muted">
+          {plan.name}: ${(plan.price_cents_annual / 100).toFixed(0)}/seat/mo annual
+          {plan.price_cents_monthly
+            ? `, $${(plan.price_cents_monthly / 100).toFixed(0)} monthly`
+            : ""}{" "}
+          · {formatBytes(plan.storage_bytes_per_seat)} storage/seat ·{" "}
+          {plan.connected_mail_accounts === null
+            ? "unlimited mail accounts"
+            : `${plan.connected_mail_accounts} mail accounts`}{" "}
+          · {plan.ai_credits_per_seat_month} AI credits/seat/mo
+          {status?.plan.id !== plan.id && (
+            <button onClick={() => act(() => api.assignPlan(session, plan.id, status?.seats ?? 1))}>
+              Assign
+            </button>
+          )}
+        </p>
+      ))}
+      {status && (
+        <p className="muted">
+          Current: {status.plan.name} · storage {formatBytes(status.storage_used_bytes)} of{" "}
+          {formatBytes(status.storage_limit_bytes)} · mail accounts {status.mail_accounts_used}
+          {status.mail_accounts_limit !== null ? ` of ${status.mail_accounts_limit}` : ""}
+        </p>
+      )}
+      <h3>Workspace export</h3>
+      <p className="muted">
+        Administrator-only and point-in-time: the manifest states what the bundle holds, and a
+        failed export is reported failed — never partial-as-complete.
+      </p>
+      <button onClick={() => act(() => api.createExport(session))}>Run export</button>
+      {exports.map((entry) => (
+        <div key={entry.item_id} className="entry">
+          <div className="entry-main">
+            <span>
+              {entry.state} · as of {new Date(entry.as_of).toISOString()}
+            </span>
+            <span className="muted">
+              {entry.manifest.map((m) => `${m.class}: ${m.count}`).join(" · ")}
+              {entry.failure_reason ? ` · failed: ${entry.failure_reason}` : ""}
+              {verified[entry.item_id] !== undefined
+                ? ` · verified: ${verified[entry.item_id] ? "yes" : "NO"}`
+                : ""}
+            </span>
+          </div>
+          <button
+            onClick={() =>
+              act(async () => {
+                const result = await api.verifyExport(session, entry.item_id);
+                setVerified((prev) => ({ ...prev, [entry.item_id]: result.verified }));
+              })
+            }
+          >
+            Verify
+          </button>
+          <button
+            onClick={() =>
+              act(async () => {
+                const result = await api.downloadExport(session, entry.item_id);
+                const blob = new Blob([result.artefact], { type: "application/json" });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = "workspace-export.json";
+                a.click();
+                URL.revokeObjectURL(url);
+              })
+            }
+          >
+            Download
+          </button>
+          <button onClick={() => act(() => api.deleteExport(session, entry.item_id))}>
+            Delete
+          </button>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 function M3PendingPane({ title }: { session: Session; title: string }) {

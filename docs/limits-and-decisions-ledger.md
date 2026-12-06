@@ -1052,3 +1052,17 @@ code lands, not retrospectively.
      field whose current value differs from what the import
      last wrote is member-edited and is kept, and the Batch
      outcome names it.
+135. **AI usage metering (decision D6).** AI usage is metered
+     in credits with absolute published launch defaults: Free
+     100, Pro 1,000, Business 5,000, Max 20,000 credits per
+     seat-month, operator-configurable. The entitlement shape
+     and the published numbers land in M3 with the plan
+     catalogue; metering enforcement lands with the agent
+     milestone, whose surfaces are the consumers.
+143. **The Export artefact is a stored bundle.** The point-in-
+     time JSON bundle is stored with the Export record and
+     served through the administrator download route; file
+     contents travel hex-encoded inside it. A deployment whose
+     exports outgrow record storage should move artefacts to
+     files behind the same record — the manifest and
+     verification contract do not change.

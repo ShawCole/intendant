@@ -377,6 +377,32 @@ export const api = {
     call<{ batch: ImportBatchView }>(session, "POST", `/api/imports/batches/${batchId}/undo`),
   importFailureReport: (session: Session, batchId: string) =>
     call<{ report: string }>(session, "GET", `/api/imports/batches/${batchId}/failure-report`),
+
+  // ---- M3: plans + export ----
+  plans: (session: Session) => call<{ plans: PlanView[] }>(session, "GET", "/api/plans"),
+  entitlements: (session: Session) =>
+    call<{ status: EntitlementStatusView }>(session, "GET", "/api/entitlements"),
+  assignPlan: (session: Session, planId: string, seats: number) =>
+    call(session, "POST", "/api/plans/assign", { plan_id: planId, seats }),
+  adminUsage: (session: Session) =>
+    call<{
+      usage: {
+        storage_used_bytes: number;
+        mail_accounts_used: number;
+        member_count: number;
+        per_member_files: { member_id: string; file_count: number; file_bytes: number }[];
+      };
+    }>(session, "GET", "/api/admin/usage"),
+  exports: (session: Session) =>
+    call<{ exports: ExportSummaryView[] }>(session, "GET", "/api/exports"),
+  createExport: (session: Session) =>
+    call<{ export: ExportSummaryView }>(session, "POST", "/api/exports"),
+  verifyExport: (session: Session, exportId: string) =>
+    call<{ verified: boolean }>(session, "POST", `/api/exports/${exportId}/verify`),
+  downloadExport: (session: Session, exportId: string) =>
+    call<{ artefact: string }>(session, "GET", `/api/exports/${exportId}/download`),
+  deleteExport: (session: Session, exportId: string) =>
+    call(session, "POST", `/api/exports/${exportId}/delete`),
 };
 
 export interface ProviderConnectionView {
@@ -499,6 +525,35 @@ export interface ImportBatchView {
   state: string;
   notification: string | null;
   outcomes: { source_id: string; outcome: string; reason: string }[];
+}
+
+
+export interface PlanView {
+  id: string;
+  name: string;
+  price_cents_annual: number;
+  price_cents_monthly: number | null;
+  storage_bytes_per_seat: number;
+  connected_mail_accounts: number | null;
+  ai_credits_per_seat_month: number;
+}
+
+export interface EntitlementStatusView {
+  plan: PlanView;
+  seats: number;
+  storage_used_bytes: number;
+  storage_limit_bytes: number;
+  mail_accounts_used: number;
+  mail_accounts_limit: number | null;
+  ai_credits_per_seat_month: number;
+}
+
+export interface ExportSummaryView {
+  item_id: string;
+  state: string;
+  as_of: number;
+  manifest: { class: string; count: number; format: string }[];
+  failure_reason: string | null;
 }
 
 export interface FileView {

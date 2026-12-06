@@ -906,6 +906,7 @@ impl<S: Store> Domain<S> {
             "BookingLink",
             "Opportunity",
             "ImportBatch",
+            "WorkspaceExport",
         ]
     }
 

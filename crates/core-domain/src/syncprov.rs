@@ -551,6 +551,9 @@ impl<S: Store + BlobStore> Domain<S> {
             return Ok(connection);
         }
         let now = self.now();
+        if kind == ProviderKind::Mail {
+            self.check_mail_account_entitlement(ctx.workspace_id)?;
+        }
         let connection = ProviderConnection {
             id: self.new_id(),
             workspace_id: ctx.workspace_id,

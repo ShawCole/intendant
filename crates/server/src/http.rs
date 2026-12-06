@@ -1713,7 +1713,9 @@ impl<S: Store + BlobStore> App<S> {
                 | "crm"
                 | "imports"
                 | "exports"
-                | "plans",
+                | "plans"
+                | "entitlements"
+                | "admin",
             ) => Some(self.route_m3_inner(req, segments)),
             _ => None,
         }
@@ -1832,6 +1834,95 @@ impl<S: Store + BlobStore> App<S> {
             }
             // ---- mail (WP15) ----
 
+            // ---- plans, entitlements, export (WP19) ----
+            ("GET", ["api", "plans"]) => {
+                let _ctx = self.ctx(req)?;
+                ok(serde_json::json!({
+                    "plans": intendant_core_domain::distribution::plan_catalogue()
+                }))
+            }
+            ("GET", ["api", "entitlements"]) => {
+                let ctx = self.ctx(req)?;
+                let status = self.domain.entitlement_status(&ctx).map_err(domain_error)?;
+                ok(serde_json::json!({ "status": status }))
+            }
+            ("POST", ["api", "plans", "assign"]) => {
+                let ctx = self.ctx(req)?;
+                let body = body(req)?;
+                let assignment = self
+                    .domain
+                    .assign_plan(
+                        &ctx,
+                        body["plan_id"].as_str().unwrap_or(""),
+                        body["seats"].as_u64().unwrap_or(1),
+                    )
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "assignment": assignment }))
+            }
+            ("GET", ["api", "admin", "usage"]) => {
+                let ctx = self.ctx(req)?;
+                let usage = self.domain.workspace_usage(&ctx).map_err(domain_error)?;
+                ok(serde_json::json!({ "usage": usage }))
+            }
+            ("GET", ["api", "exports"]) => {
+                let ctx = self.ctx(req)?;
+                let exports = self.domain.list_exports(&ctx).map_err(domain_error)?;
+                let exports: Vec<serde_json::Value> = exports
+                    .iter()
+                    .map(|e| {
+                        serde_json::json!({
+                            "item_id": e.item_id.to_hex(),
+                            "state": e.state,
+                            "as_of": e.as_of,
+                            "manifest": e.manifest,
+                            "failure_reason": e.failure_reason,
+                            "created_at": e.created_at,
+                        })
+                    })
+                    .collect();
+                ok(serde_json::json!({ "exports": exports }))
+            }
+            ("POST", ["api", "exports"]) => {
+                let ctx = self.ctx(req)?;
+                let export = self.domain.create_export(&ctx).map_err(domain_error)?;
+                ok(serde_json::json!({
+                    "export": {
+                        "item_id": export.item_id.to_hex(),
+                        "state": export.state,
+                        "as_of": export.as_of,
+                        "manifest": export.manifest,
+                        "failure_reason": export.failure_reason,
+                    }
+                }))
+            }
+            ("GET", ["api", "exports", _id, "download"]) => {
+                let ctx = self.ctx(req)?;
+                let export = self
+                    .domain
+                    .export_record(id_at(2)?)
+                    .map_err(domain_error)?
+                    .filter(|e| e.workspace_id == ctx.workspace_id)
+                    .ok_or_else(|| Response::error(404, "not_found", "export not found"))?;
+                let artefact = export.artefact.clone().ok_or_else(|| {
+                    Response::error(422, "unprocessable", "export has no artefact")
+                })?;
+                ok(serde_json::json!({ "artefact": artefact }))
+            }
+            ("POST", ["api", "exports", _id, "verify"]) => {
+                let ctx = self.ctx(req)?;
+                let verified = self
+                    .domain
+                    .verify_export(&ctx, id_at(2)?)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "verified": verified }))
+            }
+            ("POST", ["api", "exports", _id, "delete"]) => {
+                let ctx = self.ctx(req)?;
+                self.domain
+                    .delete_export(&ctx, id_at(2)?)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "deleted": true }))
+            }
             // ---- imports (WP18) ----
             ("POST", ["api", "imports", "plans"]) => {
                 let ctx = self.ctx(req)?;
