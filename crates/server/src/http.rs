@@ -1707,7 +1707,15 @@ impl<S: Store + BlobStore> App<S> {
 
     fn route_m5(&self, req: &Request, segments: &[&str]) -> Option<ApiResult> {
         match segments.get(1).copied() {
-            Some("sync") | Some("presence") => Some(self.route_m5_inner(req, segments)),
+            Some("sync") | Some("presence") | Some("resolve") => {
+                Some(self.route_m5_inner(req, segments))
+            }
+            // Only the restore path is M5's; the layout routes
+            // proper belong to an earlier router and must fall
+            // through.
+            Some("layout") if segments.get(2).copied() == Some("restore") => {
+                Some(self.route_m5_inner(req, segments))
+            }
             _ => None,
         }
     }
@@ -1715,6 +1723,56 @@ impl<S: Store + BlobStore> App<S> {
     fn route_m5_inner(&self, req: &Request, segments: &[&str]) -> ApiResult {
         use intendant_core_sync::{LiveSubscription, SyncEngine};
         match (req.method.as_str(), segments) {
+            // ---- deep-link resolution (WP31): the shell hands
+            // the link to the domain; the answer is one of the
+            // resolution shapes, with non-disclosure intact.
+            ("GET", ["api", "resolve"]) => {
+                let ctx = self.ctx(req)?;
+                let link = req.query_param("link").unwrap_or_default().to_string();
+                let resolution = self
+                    .domain
+                    .resolve_deep_link(&ctx, &link)
+                    .map_err(domain_error)?;
+                use intendant_core_domain::shell::DeepLinkResolution;
+                let body = match resolution {
+                    DeepLinkResolution::OpenItem {
+                        item_id,
+                        item_type,
+                        title,
+                    } => serde_json::json!({
+                        "resolution": "open_item",
+                        "item_id": item_id.to_hex(),
+                        "item_type": item_type,
+                        "title": title,
+                    }),
+                    DeepLinkResolution::OpenSurface { surface } => {
+                        serde_json::json!({ "resolution": "open_surface", "surface": surface })
+                    }
+                    DeepLinkResolution::SwitchWorkspace { workspace_id } => {
+                        serde_json::json!({
+                            "resolution": "switch_workspace",
+                            "workspace_id": workspace_id.to_hex(),
+                        })
+                    }
+                    DeepLinkResolution::Indistinguishable => {
+                        serde_json::json!({ "resolution": "indistinguishable" })
+                    }
+                    DeepLinkResolution::Malformed { notice } => {
+                        serde_json::json!({ "resolution": "malformed", "notice": notice })
+                    }
+                };
+                ok(body)
+            }
+            // ---- layout restore with the access re-check (WP31).
+            ("GET", ["api", "layout", "restore"]) => {
+                let ctx = self.ctx(req)?;
+                let device = req.query_param("device").unwrap_or("desktop").to_string();
+                let layout = self
+                    .domain
+                    .restore_layout(&ctx, &device)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "document": layout.document }))
+            }
             // ---- realtime subscription (WP27): a long-poll over
             // the sync engine's live channel. The client passes
             // its checkpoint; the server answers with the next

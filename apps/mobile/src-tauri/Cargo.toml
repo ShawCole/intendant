@@ -1,0 +1,26 @@
+[package]
+name = "intendant-mobile"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Mobile shell for the intendant workspace product: a thin Tauri wrapper around the shared UI, with platform bridges only and no domain logic."
+
+# The desktop shell is its own cargo workspace so the product
+# workspace's dependency rules stay exactly as the stack record
+# states; the shell depends on the UI build, not on the core
+# crates — it reaches the product through the same HTTP surface
+# the web deployment uses, or an embedded server in packaged
+# builds.
+[workspace]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"

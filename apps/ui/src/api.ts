@@ -403,7 +403,114 @@ export const api = {
     call<{ artefact: string }>(session, "GET", `/api/exports/${exportId}/download`),
   deleteExport: (session: Session, exportId: string) =>
     call(session, "POST", `/api/exports/${exportId}/delete`),
+
+  // ---- M5: realtime, presence, links, restore ----
+  // The subscription is a long-poll against the member's
+  // checkpoint: pass the last `next` received; the answer is the
+  // events after it, in order, plus the stream's health.
+  syncPoll: (session: Session, after: number, waitMs: number) =>
+    call<SyncDelivery>(session, "GET", `/api/sync/poll?after=${after}&wait_ms=${waitMs}`),
+  presenceHeartbeat: (
+    session: Session,
+    itemId: string,
+    surface: string,
+    detail?: unknown,
+  ) =>
+    call<{ roster: PresenceView[] }>(session, "POST", "/api/presence/heartbeat", {
+      item_id: itemId,
+      surface,
+      detail: detail ?? null,
+    }),
+  presenceRoster: (session: Session, itemId: string) =>
+    call<{ roster: PresenceView[] }>(session, "GET", `/api/presence?item_id=${itemId}`),
+  presenceLeave: (session: Session, itemId: string) =>
+    call(session, "POST", "/api/presence/leave", { item_id: itemId }),
+  resolveLink: (session: Session, link: string) =>
+    call<DeepLinkResolutionView>(
+      session,
+      "GET",
+      `/api/resolve?link=${encodeURIComponent(link)}`,
+    ),
+  restoreLayout: (session: Session, device: "desktop" | "mobile") =>
+    call<{ document: unknown }>(session, "GET", `/api/layout/restore?device=${device}`),
 };
+
+export interface SyncEventView {
+  seq: number;
+  workspace_id: string;
+  kind: string;
+  actor_id: string | null;
+  at: number;
+  data: unknown;
+}
+
+export interface SyncDelivery {
+  events: SyncEventView[];
+  next: number;
+  has_more: boolean;
+  health: "current" | "diverged";
+}
+
+export interface PresenceView {
+  user_id: string;
+  surface: string;
+  detail: unknown;
+  last_seen_at: number;
+}
+
+export interface DeepLinkResolutionView {
+  resolution:
+    | "open_item"
+    | "open_surface"
+    | "switch_workspace"
+    | "indistinguishable"
+    | "malformed";
+  item_id?: string;
+  item_type?: string;
+  title?: string;
+  surface?: string;
+  workspace_id?: string;
+  notice?: string;
+}
+
+/// The shell's connection presentation (S26's offline and
+/// reconnection rules). The shell never queues mutations
+/// client-side: a write is a call, and a failed call is a
+/// visible failure — nothing is ever silently dropped or
+/// applied later without the member seeing it. What this
+/// tracks is the live channel's health, so the shell can show
+/// "live", "reconnecting", or "offline" honestly:
+///
+/// - a successful poll (or any successful call) is `live`;
+/// - a failed poll is `reconnecting` while retries continue;
+/// - after `offlineAfterMs` without a success it is `offline`,
+///   and the next success returns it to `live` with a poll from
+///   the last checkpoint, so reconnection replays exactly what
+///   was missed — no gap, no duplicate application.
+export class LiveConnection {
+  state: "live" | "reconnecting" | "offline" = "live";
+  checkpoint = 0;
+  private lastSuccessAt = 0;
+  private readonly offlineAfterMs: number;
+
+  constructor(offlineAfterMs = 30_000) {
+    this.offlineAfterMs = offlineAfterMs;
+    this.lastSuccessAt = Date.now();
+  }
+
+  noteSuccess(next: number): void {
+    this.checkpoint = next;
+    this.lastSuccessAt = Date.now();
+    this.state = "live";
+  }
+
+  noteFailure(): void {
+    this.state =
+      Date.now() - this.lastSuccessAt >= this.offlineAfterMs
+        ? "offline"
+        : "reconnecting";
+  }
+}
 
 export interface ProviderConnectionView {
   id: string;

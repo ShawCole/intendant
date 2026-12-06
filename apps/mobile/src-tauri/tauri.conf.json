@@ -1,0 +1,38 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "app": {
+    "security": {
+      "csp": null
+    },
+    "windows": [
+      {
+        "height": 844,
+        "label": "main",
+        "title": "Intendant",
+        "width": 390
+      }
+    ]
+  },
+  "build": {
+    "beforeBuildCommand": "npm --prefix ../../ui run build",
+    "beforeDevCommand": "npm --prefix ../../ui run dev",
+    "devUrl": "http://localhost:5173",
+    "frontendDist": "../../ui/dist"
+  },
+  "bundle": {
+    "active": true,
+    "category": "Productivity",
+    "copyright": "",
+    "externalBin": [],
+    "icon": [
+      "icons/icon.png"
+    ],
+    "longDescription": "A unified workspace: mail, messaging, documents, tasks, files, and a CRM, with an agentic layer.",
+    "resources": [],
+    "shortDescription": "Intendant \u2014 unified workspace",
+    "targets": "all"
+  },
+  "identifier": "co.intendant.mobile",
+  "productName": "Intendant",
+  "version": "0.1.0"
+}

@@ -1534,3 +1534,124 @@ code lands, not retrospectively.
      reference itself, so nothing is lost — but the Inbox
      surface for unlinked references is future work, not a
      silent gap.
+197. **WP31 lands: deep links.** One stable format —
+     `intendant://w/<workspace>/i/<item>` for an Item and
+     `intendant://w/<workspace>/p/<surface>` for a surface —
+     documented in the shell module and resolved by the domain,
+     so every shell resolves identically. Inaccessible and
+     nonexistent are the same answer; a link into another of
+     the Member's Workspaces is a switch instruction; a
+     malformed link lands the Member on the Inbox with a plain
+     notice and an audit entry, never an error wall.
+198. **WP31 lands: restore is a re-check.** A stored layout's
+     panes are filtered against the Member's current access on
+     every restore — a pane whose Item is gone, deleted, or no
+     longer openable drops out, and an empty result falls back
+     to the first-run Inbox layout. The stored layout is not
+     rewritten by the re-check; the WP27 channel carries
+     sharing changes live to shells already running. The
+     mobile device class is a reduction of the same layout:
+     exactly one pane, the focused survivor.
+199. **The shell's offline contract.** The shell never queues
+     mutations client-side: a write is a call, a failed call is
+     a visible failure, and nothing is applied later in
+     silence. The live channel's health is presented honestly
+     (live / reconnecting / offline, after thirty seconds
+     without a success), and reconnection resumes the poll at
+     the last checkpoint, replaying exactly what was missed.
+     Queued-but-unapplied therefore does not exist as a state;
+     the pass's requirement — that it be reported, never
+     silently dropped — is met by construction and stated here
+     so the reasoning is on record.
+200. **The mobile shell.** The mobile Tauri crate now exists
+     beside the desktop one (same thin-shell pattern: platform
+     bridges only, no domain logic) and compiles. The mobile
+     *surface* — device class, single-pane reduction,
+     restore — was already the shared UI's contract and is
+     tested at the domain level; the crate is packaging.
+201. **WP32 lands: Workspace deletion.** The S28 ceremony is
+     built: Owner-only, the confirmation is the Workspace's
+     exact name, immediate or after a seven-day cooling-off
+     (cancellable until it runs; a second request while one is
+     scheduled conflicts). Execution is a real deletion under
+     rule 9 — content and derivatives across every collection,
+     anchored through parents so database rows, task history,
+     and skill attachments go with their roots, file blobs
+     removed with their records. The receipt states the counts
+     and what was retained: the audit trail, the plan
+     assignment (the billing record), account-level records,
+     and the receipt itself, which outlives the Workspace by
+     design.
+202. **WP32 lands: Export artefacts ride the file framework.**
+     A completed Export's bundle is also an S07 File — Item,
+     record, and blob through the ordinary substrate — and the
+     download path reads through it. The manifest contract is
+     untouched; the record's retained bundle string remains
+     for verification. Deleting an Export now deletes the
+     artefact File with it, so the bundle never outlives its
+     Export in a side surface.
+203. **WP32 lands: the skills departure cascade (closing
+     161).** Membership removal — by an administrator or by
+     the Member themselves, through the one removal act —
+     archives the departing Member's active Skills and flags
+     them (`owner_departed`) for an administrator's review;
+     the review list is an administrator surface. The rest of
+     the person's created content is untouched, as the removal
+     rule has always stated.
+204. **Closed: per-Field permission enforcement.** S15
+     Section 9 states the standing rule plainly: a reader's
+     standing "is Database-wide". Neither pass describes a
+     per-Field grant, and M2's Object-granularity enforcement
+     is therefore not a deferral but the specified behaviour;
+     the G6 reference in the M2 record is the schema
+     projection rule, which is built. Building a per-Field
+     permission system would invent one neither pass
+     describes. Closed, with the citation on record.
+205. **Closed: Saved Search.** S04's own observation item 4
+     resolves the existence question negatively — no
+     save-a-query action exists on the observed surfaces, and
+     the protocol catalogue offers saved database queries and
+     views but no saved search. The pass's conditional ("if
+     offered") therefore does not trigger. The M5 brief's
+     survey listed it as a build candidate from the pass text
+     alone; the observation record governs, and the
+     correction is recorded here rather than silently
+     substituted.
+206. **Closed as equivalent: skills in the general search
+     corpus (entry 160 stands).** The pass's requirement is
+     that a Member finds Skills under the same visibility
+     filter the general search would apply; the Library search
+     applies exactly that filter over exactly that set. The
+     general corpus is Item-keyed and Skills are not Items
+     (entry 154), so a corpus registration would be a second
+     index of the same set with the same answers. The
+     equivalence is the build's position, recorded at 160 and
+     confirmed here at the survey's close.
+207. **Closed: protocol surfaces for the M5 surfaces.** The
+     Option C scope model has fourteen surfaces (entries
+     144-153), decided at M4; Canvas, Calls, and code-review
+     records are Items and are reachable through the Items and
+     Search surfaces' machinery where those surfaces apply.
+     Adding protocol surfaces is a scope-model design act for
+     a future milestone, not a long-tail item; the absence is
+     recorded here so it is a decision, not an oversight.
+208. **M5 closes here; the recreation is complete.** Realtime
+     (WP27), Canvas (WP28), Calls (WP29), code-review links
+     (WP30), the shell contracts (WP31), and the long tail
+     (WP32) stand, each with automated acceptance tests, the
+     full gate suite green on both toolchains, and CI green
+     per push. The coverage survey in the M5 brief accounts
+     for every spec pass and every recorded M1-M4 deferral:
+     built, built-verified, or closed with its reason in
+     entries 180-207. What remains before a public release is
+     not engineering in this tree: the release act itself,
+     the final licence call (entry 34), formal trademark
+     clearance, a production sign-in delivery replacing the
+     development code endpoint, real adapters behind the
+     declared ports where a deployment claims live mail,
+     calendar, push, model execution, call media, or a code
+     host, the hierarchy design review (the four pieces
+     recorded in the recreation plan as the Partner's own
+     design work), and the hosted-tier and spec-publication
+     calls. None of them is silently assumed anywhere in the
+     tree.
