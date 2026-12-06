@@ -29,6 +29,7 @@ fn main() {
     let app = Arc::new(App {
         domain: Domain::with_defaults(store),
         dist: dist.into(),
+        provider: std::sync::Arc::new(intendant_core_domain::syncprov::SimulatedProvider::new()),
     });
     let listener = match TcpListener::bind(&bind) {
         Ok(listener) => listener,

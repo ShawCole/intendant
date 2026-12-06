@@ -275,6 +275,11 @@ pub struct App<S: Store + BlobStore> {
     /// routes take precedence; other GET paths serve files from
     /// here, falling back to index.html for the shell's routes.
     pub dist: PathBuf,
+    /// The deployment's provider adapter behind the WP14 port.
+    /// This build wires the faithful simulated provider; a
+    /// deployment with real provider adapters replaces it here
+    /// (ledger entry 138).
+    pub provider: std::sync::Arc<intendant_core_domain::syncprov::SimulatedProvider>,
 }
 
 struct Request {
@@ -465,6 +470,9 @@ impl<S: Store + BlobStore> App<S> {
     fn route(&self, req: &Request) -> ApiResult {
         let path = req.path.as_str();
         let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+        if let Some(result) = self.route_m3(req, &segments) {
+            return result;
+        }
         match (req.method.as_str(), segments.as_slice()) {
             // ---- auth (development sign-in surface: this
             // deployment has no mail transport, so the code is
@@ -1691,6 +1699,316 @@ impl<S: Store + BlobStore> App<S> {
             },
             Err(_) => Response::error(404, "not_found", "ui build not found"),
         }
+    }
+    // ------------------------------------------------ M3 routes
+
+    fn route_m3(&self, req: &Request, segments: &[&str]) -> Option<ApiResult> {
+        match segments.get(1).copied() {
+            Some(
+                "provider-connections"
+                | "streams"
+                | "mail"
+                | "calendar"
+                | "booking"
+                | "crm"
+                | "imports"
+                | "exports"
+                | "plans",
+            ) => Some(self.route_m3_inner(req, segments)),
+            _ => None,
+        }
+    }
+
+    fn route_m3_inner(&self, req: &Request, segments: &[&str]) -> ApiResult {
+        use intendant_core_domain::syncprov::ProviderKind;
+        let body = |req: &Request| -> Result<serde_json::Value, Response> {
+            req.json()
+                .map_err(|(s, m)| Response::error(s, "validation", &m))
+        };
+        let id_at = |index: usize| -> Result<Id, Response> {
+            Id::parse(segments[index])
+                .ok_or_else(|| Response::error(400, "validation", "malformed identifier"))
+        };
+        let strings = |value: &serde_json::Value| -> Vec<String> {
+            value
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let result: ApiResult = match (req.method.as_str(), segments) {
+            // ---- provider connections (WP14) ----
+            ("POST", ["api", "provider-connections"]) => {
+                let ctx = self.ctx(req)?;
+                let body = body(req)?;
+                let kind = match body["kind"].as_str() {
+                    Some("calendar") => ProviderKind::Calendar,
+                    _ => ProviderKind::Mail,
+                };
+                let owner = if body["workspace_owned"].as_bool().unwrap_or(false) {
+                    None
+                } else {
+                    Some(ctx.user_id)
+                };
+                let connection = self
+                    .domain
+                    .connect_provider(
+                        &ctx,
+                        owner,
+                        kind,
+                        body["provider"].as_str().unwrap_or("simulated"),
+                        body["account"].as_str().unwrap_or(""),
+                        strings(&body["scope"]),
+                        body["credential_ref"].as_str().map(|s| s.to_string()),
+                    )
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "connection": connection }))
+            }
+            ("GET", ["api", "provider-connections"]) => {
+                let ctx = self.ctx(req)?;
+                let connections = self
+                    .domain
+                    .list_provider_connections(&ctx)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "connections": connections }))
+            }
+            ("POST", ["api", "provider-connections", _id, "disconnect"]) => {
+                let ctx = self.ctx(req)?;
+                let connection = self
+                    .domain
+                    .disconnect_provider(&ctx, id_at(2)?, Some(&*self.provider))
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "connection": connection }))
+            }
+            ("POST", ["api", "provider-connections", _id, "reconnect"]) => {
+                let ctx = self.ctx(req)?;
+                let body = body(req)?;
+                let connection = self
+                    .domain
+                    .reconnect_provider(
+                        &ctx,
+                        id_at(2)?,
+                        body["account"].as_str().unwrap_or(""),
+                        body["credential_ref"].as_str().map(|s| s.to_string()),
+                    )
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "connection": connection }))
+            }
+            ("POST", ["api", "provider-connections", _id, "widen"]) => {
+                let ctx = self.ctx(req)?;
+                let body = body(req)?;
+                let connection = self
+                    .domain
+                    .widen_connection_scope(&ctx, id_at(2)?, strings(&body["objects"]))
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "connection": connection }))
+            }
+            ("GET", ["api", "provider-connections", _id, "streams"]) => {
+                let _ctx = self.ctx(req)?;
+                let streams = self
+                    .domain
+                    .connection_streams(id_at(2)?)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "streams": streams }))
+            }
+            ("POST", ["api", "streams", _id, "backfill"]) => {
+                let ctx = self.ctx(req)?;
+                let stream = self
+                    .domain
+                    .run_backfill(&ctx, id_at(2)?, &*self.provider)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "stream": stream }))
+            }
+            ("POST", ["api", "streams", _id, "sync"]) => {
+                let ctx = self.ctx(req)?;
+                let stream = self
+                    .domain
+                    .sync_stream_once(&ctx, id_at(2)?, &*self.provider)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "stream": stream }))
+            }
+            // ---- mail (WP15) ----
+            ("GET", ["api", "mail", "threads"]) => {
+                let ctx = self.ctx(req)?;
+                let connection = req.query_param("connection").and_then(Id::parse);
+                let threads = self
+                    .domain
+                    .list_mail_threads(&ctx, connection)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "threads": threads }))
+            }
+            ("GET", ["api", "mail", "threads", _id]) => {
+                let ctx = self.ctx(req)?;
+                let (thread, messages) = self
+                    .domain
+                    .read_mail_thread(&ctx, id_at(3)?)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "thread": thread, "messages": messages }))
+            }
+            ("POST", ["api", "mail", "threads", _id, "share"]) => {
+                let ctx = self.ctx(req)?;
+                let body = body(req)?;
+                let space = body["space_id"]
+                    .as_str()
+                    .and_then(Id::parse)
+                    .ok_or_else(|| Response::error(400, "validation", "space_id is required"))?;
+                self.domain
+                    .share_thread_to_space(&ctx, id_at(3)?, space)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "shared": true }))
+            }
+            ("POST", ["api", "mail", "threads", _id, "task"]) => {
+                let ctx = self.ctx(req)?;
+                let body = body(req)?;
+                let task = self
+                    .domain
+                    .create_task_from_thread(
+                        &ctx,
+                        id_at(3)?,
+                        body["title"].as_str().unwrap_or("Follow up"),
+                    )
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "task_id": task.id.to_hex() }))
+            }
+            ("POST", ["api", "mail", "threads", _id, "shared-done"]) => {
+                let ctx = self.ctx(req)?;
+                let state = self
+                    .domain
+                    .shared_mark_done(&ctx, id_at(3)?)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "state": state }))
+            }
+            ("POST", ["api", "mail", "threads", _id, "shared-open"]) => {
+                let ctx = self.ctx(req)?;
+                let (_thread, messages, state) = self
+                    .domain
+                    .shared_open_thread(&ctx, id_at(3)?)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "messages": messages, "state": state }))
+            }
+            ("GET", ["api", "mail", "drafts"]) => {
+                let ctx = self.ctx(req)?;
+                let drafts = self.domain.list_drafts(&ctx).map_err(domain_error)?;
+                ok(serde_json::json!({ "drafts": drafts }))
+            }
+            ("POST", ["api", "mail", "drafts"]) => {
+                let ctx = self.ctx(req)?;
+                let body = body(req)?;
+                let connection_id = body["connection_id"]
+                    .as_str()
+                    .and_then(Id::parse)
+                    .ok_or_else(|| {
+                        Response::error(400, "validation", "connection_id is required")
+                    })?;
+                let thread = body["thread_id"].as_str().and_then(Id::parse);
+                let draft = if body["agent"].as_bool().unwrap_or(false) {
+                    self.domain.create_agent_draft(
+                        &ctx,
+                        connection_id,
+                        thread,
+                        strings(&body["to"]),
+                        body["subject"].as_str().unwrap_or(""),
+                        body["body"].as_str().unwrap_or(""),
+                    )
+                } else {
+                    self.domain.create_draft(
+                        &ctx,
+                        connection_id,
+                        thread,
+                        strings(&body["to"]),
+                        strings(&body["cc"]),
+                        strings(&body["bcc"]),
+                        body["subject"].as_str().unwrap_or(""),
+                        body["body"].as_str().unwrap_or(""),
+                    )
+                }
+                .map_err(domain_error)?;
+                ok(serde_json::json!({ "draft": draft }))
+            }
+            ("POST", ["api", "mail", "drafts", _id, "approve"]) => {
+                let ctx = self.ctx(req)?;
+                let draft = self
+                    .domain
+                    .approve_draft(&ctx, id_at(3)?)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "draft": draft }))
+            }
+            ("POST", ["api", "mail", "drafts", _id, "send"]) => {
+                let ctx = self.ctx(req)?;
+                let message = self
+                    .domain
+                    .send_draft(&ctx, id_at(3)?, &*self.provider)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "message": message }))
+            }
+            ("POST", ["api", "mail", "drafts", _id, "attachments"]) => {
+                let ctx = self.ctx(req)?;
+                let body = body(req)?;
+                let draft = self
+                    .domain
+                    .reserve_draft_attachment(
+                        &ctx,
+                        id_at(3)?,
+                        body["name"].as_str().unwrap_or("attachment"),
+                        body["declared_size"].as_u64().unwrap_or(0),
+                        body["fingerprint"].as_str().unwrap_or(""),
+                    )
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "draft": draft }))
+            }
+            ("POST", ["api", "mail", "shared-inboxes"]) => {
+                let ctx = self.ctx(req)?;
+                let body = body(req)?;
+                let connection_id = body["connection_id"]
+                    .as_str()
+                    .and_then(Id::parse)
+                    .ok_or_else(|| {
+                        Response::error(400, "validation", "connection_id is required")
+                    })?;
+                let handlers: Vec<Id> = body["handlers"]
+                    .as_array()
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|v| v.as_str().and_then(Id::parse))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let inbox = self
+                    .domain
+                    .register_shared_inbox(&ctx, connection_id, handlers)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "inbox": inbox }))
+            }
+            ("GET", ["api", "mail", "classification-sensitivity"]) => {
+                let ctx = self.ctx(req)?;
+                let sensitivity = self
+                    .domain
+                    .mail_classification_sensitivity(&ctx)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "sensitivity": sensitivity }))
+            }
+            ("PUT", ["api", "mail", "classification-sensitivity"]) => {
+                let ctx = self.ctx(req)?;
+                let body = body(req)?;
+                let sensitivity = match body["sensitivity"].as_str() {
+                    Some("off") => intendant_core_domain::inbox::ClassificationSensitivity::Off,
+                    Some("aggressive") => {
+                        intendant_core_domain::inbox::ClassificationSensitivity::Aggressive
+                    }
+                    _ => intendant_core_domain::inbox::ClassificationSensitivity::Conservative,
+                };
+                let sensitivity = self
+                    .domain
+                    .set_mail_classification_sensitivity(&ctx, sensitivity)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "sensitivity": sensitivity }))
+            }
+            _ => Err(Response::error(404, "not_found", "no such route")),
+        };
+        result
     }
 }
 

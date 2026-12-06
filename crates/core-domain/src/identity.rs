@@ -900,6 +900,12 @@ impl<S: Store> Domain<S> {
             "Canvas",
             "Conversation",
             "Message",
+            "MailThread",
+            "MailDraft",
+            "CalendarEvent",
+            "BookingLink",
+            "Opportunity",
+            "ImportBatch",
         ]
     }
 

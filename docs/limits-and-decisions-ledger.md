@@ -903,3 +903,83 @@ code lands, not retrospectively.
      behaviour is implemented as: the clause is moved to the
      View's broken-clause list at Field deletion, reported on
      the View record, and ignored for matching.
+126. **Provider credentials are referenced, never held.** A
+     Provider Connection record carries a credential reference
+     into deployment secret storage; no credential value enters
+     the domain, the store, or any export. The brief's
+     stronger phrasing (a reference into the connected-identity
+     mechanism) is realised as this deployment-level reference,
+     because the M1 identity mechanism holds provider sign-in
+     sessions for people, not service credentials for sync.
+127. **The provider port and the simulated provider.** The
+     domain defines a provider-neutral port (backfill page,
+     changes after checkpoint, head checkpoint, submit, revoke);
+     the server fulfils it through deployment-configured
+     adapters. This build ships a faithful in-memory provider
+     behind the same port — full history, ordered change log,
+     idempotent submission, injectable failure modes — and the
+     acceptance tests run against it. No real provider credential
+     exists in the build environment and none was invented: live
+     exercise is an operator acceptance step, recorded as open
+     in entry 138. Outbound actions pass through a submission
+     ledger keyed by idempotency key: a repeat returns the
+     recorded outcome; an unresolved outcome blocks
+     re-submission. Zero new dependencies were needed.
+128. **Disconnect is not delete (plan decision D2).** On
+     disconnect, mirrored mail and calendar content stays as
+     workspace content marked source-disconnected, streams stop,
+     and the credential reference is dropped. Reconnect with the
+     same account resumes the streams; a different account is
+     refused as an identity mismatch and the mirror is untouched.
+129. **Honest send failure (deliberate divergence).** The
+     reference product silently dropped sends in a size bracket
+     above roughly 1.56-1.59 MB encoded (observation). This
+     product refuses a send request over the exact 2,097,152-byte
+     ceiling before submission and surfaces every failure —
+     refused, provider-rejected, or unresolved — with the Draft
+     preserved and the reason recorded on it. An unresolved
+     outcome blocks re-submission of the draft. A
+     provider-rejected draft retries as a NEW submission under a
+     fresh idempotency key (per-attempt keys), because the ledger
+     correctly returns the recorded outcome for the old key.
+130. **The classification scale (Shaw's design, fixed).**
+     Three positions — Off, Conservative, Aggressive — stored per
+     Member per Workspace; the default is Conservative.
+     Precedence is absolute: Classification Rules first (address
+     over domain); the automatic layer applies only when no rule
+     matches; manual reclassification always wins for its Entry;
+     provider importance markings play no part. Off classifies
+     nothing automatically. Conservative makes Noise of
+     high-confidence bulk classes only (newsletters and bulk
+     mail, receipts, promotions, automated notifications with
+     bulk signals). Aggressive adds delivery and shipping
+     updates, system and calendar notifications, social digests,
+     and statements. Directed requests, questions, human-thread
+     replies, and by-name work-bearing asks stay Signal at every
+     position, and ambiguity resolves to Signal. The classifier
+     is a deterministic pure function of source and content
+     class; its failure defaults to Signal. Changes are
+     prospective only.
+131. **Shared Inboxes are collective for Triage and Seen.**
+     The pass left shared-inbox Seen open; observation settled
+     both as collective on the local build, and this build
+     follows the observation: one handler's Done or Seen is
+     every handler's, with each handling action recorded
+     against the handler who acted. A removed handler's
+     entries are removed and they receive no new ones; their
+     handling history stays in the record.
+138. **The live-provider boundary.** Every sync, mail, and
+     calendar acceptance result in this milestone is at the
+     provider port contract against the simulated provider. No
+     real provider credential exists in the build environment,
+     and the plan's exit line "a real external mailbox
+     completes backfill" remains open at the live wire until an
+     operator configures one. This is stated, not papered over:
+     the adapter contract, the failure modes, and the honesty
+     rules are all exercised; the wire is not.
+139. **M1's declared acceptance exception is retired.** S05
+     test 23 as amended (entry 25) stood as M1's one declared
+     exception: no automatic Noise classification. The automatic
+     layer now exists (entry 130); at the Conservative default,
+     S05 test 23 and S10 test 23 pass as written. The exception
+     is closed, not carried.

@@ -7,20 +7,26 @@
 //! and no storage-driver specifics.
 
 pub mod admin;
+pub mod calendar;
+pub mod crm;
 pub mod databases;
+pub mod distribution;
 pub mod documents;
 pub mod files;
 pub mod foundation;
 pub mod identity;
+pub mod imports;
 pub mod inbox;
 pub mod layout;
 pub mod links;
+pub mod mail;
 pub mod messaging;
 pub mod model;
 pub mod permissions;
 pub mod properties;
 pub mod richtext;
 pub mod search;
+pub mod syncprov;
 pub mod tasks;
 
 pub use files::CollectionView;
@@ -362,6 +368,26 @@ pub mod coll {
     pub const DB_FIELDS: &str = "db_fields";
     pub const DB_RECORDS: &str = "db_records";
     pub const DB_VIEWS: &str = "db_views";
+    pub const INBOX_SETTINGS: &str = "inbox_settings";
+    pub const PROVIDER_CONNECTIONS: &str = "provider_connections";
+    pub const SYNC_STREAMS: &str = "sync_streams";
+    pub const OUTBOUND_ACTIONS: &str = "outbound_actions";
+    pub const MAIL_THREADS: &str = "mail_threads";
+    pub const MAIL_MESSAGES: &str = "mail_messages";
+    pub const MAIL_DRAFTS: &str = "mail_drafts";
+    pub const SHARED_INBOXES: &str = "shared_inboxes";
+    pub const SHARED_THREAD_STATES: &str = "shared_thread_states";
+    pub const CALENDAR_EVENTS: &str = "calendar_events";
+    pub const BOOKING_LINKS: &str = "booking_links";
+    pub const CRM_PIPELINES: &str = "crm_pipelines";
+    pub const CRM_ASSOCIATIONS: &str = "crm_associations";
+    pub const CRM_ENRICHMENT: &str = "crm_enrichment";
+    pub const CRM_SETUP: &str = "crm_setup";
+    pub const IMPORT_PLANS: &str = "import_plans";
+    pub const IMPORT_BATCHES: &str = "import_batches";
+    pub const IMPORT_IDENTITY_MAP: &str = "import_identity_map";
+    pub const PLAN_ASSIGNMENTS: &str = "plan_assignments";
+    pub const EXPORTS: &str = "exports";
     pub const DB_QUERIES: &str = "db_queries";
 }
 

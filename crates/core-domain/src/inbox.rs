@@ -4,10 +4,10 @@
 //! reasons that make the target attention-worthy for that member.
 //! Triage state is exactly Pending, Done, or Snoozed; Seen is held
 //! strictly separate. Classification is per-member: the member's
-//! rules decide at creation (address rule over domain rule), else
-//! the Signal default — this milestone has no automatic Noise
-//! classification, per the recorded decision that follows the
-//! observation over the pass's test-23 expectation.
+//! rules decide at creation (address rule over domain rule); for
+//! mail, the automatic classification layer then applies under the
+//! member's sensitivity setting (M3, ledger entry 130); everything
+//! else takes the Signal default.
 //!
 //! Entries arise only through declared qualifying events. In this
 //! milestone the live producers are Share (direct grants, from the
@@ -67,9 +67,38 @@ impl<S: Store> Domain<S> {
             reason,
             source_key,
             event_seq,
+            None,
         )
     }
 
+    /// Mail intake: the classification is computed by the caller
+    /// through `classify_mail_for` (rules first, then the automatic
+    /// layer under the member's sensitivity setting) and passed in,
+    /// so the entry is born with its final classification.
+    #[allow(clippy::too_many_arguments)]
+    pub fn raise_mail_entry(
+        &self,
+        workspace_id: crate::Id,
+        member_id: crate::Id,
+        target_item_id: crate::Id,
+        reason: crate::InboxReason,
+        source_key: &str,
+        event_seq: u64,
+        classification: crate::Classification,
+    ) -> DomainResult<Option<crate::InboxEntry>> {
+        let _guard = self.write_guard();
+        self.raise_inbox_entry_locked(
+            workspace_id,
+            member_id,
+            target_item_id,
+            reason,
+            source_key,
+            event_seq,
+            Some(classification),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn raise_inbox_entry_locked(
         &self,
         workspace_id: crate::Id,
@@ -78,6 +107,7 @@ impl<S: Store> Domain<S> {
         reason: crate::InboxReason,
         source_key: &str,
         event_seq: u64,
+        classification_override: Option<crate::Classification>,
     ) -> DomainResult<Option<crate::InboxEntry>> {
         let item = match self.item_by_id(target_item_id)? {
             Some(item) if item.workspace_id == workspace_id && !item.deleted => item,
@@ -132,7 +162,10 @@ impl<S: Store> Domain<S> {
                 triage: crate::TriageState::Pending,
                 seen: crate::SeenState::Unseen,
                 snooze_wake_at: None,
-                classification: self.classify_for(workspace_id, member_id, source_key)?,
+                classification: match classification_override {
+                    Some(classification) => classification,
+                    None => self.classify_for(workspace_id, member_id, source_key)?,
+                },
                 handled_at: None,
                 activity_at: now,
                 source_key: source_key.to_string(),
@@ -247,6 +280,7 @@ impl<S: Store> Domain<S> {
                                 crate::InboxReason::Share,
                                 &source_key,
                                 event.seq,
+                                None,
                             )?;
                         }
                     }
@@ -292,6 +326,7 @@ impl<S: Store> Domain<S> {
                                         crate::InboxReason::Mention,
                                         &source_key,
                                         event.seq,
+                                        None,
                                     )?;
                                 }
                             }
@@ -387,6 +422,21 @@ impl<S: Store> Domain<S> {
         member_id: crate::Id,
         source_key: &str,
     ) -> DomainResult<crate::Classification> {
+        Ok(self
+            .rule_classification(workspace_id, member_id, source_key)?
+            .unwrap_or(crate::Classification::Signal))
+    }
+
+    /// The rule layer alone: Some(classification) when one of the
+    /// member's Classification Rules matches (address over domain),
+    /// None when no rule speaks — the case where the automatic
+    /// layer may apply for mail.
+    fn rule_classification(
+        &self,
+        workspace_id: crate::Id,
+        member_id: crate::Id,
+        source_key: &str,
+    ) -> DomainResult<Option<crate::Classification>> {
         let rules: Vec<crate::ClassificationRule> = self.scan(coll::INBOX_RULES, "")?;
         let mut domain_rule: Option<crate::Classification> = None;
         let domain = source_key.rsplit_once('@').map(|(_, d)| d.to_lowercase());
@@ -397,7 +447,7 @@ impl<S: Store> Domain<S> {
             match rule.kind {
                 crate::RuleKind::Address => {
                     if rule.pattern == source_key.to_lowercase() {
-                        return Ok(rule.effect);
+                        return Ok(Some(rule.effect));
                     }
                 }
                 crate::RuleKind::Domain => {
@@ -407,7 +457,7 @@ impl<S: Store> Domain<S> {
                 }
             }
         }
-        Ok(domain_rule.unwrap_or(crate::Classification::Signal))
+        Ok(domain_rule)
     }
 
     pub fn create_classification_rule(
@@ -916,5 +966,201 @@ impl<S: Store> Domain<S> {
         };
         self.save(coll::INBOX_RULES, &rule.id.to_hex(), &rule)?;
         Ok(rule)
+    }
+    // ------------------------------------- M3: automatic mail classification
+
+    /// The member's mail classification sensitivity (their own
+    /// setting; default Conservative, ledger entry 130).
+    pub fn mail_classification_sensitivity(
+        &self,
+        ctx: &ActorContext,
+    ) -> DomainResult<ClassificationSensitivity> {
+        let key = entry_key(ctx.user_id, ctx.workspace_id);
+        let stored: Option<ClassificationSensitivity> = self.load(coll::INBOX_SETTINGS, &key)?;
+        Ok(stored.unwrap_or_default())
+    }
+
+    /// Set the member's own sensitivity. Prospective only: entries
+    /// already classified keep their classification.
+    pub fn set_mail_classification_sensitivity(
+        &self,
+        ctx: &ActorContext,
+        sensitivity: ClassificationSensitivity,
+    ) -> DomainResult<ClassificationSensitivity> {
+        let _guard = self.write_guard();
+        let key = entry_key(ctx.user_id, ctx.workspace_id);
+        self.save(coll::INBOX_SETTINGS, &key, &sensitivity)?;
+        Ok(sensitivity)
+    }
+
+    /// Sensitivity for an arbitrary member (mail intake classifies
+    /// for the entry's owner, who is not always the actor).
+    pub fn mail_sensitivity_for(
+        &self,
+        workspace_id: crate::Id,
+        member_id: crate::Id,
+    ) -> DomainResult<ClassificationSensitivity> {
+        let key = entry_key(member_id, workspace_id);
+        let stored: Option<ClassificationSensitivity> = self.load(coll::INBOX_SETTINGS, &key)?;
+        Ok(stored.unwrap_or_default())
+    }
+
+    /// The full mail classification decision for one entry owner:
+    /// Classification Rules first (address over domain); the
+    /// automatic layer only when no rule matches; provider
+    /// importance markings play no part. Any failure of the
+    /// automatic layer defaults to Signal (the caller treats an
+    /// error here as Signal as well).
+    pub fn classify_mail_for(
+        &self,
+        workspace_id: crate::Id,
+        member_id: crate::Id,
+        source_key: &str,
+        signals: &MailSignals,
+    ) -> DomainResult<crate::Classification> {
+        if let Some(classification) =
+            self.rule_classification(workspace_id, member_id, source_key)?
+        {
+            return Ok(classification);
+        }
+        let sensitivity = self.mail_sensitivity_for(workspace_id, member_id)?;
+        Ok(automatic_mail_classification(sensitivity, signals))
+    }
+
+    // ------------------------------------- M3: shared-inbox collective ops
+
+    /// Mark one member's entry on a target Done (shared-inbox
+    /// collective triage acts on every handler's entry).
+    pub fn mark_done_for_member(
+        &self,
+        workspace_id: crate::Id,
+        member_id: crate::Id,
+        target_item_id: crate::Id,
+    ) -> DomainResult<()> {
+        let _guard = self.write_guard();
+        let key = entry_key(member_id, target_item_id);
+        if let Some(mut entry) = self.load::<crate::InboxEntry>(coll::INBOX, &key)? {
+            if entry.workspace_id == workspace_id {
+                entry.triage = crate::TriageState::Done;
+                entry.handled_at = Some(self.now());
+                self.save(coll::INBOX, &key, &entry)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Mark one member's entry on a target Seen (collective Seen
+    /// for shared inboxes).
+    pub fn mark_seen_for_member(
+        &self,
+        workspace_id: crate::Id,
+        member_id: crate::Id,
+        target_item_id: crate::Id,
+    ) -> DomainResult<()> {
+        let _guard = self.write_guard();
+        let key = entry_key(member_id, target_item_id);
+        if let Some(mut entry) = self.load::<crate::InboxEntry>(coll::INBOX, &key)? {
+            if entry.workspace_id == workspace_id {
+                entry.seen = crate::SeenState::Seen;
+                self.save(coll::INBOX, &key, &entry)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Remove one member's entry on a target entirely (a handler
+    /// leaving a shared inbox keeps no entries for its threads).
+    pub fn remove_entry_for_member(
+        &self,
+        workspace_id: crate::Id,
+        member_id: crate::Id,
+        target_item_id: crate::Id,
+    ) -> DomainResult<()> {
+        let _guard = self.write_guard();
+        let key = entry_key(member_id, target_item_id);
+        if let Some(entry) = self.load::<crate::InboxEntry>(coll::INBOX, &key)? {
+            if entry.workspace_id == workspace_id {
+                self.delete_record(coll::INBOX, &key)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// One member's mail classification sensitivity: the sliding scale
+/// of ledger entry 130. Three positions; the default is
+/// Conservative.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClassificationSensitivity {
+    /// No automatic classification: everything is Signal unless a
+    /// Classification Rule says otherwise.
+    Off,
+    /// Only high-confidence bulk classes are Noise.
+    #[default]
+    Conservative,
+    /// Bulk classes plus low-priority automated traffic are Noise.
+    Aggressive,
+}
+
+/// The deterministic signal set the automatic classification layer
+/// reads. Computed from the message's source and content class by
+/// the mail subsystem; carries no provider importance marking.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MailSignals {
+    /// Bulk sending signals (bulk headers, list machinery).
+    pub bulk: bool,
+    /// Newsletter / mailing-list content.
+    pub newsletter: bool,
+    /// Receipt or invoice from a bulk sender.
+    pub receipt: bool,
+    /// Promotional content.
+    pub promotion: bool,
+    /// Any automated (non-human) sender.
+    pub automated: bool,
+    /// Low-priority automated classes beyond the bulk set:
+    /// delivery/shipping updates, system and calendar
+    /// notifications, social digests, statements.
+    pub low_priority_automated: bool,
+    /// A directed request or question addressed to the member.
+    pub directed: bool,
+    /// A reply within a human thread.
+    pub human_reply: bool,
+}
+
+/// The automatic classification layer as a pure function
+/// (entry 130): directed and human-thread traffic is always
+/// Signal; Off classifies nothing; Conservative takes only the
+/// high-confidence bulk classes; Aggressive adds low-priority
+/// automated traffic. Ambiguity resolves to Signal.
+pub fn automatic_mail_classification(
+    sensitivity: ClassificationSensitivity,
+    signals: &MailSignals,
+) -> crate::Classification {
+    if signals.directed || signals.human_reply {
+        return crate::Classification::Signal;
+    }
+    match sensitivity {
+        ClassificationSensitivity::Off => crate::Classification::Signal,
+        ClassificationSensitivity::Conservative => {
+            if signals.bulk || signals.newsletter || signals.receipt || signals.promotion {
+                crate::Classification::Noise
+            } else {
+                crate::Classification::Signal
+            }
+        }
+        ClassificationSensitivity::Aggressive => {
+            if signals.bulk
+                || signals.newsletter
+                || signals.receipt
+                || signals.promotion
+                || signals.low_priority_automated
+                || signals.automated
+            {
+                crate::Classification::Noise
+            } else {
+                crate::Classification::Signal
+            }
+        }
     }
 }

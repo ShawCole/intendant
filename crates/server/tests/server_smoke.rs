@@ -94,6 +94,7 @@ fn http_end_to_end_sign_in_workspace_inbox_layout() {
     let app = Arc::new(App {
         domain: Domain::with_defaults(MemStore::new()),
         dist: std::path::PathBuf::from("/nonexistent-dist"),
+        provider: Default::default(),
     });
     std::thread::spawn(move || {
         let _ = serve_listener(app, listener);
@@ -181,6 +182,7 @@ fn http_tasks_projects_end_to_end() {
     let app = Arc::new(App {
         domain: Domain::with_defaults(MemStore::new()),
         dist: std::path::PathBuf::from("/nonexistent-dist"),
+        provider: Default::default(),
     });
     std::thread::spawn(move || {
         let _ = serve_listener(app, listener);
@@ -290,6 +292,7 @@ fn http_documents_end_to_end() {
     let app = Arc::new(App {
         domain: Domain::with_defaults(MemStore::new()),
         dist: std::path::PathBuf::from("/nonexistent-dist"),
+        provider: Default::default(),
     });
     std::thread::spawn(move || {
         let _ = serve_listener(app, listener);
@@ -415,6 +418,7 @@ fn http_messaging_end_to_end() {
     let app = Arc::new(App {
         domain: Domain::with_defaults(MemStore::new()),
         dist: std::path::PathBuf::from("/nonexistent-dist"),
+        provider: Default::default(),
     });
     std::thread::spawn(move || {
         let _ = serve_listener(app, listener);
@@ -592,6 +596,7 @@ fn http_databases_end_to_end() {
     let app = Arc::new(App {
         domain: Domain::with_defaults(MemStore::new()),
         dist: std::path::PathBuf::from("/nonexistent-dist"),
+        provider: Default::default(),
     });
     std::thread::spawn(move || {
         let _ = serve_listener(app, listener);
@@ -747,4 +752,119 @@ fn http_databases_end_to_end() {
     );
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["rows"].as_array().unwrap().len(), 0);
+}
+
+// ---- WP14/WP15 (S08/S10) HTTP surface ----
+
+#[test]
+fn http_m3_mail_end_to_end() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let app = Arc::new(App {
+        domain: Domain::with_defaults(MemStore::new()),
+        dist: std::path::PathBuf::from("/nonexistent-dist"),
+        provider: Default::default(),
+    });
+    std::thread::spawn(move || {
+        let _ = serve_listener(app, listener);
+    });
+    let client = Client { port };
+    let (status, body) = client.call(
+        "POST",
+        "/api/auth/code",
+        None,
+        None,
+        Some(serde_json::json!({ "email": "owner@example.com" })),
+    );
+    assert_eq!(status, 200, "{body}");
+    let code = body["code"].as_str().unwrap().to_string();
+    let (status, body) = client.call(
+        "POST",
+        "/api/auth/redeem",
+        None,
+        None,
+        Some(serde_json::json!({ "email": "owner@example.com", "code": code })),
+    );
+    assert_eq!(status, 200, "{body}");
+    let token = body["access_token"].as_str().unwrap().to_string();
+    let (status, body) = client.call(
+        "POST",
+        "/api/workspaces",
+        Some(&token),
+        None,
+        Some(serde_json::json!({ "name": "Team" })),
+    );
+    assert_eq!(status, 200, "{body}");
+    let ws = body["id"].as_str().unwrap().to_string();
+
+    // Connect a mail account and run its backfill.
+    let (status, body) = client.call(
+        "POST",
+        "/api/provider-connections",
+        Some(&token),
+        Some(&ws),
+        Some(serde_json::json!({
+            "kind": "mail", "account": "owner@example.com",
+            "scope": ["INBOX"], "credential_ref": "vault:mail"
+        })),
+    );
+    assert_eq!(status, 200, "{body}");
+    let connection_id = body["connection"]["id"].as_str().unwrap().to_string();
+    let (status, body) = client.call(
+        "GET",
+        &format!("/api/provider-connections/{connection_id}/streams"),
+        Some(&token),
+        Some(&ws),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    let stream_id = body["streams"][0]["id"].as_str().unwrap().to_string();
+    let (status, body) = client.call(
+        "POST",
+        &format!("/api/streams/{stream_id}/backfill"),
+        Some(&token),
+        Some(&ws),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["stream"]["backfill_complete"], true);
+
+    // Compose and send a draft; the sent thread appears.
+    let (status, body) = client.call(
+        "POST",
+        "/api/mail/drafts",
+        Some(&token),
+        Some(&ws),
+        Some(serde_json::json!({
+            "connection_id": connection_id, "to": ["client@x.com"],
+            "subject": "Hello", "body": "over http"
+        })),
+    );
+    assert_eq!(status, 200, "{body}");
+    let draft_id = body["draft"]["id"].as_str().unwrap().to_string();
+    let (status, body) = client.call(
+        "POST",
+        &format!("/api/mail/drafts/{draft_id}/send"),
+        Some(&token),
+        Some(&ws),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["message"]["folder"], "Sent");
+    let (status, body) = client.call("GET", "/api/mail/threads", Some(&token), Some(&ws), None);
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["threads"].as_array().unwrap().len(), 1);
+
+    // The classification sensitivity round-trips.
+    let (status, body) = client.call(
+        "PUT",
+        "/api/mail/classification-sensitivity",
+        Some(&token),
+        Some(&ws),
+        Some(serde_json::json!({ "sensitivity": "aggressive" })),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["sensitivity"], "aggressive");
+    let (status, _body) = client.call("GET", "/api/mail/threads", None, Some(&ws), None);
+    assert_eq!(status, 401);
 }

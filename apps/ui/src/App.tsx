@@ -8,7 +8,12 @@ import {
   MessageReplyView,
   MessageView,
   DatabaseView,
+  MailDraftView,
+  MailMessageView,
+  MailThreadView,
   PaneState,
+  ProviderConnectionView,
+  SyncStreamView,
   SpaceView,
   saveSession,
   Session,
@@ -377,6 +382,21 @@ function Shell({ session, theme, chooseTheme, onSignOut }: ShellProps) {
         <button className="nav" onClick={() => openSurface({ surface: "messages" })}>
           Messages
         </button>
+        <button className="nav" onClick={() => openSurface({ surface: "mail" })}>
+          Mail
+        </button>
+        <button className="nav" onClick={() => openSurface({ surface: "calendar" })}>
+          Calendar
+        </button>
+        <button className="nav" onClick={() => openSurface({ surface: "crm" })}>
+          CRM
+        </button>
+        <button className="nav" onClick={() => openSurface({ surface: "imports" })}>
+          Imports
+        </button>
+        <button className="nav" onClick={() => openSurface({ surface: "export" })}>
+          Export
+        </button>
         <button className="nav" onClick={() => openSurface({ surface: "databases" })}>
           Databases
         </button>
@@ -527,6 +547,16 @@ function PaneBody({
       return <MessagesPane session={session} />;
     case "databases":
       return <DatabasesPane session={session} />;
+    case "mail":
+      return <MailPane session={session} />;
+    case "calendar":
+      return <CalendarPane session={session} />;
+    case "crm":
+      return <CrmPane session={session} />;
+    case "imports":
+      return <ImportsPane session={session} />;
+    case "export":
+      return <ExportPane session={session} />;
     case "search":
       return <SearchPane session={session} openSurface={openSurface} />;
     default:
@@ -1410,6 +1440,252 @@ function MessagesPane({ session }: { session: Session }) {
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+function MailPane({ session }: { session: Session }) {
+  const [connections, setConnections] = useState<ProviderConnectionView[]>([]);
+  const [streams, setStreams] = useState<Record<string, SyncStreamView[]>>({});
+  const [threads, setThreads] = useState<MailThreadView[]>([]);
+  const [openThread, setOpenThread] = useState<{
+    thread: MailThreadView["thread"];
+    messages: MailMessageView[];
+  } | null>(null);
+  const [drafts, setDrafts] = useState<MailDraftView[]>([]);
+  const [sensitivity, setSensitivity] = useState("conservative");
+  const [account, setAccount] = useState("");
+  const [to, setTo] = useState("");
+  const [subject, setSubject] = useState("");
+  const [bodyText, setBodyText] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const [conns, threadList, draftList, sens] = await Promise.all([
+        api.providerConnections(session),
+        api.mailThreads(session),
+        api.mailDrafts(session),
+        api.classificationSensitivity(session),
+      ]);
+      setConnections(conns.connections);
+      setThreads(threadList.threads);
+      setDrafts(draftList.drafts);
+      setSensitivity(sens.sensitivity);
+      const streamMap: Record<string, SyncStreamView[]> = {};
+      for (const conn of conns.connections) {
+        const result = await api.connectionStreams(session, conn.id);
+        streamMap[conn.id] = result.streams;
+      }
+      setStreams(streamMap);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "failed");
+    }
+  }, [session]);
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const act = async (fn: () => Promise<unknown>) => {
+    try {
+      await fn();
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "failed");
+    }
+  };
+
+  return (
+    <div className="surface">
+      {error && <p className="error">{error}</p>}
+      <h3>Accounts</h3>
+      {connections.length === 0 && <p className="muted">No provider accounts connected.</p>}
+      <ul className="entries">
+        {connections.map((conn) => (
+          <li key={conn.id} className="entry">
+            <div className="entry-main">
+              <span>
+                {conn.external_account} ({conn.kind})
+              </span>
+              <span className="muted">
+                {conn.state}
+                {conn.source_disconnected ? " · source disconnected" : ""}
+                {conn.parse_failures > 0 ? ` · ${conn.parse_failures} unparseable` : ""}
+              </span>
+            </div>
+            {(streams[conn.id] ?? []).map((stream) => (
+              <div key={stream.id} className="entry-main">
+                <span className="muted">
+                  {stream.external_object_id}: {stream.state}
+                  {stream.backfill_complete ? "" : " · backfill incomplete"}
+                  {stream.last_error ? ` · last error: ${stream.last_error}` : ""}
+                </span>
+                <button onClick={() => act(() => api.runBackfill(session, stream.id))}>
+                  Sync
+                </button>
+              </div>
+            ))}
+            {conn.state === "connected" && (
+              <button onClick={() => act(() => api.disconnectProvider(session, conn.id))}>
+                Disconnect
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+      <div className="composer">
+        <input
+          placeholder="account email"
+          value={account}
+          onChange={(e) => setAccount(e.target.value)}
+        />
+        <button
+          onClick={() =>
+            act(() =>
+              api.connectProvider(session, {
+                kind: "mail",
+                account,
+                scope: ["INBOX"],
+                credential_ref: "vault:mail",
+              }),
+            )
+          }
+        >
+          Connect mail account
+        </button>
+      </div>
+      <h3>Threads</h3>
+      {threads.length === 0 && <p className="muted">No mail threads yet.</p>}
+      <ul className="entries">
+        {threads.map((view) => (
+          <li key={view.thread.item_id} className="entry">
+            <div className="entry-main">
+              <button
+                className="linklike"
+                onClick={() =>
+                  act(async () => {
+                    const result = await api.mailThread(session, view.thread.item_id);
+                    setOpenThread(result);
+                  })
+                }
+              >
+                {view.thread.subject || "(no subject)"}
+              </button>
+              <span className="muted">
+                {view.thread.folder}
+                {view.sync_partial ? " · sync partial" : ""}
+                {view.source_disconnected ? " · source disconnected" : ""}
+              </span>
+            </div>
+          </li>
+        ))}
+      </ul>
+      {openThread && (
+        <div className="thread-read">
+          <h4>{openThread.thread.subject}</h4>
+          {openThread.messages.map((message) => (
+            <div key={message.id} className="entry">
+              <div className="entry-main">
+                <span>{message.from}</span>
+                <span className="muted">{message.direction}</span>
+              </div>
+              <p>{message.body}</p>
+            </div>
+          ))}
+        </div>
+      )}
+      <h3>Drafts</h3>
+      {drafts.map((draft) => (
+        <div key={draft.id} className="entry">
+          <div className="entry-main">
+            <span>
+              {draft.subject} → {draft.to.join(", ")}
+            </span>
+            <span className="muted">
+              {draft.author_is_agent ? "agent-authored" : ""}
+              {draft.last_send_error ? ` · last error: ${draft.last_send_error}` : ""}
+              {draft.send_blocked ? " · send blocked: outcome unresolved" : ""}
+            </span>
+          </div>
+          {draft.author_is_agent && (
+            <button onClick={() => act(() => api.approveDraft(session, draft.id))}>
+              Approve
+            </button>
+          )}
+          <button onClick={() => act(() => api.sendDraft(session, draft.id))}>Send</button>
+        </div>
+      ))}
+      <div className="composer">
+        <input placeholder="to" value={to} onChange={(e) => setTo(e.target.value)} />
+        <input
+          placeholder="subject"
+          value={subject}
+          onChange={(e) => setSubject(e.target.value)}
+        />
+        <textarea
+          placeholder="body"
+          value={bodyText}
+          onChange={(e) => setBodyText(e.target.value)}
+        />
+        <button
+          disabled={connections.length === 0}
+          onClick={() =>
+            act(async () => {
+              await api.createDraft(session, {
+                connection_id: connections[0].id,
+                to: to
+                  .split(",")
+                  .map((part) => part.trim())
+                  .filter(Boolean),
+                subject,
+                body: bodyText,
+              });
+              setTo("");
+              setSubject("");
+              setBodyText("");
+            })
+          }
+        >
+          Save draft
+        </button>
+      </div>
+      <h3>Classification</h3>
+      <label className="theme-picker">
+        Sensitivity
+        <select
+          value={sensitivity}
+          onChange={(e) => act(() => api.setClassificationSensitivity(session, e.target.value))}
+        >
+          <option value="off">Off</option>
+          <option value="conservative">Conservative</option>
+          <option value="aggressive">Aggressive</option>
+        </select>
+      </label>
+    </div>
+  );
+}
+
+function CalendarPane({ session }: { session: Session }) {
+  return <M3PendingPane session={session} title="Calendar" />;
+}
+
+function CrmPane({ session }: { session: Session }) {
+  return <M3PendingPane session={session} title="CRM" />;
+}
+
+function ImportsPane({ session }: { session: Session }) {
+  return <M3PendingPane session={session} title="Imports" />;
+}
+
+function ExportPane({ session }: { session: Session }) {
+  return <M3PendingPane session={session} title="Export" />;
+}
+
+function M3PendingPane({ title }: { session: Session; title: string }) {
+  return (
+    <div className="surface">
+      <h2>{title}</h2>
+      <p className="muted">This surface is being built in this milestone.</p>
     </div>
   );
 }

@@ -203,6 +203,12 @@ pub struct RelationSpec {
     /// Multi-valued holding side (explicitly created so only).
     pub multi: bool,
     pub on_delete: OnDelete,
+    /// Morph Relations (M3, ledger entry 141): when non-empty,
+    /// the holding side may reference Records of any of these
+    /// Objects in addition to `target_object_id`, and there is no
+    /// derived pair side.
+    #[serde(default)]
+    pub morph_targets: Vec<crate::Id>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1592,6 +1598,7 @@ impl<S: Store> Domain<S> {
             many_to_one: true,
             multi,
             on_delete,
+            morph_targets: Vec::new(),
         });
         derived.relation = Some(RelationSpec {
             target_object_id: source_object_id,
@@ -1599,6 +1606,7 @@ impl<S: Store> Domain<S> {
             many_to_one: false,
             multi: true,
             on_delete,
+            morph_targets: Vec::new(),
         });
         self.save_field(&holding)?;
         if fail_second_side {
@@ -1764,7 +1772,9 @@ impl<S: Store> Domain<S> {
                 }
                 for target in targets {
                     match self.db_record(*target)? {
-                        Some(record) if record.object_id == spec.target_object_id => {}
+                        Some(record)
+                            if record.object_id == spec.target_object_id
+                                || spec.morph_targets.contains(&record.object_id) => {}
                         _ => return Err(bad("an existing row of the target database")),
                     }
                 }
@@ -2265,9 +2275,16 @@ impl<S: Store> Domain<S> {
             if spec.many_to_one {
                 if let Some(CellValue::Relation(targets)) = record.cells.get(&field.id.to_hex()) {
                     for target in targets {
+                        let target_object_id = if spec.morph_targets.is_empty() {
+                            spec.target_object_id
+                        } else {
+                            self.db_record(*target)?
+                                .map(|r| r.object_id)
+                                .unwrap_or(spec.target_object_id)
+                        };
                         renders.push(self.render_relation_target(
                             reader,
-                            spec.target_object_id,
+                            target_object_id,
                             *target,
                         )?);
                     }
@@ -2972,6 +2989,105 @@ impl<S: Store> Domain<S> {
             }
             _ => Ok(EmbeddedResolution::Unavailable { target_id, kind }),
         }
+    }
+    // ------------------------------------------ M3: morph relations
+
+    /// Create a Morph Relation Field: a holding Relation Field
+    /// whose targets may be Records of any of several Objects.
+    /// There is no derived pair side; the field is one-way, and
+    /// each target is validated and rendered against its own
+    /// Object (entry 141).
+    pub fn create_morph_relation(
+        &self,
+        ctx: &ActorContext,
+        source_object_id: crate::Id,
+        spec: FieldSpec,
+        target_object_ids: Vec<crate::Id>,
+        multi: bool,
+        on_delete: OnDelete,
+    ) -> DomainResult<FieldDefinition> {
+        require_schema_admin(ctx)?;
+        let _guard = self.write_guard();
+        self.require_object(source_object_id)?;
+        if target_object_ids.is_empty() {
+            return Err(DomainError::validation(
+                "a morph relation names at least one target object",
+            ));
+        }
+        for target in &target_object_ids {
+            self.require_object(*target)?;
+        }
+        if spec.field_type != FieldType::Relation {
+            return Err(DomainError::validation(
+                "a morph relation requires a relation field spec",
+            ));
+        }
+        let source_live = self.live_fields(source_object_id)?;
+        let mut source_spec = spec.clone();
+        source_spec.field_type = FieldType::Text;
+        self.validate_field_spec(source_object_id, &source_spec, &source_live)?;
+        if self.db_fields(source_object_id)?.len() >= FIELD_CEILING {
+            return Err(DomainError::validation("field ceiling reached"));
+        }
+        let order = self
+            .db_fields(source_object_id)?
+            .iter()
+            .map(|f| f.order)
+            .max()
+            .unwrap_or(0)
+            + 1;
+        let mut field = self.make_field(source_object_id, &spec, order, false);
+        field.relation = Some(RelationSpec {
+            target_object_id: target_object_ids[0],
+            pair_field_id: crate::Id(0),
+            many_to_one: true,
+            multi,
+            on_delete,
+            morph_targets: target_object_ids,
+        });
+        self.save_field(&field)?;
+        Ok(field)
+    }
+
+    /// Create a Junction Object: an ordinary registry Object
+    /// whose Relation Pairs carry a many-to-many link and which
+    /// carries its own Fields on the link itself (entry 141).
+    /// Returns the object and the two holding fields.
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_junction_object(
+        &self,
+        ctx: &ActorContext,
+        name: &str,
+        left_object_id: crate::Id,
+        left_field_name: &str,
+        left_field_label: &str,
+        right_object_id: crate::Id,
+        right_field_name: &str,
+        right_field_label: &str,
+        own_fields: Vec<FieldSpec>,
+    ) -> DomainResult<(ObjectDefinition, FieldDefinition, FieldDefinition)> {
+        let object = self.create_database(ctx, name, own_fields)?;
+        let (left_field, _) = self.create_relation_pair(
+            ctx,
+            object.id,
+            FieldSpec::new(left_field_name, left_field_label, FieldType::Relation),
+            left_object_id,
+            "junction_links",
+            "Junction Links",
+            false,
+            OnDelete::Cascade,
+        )?;
+        let (right_field, _) = self.create_relation_pair(
+            ctx,
+            object.id,
+            FieldSpec::new(right_field_name, right_field_label, FieldType::Relation),
+            right_object_id,
+            "junction_links",
+            "Junction Links",
+            false,
+            OnDelete::Cascade,
+        )?;
+        Ok((object, left_field, right_field))
     }
 }
 

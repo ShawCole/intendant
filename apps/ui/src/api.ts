@@ -235,7 +235,109 @@ export const api = {
       content_type: contentType,
       content_base64: contentBase64,
     }),
+
+  // ---- M3: provider connections + mail ----
+  providerConnections: (session: Session) =>
+    call<{ connections: ProviderConnectionView[] }>(
+      session,
+      "GET",
+      "/api/provider-connections",
+    ),
+  connectProvider: (
+    session: Session,
+    body: Record<string, unknown>,
+  ) => call<{ connection: ProviderConnectionView }>(session, "POST", "/api/provider-connections", body),
+  connectionStreams: (session: Session, connectionId: string) =>
+    call<{ streams: SyncStreamView[] }>(
+      session,
+      "GET",
+      `/api/provider-connections/${connectionId}/streams`,
+    ),
+  runBackfill: (session: Session, streamId: string) =>
+    call<{ stream: SyncStreamView }>(session, "POST", `/api/streams/${streamId}/backfill`),
+  disconnectProvider: (session: Session, connectionId: string) =>
+    call<{ connection: ProviderConnectionView }>(
+      session,
+      "POST",
+      `/api/provider-connections/${connectionId}/disconnect`,
+    ),
+  mailThreads: (session: Session) =>
+    call<{ threads: MailThreadView[] }>(session, "GET", "/api/mail/threads"),
+  mailThread: (session: Session, threadId: string) =>
+    call<{ thread: MailThreadView["thread"]; messages: MailMessageView[] }>(
+      session,
+      "GET",
+      `/api/mail/threads/${threadId}`,
+    ),
+  mailDrafts: (session: Session) =>
+    call<{ drafts: MailDraftView[] }>(session, "GET", "/api/mail/drafts"),
+  createDraft: (session: Session, body: Record<string, unknown>) =>
+    call<{ draft: MailDraftView }>(session, "POST", "/api/mail/drafts", body),
+  sendDraft: (session: Session, draftId: string) =>
+    call<{ message: MailMessageView }>(session, "POST", `/api/mail/drafts/${draftId}/send`),
+  approveDraft: (session: Session, draftId: string) =>
+    call<{ draft: MailDraftView }>(session, "POST", `/api/mail/drafts/${draftId}/approve`),
+  classificationSensitivity: (session: Session) =>
+    call<{ sensitivity: string }>(session, "GET", "/api/mail/classification-sensitivity"),
+  setClassificationSensitivity: (session: Session, sensitivity: string) =>
+    call<{ sensitivity: string }>(session, "PUT", "/api/mail/classification-sensitivity", {
+      sensitivity,
+    }),
 };
+
+export interface ProviderConnectionView {
+  id: string;
+  kind: string;
+  provider: string;
+  external_account: string;
+  scope: string[];
+  state: string;
+  source_disconnected: boolean;
+  parse_failures: number;
+}
+
+export interface SyncStreamView {
+  id: string;
+  external_object_id: string;
+  state: string;
+  backfill_complete: boolean;
+  last_success_at: number | null;
+  last_error: string | null;
+}
+
+export interface MailThreadView {
+  thread: {
+    item_id: string;
+    subject: string;
+    folder: string;
+    connection_id: string;
+    last_activity_at: number;
+  };
+  sync_partial: boolean;
+  source_disconnected: boolean;
+}
+
+export interface MailMessageView {
+  id: string;
+  from: string;
+  to: string[];
+  subject: string;
+  body: string;
+  sent_at: number;
+  direction: string;
+  folder: string;
+}
+
+export interface MailDraftView {
+  id: string;
+  subject: string;
+  to: string[];
+  body: string;
+  state: string;
+  author_is_agent: boolean;
+  last_send_error: string | null;
+  send_blocked: boolean;
+}
 
 export interface FileView {
   item_id: string;
