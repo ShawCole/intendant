@@ -290,6 +290,8 @@ pub const METHOD_TABLE: &[(&str, &str, bool)] = &[
     ("memory.assert", "Memory", true),
     ("agent.invoke", "Agents", true),
     ("agent.session.get", "Agents", false),
+    ("skill.list", "Agents", false),
+    ("skill.load", "Agents", true),
 ];
 
 fn method_spec(method: &str) -> Option<(&'static str, &'static str, bool)> {
@@ -833,6 +835,8 @@ impl<S: Store + BlobStore> Domain<S> {
             "memory.assert" => self.memory_assert_dispatch(ctx, params),
             "agent.invoke" => self.agent_invoke_dispatch(credential, ctx, params),
             "agent.session.get" => self.agent_session_get_dispatch(ctx, params),
+            "skill.list" => self.skill_list_dispatch(ctx),
+            "skill.load" => self.skill_load_dispatch(ctx, params),
             _ => Err(DispatchError::UnknownMethod(method.to_string())),
         }
     }
@@ -916,6 +920,80 @@ fn task_spec(params: &Value, title: &str) -> DomainResult<CreateTask> {
 // land in WP24 and WP21 respectively, replacing these refusals.
 
 impl<S: Store + BlobStore> Domain<S> {
+    /// S22 Section 7: an agent discovers the Skills available to
+    /// it through the protocol. Names and Descriptions only —
+    /// progressive disclosure; Bodies load through skill.load.
+    /// A Member holder sees the Workspace Skills and their own
+    /// Personal Skills; an agent holder sees the Workspace
+    /// Skills (an agent has no personal library of its own).
+    pub(crate) fn skill_list_dispatch(&self, ctx: &ActorContext) -> DispatchResult {
+        let library = self.list_skills(ctx)?;
+        let out: Vec<serde_json::Value> = library
+            .into_iter()
+            .filter(|s| s.state == crate::skills::SkillState::Active)
+            .map(|s| {
+                serde_json::json!({
+                    "skill_id": s.id.to_hex(),
+                    "name": s.name,
+                    "description": s.description,
+                    "version": s.current_version,
+                    "built_in": s.built_in,
+                    "imported": s.imported,
+                })
+            })
+            .collect();
+        Ok(serde_json::json!({ "skills": out }))
+    }
+
+    /// Load a Skill Body through the protocol. The load is
+    /// recorded with its Version (S22 Section 5.3); the Body is
+    /// know-how only — loading changes no scope and removes no
+    /// gate (rule 2).
+    pub(crate) fn skill_load_dispatch(
+        &self,
+        ctx: &ActorContext,
+        params: &serde_json::Value,
+    ) -> DispatchResult {
+        let skill_id = param_id(params, "skill_id")?;
+        let _guard = self.write_guard();
+        let skill = self
+            .load::<crate::skills::Skill>(crate::coll::SKILLS, &skill_id.to_hex())?
+            .filter(|s| {
+                s.workspace_id == ctx.workspace_id
+                    && s.state == crate::skills::SkillState::Active
+                    && (s.scope == crate::skills::SkillScope::Workspace
+                        || s.owner_id == ctx.user_id)
+            })
+            .ok_or_else(|| DomainError::not_found("skill not found"))?;
+        let load = crate::skills::SkillLoad {
+            id: self.new_id(),
+            workspace_id: ctx.workspace_id,
+            skill_id,
+            skill_name: skill.name.clone(),
+            version: skill.current_version,
+            session_id: None,
+            loaded_by: ctx.user_id,
+            at: self.now(),
+        };
+        self.save(crate::coll::SKILL_LOADS, &load.id.to_hex(), &load)?;
+        Ok(serde_json::json!({
+            "skill_id": skill.id.to_hex(),
+            "name": skill.name,
+            "version": skill.current_version,
+            "body": skill.body,
+            "imported": skill.imported,
+            "supporting_files": skill.supporting_files.iter().map(|f| serde_json::json!({
+                "file_id": f.file_id.to_hex(),
+                "name": f.name,
+                "available": match self.load::<crate::FileRecord>(crate::coll::FILES, &f.file_id.to_hex()) {
+                    Ok(Some(rec)) => rec.state != crate::FileState::Deleted
+                        && rec.state != crate::FileState::Purged,
+                    _ => false,
+                },
+            })).collect::<Vec<_>>(),
+        }))
+    }
+
     pub(crate) fn memory_query_dispatch(
         &self,
         _ctx: &ActorContext,

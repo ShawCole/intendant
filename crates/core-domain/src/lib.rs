@@ -29,6 +29,7 @@ pub mod protocol;
 pub mod richtext;
 pub mod routines;
 pub mod search;
+pub mod skills;
 pub mod syncprov;
 pub mod tasks;
 
@@ -407,6 +408,13 @@ pub mod coll {
     pub const AGENT_STANDING_APPROVALS: &str = "agent_standing_approvals";
     pub const SKILLS: &str = "skills";
     pub const SKILL_ATTACHMENTS: &str = "skill_attachments";
+    pub const SKILL_LOADS: &str = "skill_loads";
+    pub const MEMORY_DOCUMENTS: &str = "memory_documents";
+    pub const MEMORY_REFRESHES: &str = "memory_refreshes";
+    pub const MEMORY_EXCLUSIONS: &str = "memory_exclusions";
+    pub const AGENT_CONNECTIONS: &str = "agent_connections";
+    pub const NOTIF_DEVICES: &str = "notif_devices";
+    pub const NOTIF_DIGESTS: &str = "notif_digests";
     pub const MEMORY_ASSERTIONS: &str = "memory_assertions";
     pub const MEMORY_REVIEWS: &str = "memory_reviews";
     pub const MACHINES: &str = "machines";

@@ -1152,3 +1152,73 @@ code lands, not retrospectively.
      as elsewhere. Where the M4 brief's routine-only standing
      approval design conflicted with this requirement, the
      requirement governed.
+
+## WP23 entries (2026-12-05)
+
+154. **Skills are dedicated records, not CRDT Documents.** The
+     amendment says Skills are Documents in the file collection
+     and inherit document sharing; this build stores a Skill as
+     its own record with a markdown Body and scope semantics
+     equivalent to document sharing (Personal = the owner's,
+     Workspace = the Workspace's), because a Skill Version in
+     the pass is a whole-Body snapshot with its own retention
+     rules, unlike the document engine's per-edit operations.
+     The observable contract — scopes, sharing standing,
+     version history, markdown storage form — is the pass's;
+     the storage substrate is the build's choice.
+155. **Built-in Skill names and bodies are inventions.** The
+     amendment fixes the catalogue at exactly three non-editable
+     Skills but the public record does not name them. The three
+     built here take their subjects from the pass's own examples
+     (a code-review procedure, a follow-up draft, a support
+     triage) and are named code-review, follow-up-draft, and
+     support-triage; their Bodies are short original procedures
+     written for this build. Copy-to-edit is the way to change
+     one, as the pass directs.
+156. **The credential warning is a declared heuristic.** The
+     pass requires the interface to warn, not refuse, when a
+     Body appears to contain a credential. The build warns on a
+     fixed, published pattern family (key-block markers and
+     common credential labels) at save time, on create and on
+     edit. It is a tripwire, not a scanner: text outside the
+     family saves without a warning, and text inside it saves
+     with one — never a refusal.
+157. **No Body ceiling is taken.** Observation accepted Bodies
+     of at least 1,000,000 characters at creation and the
+     public record states no maximum, so the build imposes
+     none. The library listing window the observation saw (100
+     most recently updated) is a surface window, not a rule the
+     domain enforces; the domain returns the full visible
+     library.
+158. **Specificity ranks.** Task pin, Routine attachment, and
+     Session pin rank together at the top (all are pins for
+     this work), above Project baseline, above Persona default,
+     above Workspace availability — the pass's stated order,
+     with Routine attachments placed with the pins because a
+     Routine's Skills are chosen for that Routine's work. Where
+     two loaded Skills sit at different levels, the session
+     Transcript records which governs; that transcript note is
+     the build's deterministic realisation of the pass's
+     conflict reporting (the pass's surface presents the report
+     to the invoker; here it is recorded where the invoker
+     reads the run).
+159. **Skill loads through the protocol are session-less.**
+     skill.list / skill.load ride the Agents surface: discovery
+     returns names and Descriptions only, a load returns the
+     current Body and is recorded with its Version and no
+     session. Session loads remain the primary path; the
+     protocol path serves agents that hold a credential without
+     a running session.
+160. **Skill search is library-local in this build.** The pass
+     indexes Skill names and Descriptions in the general search
+     (S04); this build searches the Library directly with the
+     same visibility filter, and does not register Skills as
+     search Items (Skills are not Items here, entry 154). A
+     Member searching the Library finds exactly what the
+     general search would have shown them.
+161. **Owner-leaves archiving is not automated.** The pass
+     archives a departing owner's Skills and flags them for an
+     administrator. Membership departure in this build does not
+     yet cascade to Skill records; archive exists as an explicit
+     act, and the automatic cascade is recorded here as an
+     unbuilt edge, not silently dropped.
