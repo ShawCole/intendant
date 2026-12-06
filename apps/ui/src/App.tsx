@@ -364,6 +364,9 @@ function Shell({ session, theme, chooseTheme, onSignOut }: ShellProps) {
         <button className="nav" onClick={() => openSurface({ surface: "files" })}>
           Files
         </button>
+        <button className="nav" onClick={() => openSurface({ surface: "tasks" })}>
+          Tasks
+        </button>
         <button className="nav" onClick={() => openSurface({ surface: "search" })}>
           Search
         </button>
@@ -503,6 +506,8 @@ function PaneBody({
       );
     case "files":
       return <FilesPane session={session} />;
+    case "tasks":
+      return <TasksPane session={session} />;
     case "search":
       return <SearchPane session={session} openSurface={openSurface} />;
     default:
@@ -699,6 +704,104 @@ function FilesPane({ session }: { session: Session }) {
               <span className="muted">
                 {f.content_type} · {f.size} bytes · {f.state}
               </span>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function TasksPane({ session }: { session: Session }) {
+  const [groups, setGroups] = useState<
+    { label: string; tasks: { id: string; title: string; status: string; priority: string | null }[] }[]
+  >([]);
+  const [projects, setProjects] = useState<{ id: string; name: string; status: string }[]>([]);
+  const [form, setForm] = useState<"list" | "board" | "timeline">("list");
+  const [title, setTitle] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(async () => {
+    try {
+      const groupBy = form === "board" ? "status" : form === "timeline" ? "priority" : "none";
+      const result = await api.tasks(session, "all", groupBy);
+      setGroups(result.groups);
+      const proj = await api.projects(session);
+      setProjects(proj.projects);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "failed");
+    }
+  }, [session, form]);
+  useEffect(() => {
+    load();
+  }, [load]);
+  const create = async () => {
+    if (!title.trim()) return;
+    try {
+      await api.createTask(session, title.trim());
+      setTitle("");
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "create failed");
+    }
+  };
+  const cycle = async (taskId: string, status: string) => {
+    const order = ["Not Started", "In Progress", "In Review", "Completed", "Canceled"];
+    const next = order[(order.indexOf(status) + 1) % order.length];
+    try {
+      await api.setTaskStatus(session, taskId, next);
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "status change failed");
+    }
+  };
+  return (
+    <div className="surface">
+      {error && <p className="error">{error}</p>}
+      <div className="row">
+        {(["list", "board", "timeline"] as const).map((f) => (
+          <button key={f} className="nav" onClick={() => setForm(f)}>
+            {f}
+          </button>
+        ))}
+      </div>
+      <div className="row">
+        <input
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          placeholder="New task title"
+        />
+        <button className="nav" onClick={create}>
+          Create task
+        </button>
+      </div>
+      {groups.map((g) => (
+        <div key={g.label}>
+          {form !== "list" && <h3>{g.label}</h3>}
+          <ul className="entries">
+            {g.tasks.map((task) => (
+              <li key={task.id} className="entry">
+                <div className="entry-main">
+                  <span>{task.title}</span>
+                  <span className="muted">
+                    {task.status}
+                    {task.priority ? ` · ${task.priority}` : " · priority unset"}
+                  </span>
+                </div>
+                <button className="nav" onClick={() => cycle(task.id, task.status)}>
+                  Advance
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+      <h3>Projects</h3>
+      <ul className="entries">
+        {projects.map((proj) => (
+          <li key={proj.id} className="entry">
+            <div className="entry-main">
+              <span>{proj.name}</span>
+              <span className="muted">{proj.status}</span>
             </div>
           </li>
         ))}

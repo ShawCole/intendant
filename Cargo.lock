@@ -246,6 +246,59 @@ dependencies = [
 ]
 
 [[package]]
+name = "intendant-agent-host"
+version = "0.1.0"
+dependencies = [
+ "intendant-core-protocol",
+ "serde",
+]
+
+[[package]]
+name = "intendant-core-domain"
+version = "0.1.0"
+dependencies = [
+ "intendant-core-store",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "intendant-core-protocol"
+version = "0.1.0"
+dependencies = [
+ "intendant-core-domain",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "intendant-core-store"
+version = "0.1.0"
+
+[[package]]
+name = "intendant-core-sync"
+version = "0.1.0"
+dependencies = [
+ "intendant-core-domain",
+ "intendant-core-store",
+ "serde",
+]
+
+[[package]]
+name = "intendant-server"
+version = "0.1.0"
+dependencies = [
+ "intendant-core-domain",
+ "intendant-core-protocol",
+ "intendant-core-store",
+ "intendant-core-sync",
+ "postgres",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -474,59 +527,6 @@ name = "rand_core"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
-
-[[package]]
-name = "intendant-agent-host"
-version = "0.1.0"
-dependencies = [
- "intendant-core-protocol",
- "serde",
-]
-
-[[package]]
-name = "intendant-core-domain"
-version = "0.1.0"
-dependencies = [
- "intendant-core-store",
- "serde",
- "serde_json",
- "sha2 0.10.9",
-]
-
-[[package]]
-name = "intendant-core-protocol"
-version = "0.1.0"
-dependencies = [
- "intendant-core-domain",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "intendant-core-store"
-version = "0.1.0"
-
-[[package]]
-name = "intendant-core-sync"
-version = "0.1.0"
-dependencies = [
- "intendant-core-domain",
- "intendant-core-store",
- "serde",
-]
-
-[[package]]
-name = "intendant-server"
-version = "0.1.0"
-dependencies = [
- "postgres",
- "intendant-core-domain",
- "intendant-core-protocol",
- "intendant-core-store",
- "intendant-core-sync",
- "serde",
- "serde_json",
-]
 
 [[package]]
 name = "redox_syscall"

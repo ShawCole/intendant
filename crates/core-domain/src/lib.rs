@@ -16,7 +16,9 @@ pub mod links;
 pub mod model;
 pub mod permissions;
 pub mod properties;
+pub mod richtext;
 pub mod search;
+pub mod tasks;
 
 pub use files::CollectionView;
 pub use foundation::{
@@ -337,6 +339,13 @@ pub mod coll {
     pub const RECENT: &str = "recent_lists";
     pub const LAYOUTS: &str = "layouts";
     pub const RATE: &str = "rate_counters";
+    pub const TASKS: &str = "tasks";
+    pub const PROJECTS: &str = "projects";
+    pub const DISCUSSION: &str = "discussion_comments";
+    pub const TASK_SESSIONS: &str = "task_sessions";
+    pub const TASK_HISTORY: &str = "task_history";
+    pub const SAVED_VIEWS: &str = "saved_views";
+    pub const CUSTOMER_ACCESS: &str = "customer_access";
 }
 
 /// Rate-limit helper: counts actions in the current hour bucket for a

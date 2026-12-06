@@ -106,9 +106,10 @@ impl<S: Store> Domain<S> {
 
     /// The built-in definition registry, created with every
     /// workspace. Exactly the sets fixed by the pass and its
-    /// observation amendments. The Priority label set is not
-    /// publicly established, so no Priority definition is seeded:
-    /// the pass forbids inventing the labels.
+    /// observation amendments. The Priority label set is
+    /// established by the S12 pass (Low, Medium, High, Urgent),
+    /// seeded with no default: a new Task's Priority is unset
+    /// until someone sets it (the S12 observation amendment).
     ///
     /// The caller holds the domain write lock (workspace creation).
     pub fn seed_builtin_definitions(
@@ -139,6 +140,13 @@ impl<S: Store> Domain<S> {
                             "Canceled",
                         ],
                         Some(crate::Value::Choice(vec!["not-started".to_string()])),
+                    ),
+                    (
+                        "Priority",
+                        crate::ValueType::SingleChoice,
+                        crate::Cardinality::Single,
+                        vec!["Low", "Medium", "High", "Urgent"],
+                        None,
                     ),
                     (
                         "Assignees",
@@ -186,6 +194,20 @@ impl<S: Store> Domain<S> {
                         crate::Cardinality::Single,
                         vec!["Not Started", "In Progress", "Completed"],
                         Some(crate::Value::Choice(vec!["not-started".to_string()])),
+                    ),
+                    (
+                        "Priority",
+                        crate::ValueType::SingleChoice,
+                        crate::Cardinality::Single,
+                        vec!["Low", "Medium", "High", "Urgent"],
+                        None,
+                    ),
+                    (
+                        "Assignees",
+                        crate::ValueType::Person,
+                        crate::Cardinality::Multiple,
+                        vec![],
+                        None,
                     ),
                     (
                         "Due Date",

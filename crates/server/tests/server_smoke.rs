@@ -171,3 +171,112 @@ fn http_end_to_end_sign_in_workspace_inbox_layout() {
     let (status, _body) = client.call("GET", "/api/inbox", None, Some(&ws), None);
     assert_eq!(status, 401);
 }
+
+// ---- WP10 (S12) HTTP surface ----
+
+#[test]
+fn http_tasks_projects_end_to_end() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let app = Arc::new(App {
+        domain: Domain::with_defaults(MemStore::new()),
+        dist: std::path::PathBuf::from("/nonexistent-dist"),
+    });
+    std::thread::spawn(move || {
+        let _ = serve_listener(app, listener);
+    });
+    let client = Client { port };
+    let (status, body) = client.call(
+        "POST",
+        "/api/auth/code",
+        None,
+        None,
+        Some(serde_json::json!({ "email": "owner@example.com" })),
+    );
+    assert_eq!(status, 200, "{body}");
+    let code = body["code"].as_str().unwrap().to_string();
+    let (status, body) = client.call(
+        "POST",
+        "/api/auth/redeem",
+        None,
+        None,
+        Some(serde_json::json!({ "email": "owner@example.com", "code": code })),
+    );
+    assert_eq!(status, 200, "{body}");
+    let token = body["access_token"].as_str().unwrap().to_string();
+    let (status, body) = client.call(
+        "POST",
+        "/api/workspaces",
+        Some(&token),
+        None,
+        Some(serde_json::json!({ "name": "Team" })),
+    );
+    assert_eq!(status, 200, "{body}");
+    let ws = body["id"].as_str().unwrap().to_string();
+
+    // Create a task: born Not Started, Priority unset.
+    let (status, body) = client.call(
+        "POST",
+        "/api/tasks",
+        Some(&token),
+        Some(&ws),
+        Some(serde_json::json!({ "title": "Via HTTP" })),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["status"], "Not Started");
+    assert_eq!(body["priority"], serde_json::Value::Null);
+    let task_id = body["id"].as_str().unwrap().to_string();
+
+    // Invalid status value is a validation error (S12 test 18).
+    let (status, _body) = client.call(
+        "POST",
+        &format!("/api/tasks/{task_id}/status"),
+        Some(&token),
+        Some(&ws),
+        Some(serde_json::json!({ "status": "Doing" })),
+    );
+    assert_eq!(status, 400);
+
+    let (status, body) = client.call(
+        "POST",
+        &format!("/api/tasks/{task_id}/status"),
+        Some(&token),
+        Some(&ws),
+        Some(serde_json::json!({ "status": "In Progress" })),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["status"], "In Progress");
+
+    // Discussion comment round-trips.
+    let (status, _body) = client.call(
+        "POST",
+        &format!("/api/tasks/{task_id}/comments"),
+        Some(&token),
+        Some(&ws),
+        Some(serde_json::json!({ "text": "noted" })),
+    );
+    assert_eq!(status, 200);
+    let (status, body) = client.call(
+        "GET",
+        &format!("/api/tasks/{task_id}/comments"),
+        Some(&token),
+        Some(&ws),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["comments"][0]["text"], "noted");
+
+    // Project + list.
+    let (status, body) = client.call(
+        "POST",
+        "/api/projects",
+        Some(&token),
+        Some(&ws),
+        Some(serde_json::json!({ "name": "HTTP Project" })),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["status"], "Not Started");
+    let (status, body) = client.call("GET", "/api/tasks?view=all", Some(&token), Some(&ws), None);
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["total"], 1);
+}

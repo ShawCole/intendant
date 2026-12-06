@@ -136,6 +136,24 @@ export const api = {
     ),
   putLayout: (session: Session, deviceClass: string, document: LayoutDocument) =>
     call(session, "PUT", "/api/layout", { class: deviceClass, document }),
+  tasks: (session: Session, view = "all", groupBy = "none") =>
+    call<{ total: number; groups: TaskGroupView[] }>(
+      session,
+      "GET",
+      `/api/tasks?view=${view}&group_by=${groupBy}`,
+    ),
+  createTask: (session: Session, title: string) =>
+    call<TaskView>(session, "POST", "/api/tasks", { title }),
+  setTaskStatus: (session: Session, taskId: string, status: string) =>
+    call<TaskView>(session, "POST", `/api/tasks/${taskId}/status`, { status }),
+  taskComments: (session: Session, taskId: string) =>
+    call<{ comments: TaskCommentView[] }>(session, "GET", `/api/tasks/${taskId}/comments`),
+  addTaskComment: (session: Session, taskId: string, text: string) =>
+    call(session, "POST", `/api/tasks/${taskId}/comments`, { text }),
+  projects: (session: Session) =>
+    call<{ projects: ProjectView[] }>(session, "GET", "/api/projects"),
+  createProject: (session: Session, name: string) =>
+    call<ProjectView>(session, "POST", "/api/projects", { name }),
   files: (session: Session) =>
     call<{ files: FileView[] }>(session, "GET", "/api/files"),
   uploadFile: (session: Session, name: string, contentType: string, contentBase64: string) =>
@@ -164,4 +182,39 @@ export interface PaneState {
 export interface LayoutDocument {
   panes: PaneState[];
   focused: number;
+}
+
+export interface TaskView {
+  id: string;
+  title: string;
+  description_text: string;
+  status: string;
+  priority: string | null;
+  creator_id: string;
+  project_id: string | null;
+  team_shared: boolean;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface TaskGroupView {
+  label: string;
+  tasks: TaskView[];
+}
+
+export interface TaskCommentView {
+  id: string;
+  author_id: string;
+  text: string;
+  system_ref: string | null;
+  created_at: number;
+  edited_at: number | null;
+}
+
+export interface ProjectView {
+  id: string;
+  name: string;
+  status: string;
+  priority: string | null;
+  team_shared: boolean;
 }

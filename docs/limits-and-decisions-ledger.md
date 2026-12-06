@@ -409,3 +409,138 @@ code lands, not retrospectively.
     for example) is that crate's own name, not a product
     mention, and the gate's compound-aware matching keeps that
     distinction explicit.
+
+## Seeded register — M2 build choices (from the M2 Build Brief, Section 5)
+
+61. Package numbering continues the M1 sequence: WP10 tasks/projects,
+    WP11 documents, WP12 messaging, WP13 databases.
+62. Rich-text substrate: one block-document model in core-domain shared
+    by S11/S12/S13, with a plain-text projection for search, export,
+    and notifications.
+63. Document convergence mechanism: an operation-based sequence CRDT
+    (per-operation identity, tombstoned deletions, deterministic
+    interleaving) implemented in core-domain with no new dependency;
+    randomised convergence tests are the proof.
+64. Message edit and delete implemented per the S11 pass Section 5.1
+    conditional states (edited indication; deletion marker preserving
+    Thread structure and Reactions; sourced Links ended).
+65. Space lifecycle: archival implemented (closed to new Messages,
+    readable by Participants); no space deletion in M2.
+66. Task Priority is born unset (observation amendment over the pass
+    text).
+67. Discussion comments are editable and deletable as established;
+    deletion of the only comment removes the thread with no tombstone.
+68. Rows are Items (the S15 pass over the bounded observation) — a
+    deliberate divergence from the observed original.
+69. Formula Columns are implemented per the S15 pass and the S06
+    Formula Property with a build-designed expression language
+    (same-Row references, cycle-refused, synchronous recomputation).
+70. Row deletion is hard and immediate, with no restore surface
+    (bounded observation), diverging deliberately from Task and
+    Document soft deletion.
+71. The 262,144-character statement ceiling is implemented as the
+    recreation's own schema-definition and query-text length ceiling.
+72. THE GRAFT (Shaw's decision, 2026-12-05): databases are built on
+    the runtime-metadata schema model from the companion clean-room
+    specification, composed with S15 behaviour. Generator rules G1,
+    G3, G5, G6, G7, G9, G10 adopted; G2/G8 in principle, surfaces in
+    M3/M4; G4 realised by Intendant's own published derivation. WP13
+    will confirm this entry when the graft lands.
+73. Graft composition rule: deactivation preserves (interface-hidden,
+    values and links kept, store-readable); deletion destroys values
+    and breaks dependents per S15. Database = Object Definition;
+    Column = Field Definition; Row = Record with Item standing.
+74. Removing a Select option that Records still hold is refused.
+75. Field ceiling 1,600 per Object counting deleted Fields.
+76. Relation On-Delete Action: four values (cascade, set null,
+    restrict, no action); default set null.
+77. Currency values are stored as micros with an ISO 4217 code; a
+    value with only one part, or an unlisted code, is refused.
+78. A Date Field supplied a date-time value stores the calendar date
+    only (truncation, per the graft source's observation).
+79. Morph Relations and Junction Objects are deferred to M3; WP13
+    builds ordinary Relation Pairs only.
+80. The position System Field is assigned in descending steps so the
+    default ordering is newest first.
+81. Deactivated Fields remain writable through the store/API path
+    (deactivation is an interface and entry restriction, not an
+    access revocation).
+
+## WP10 entries (2026-12-05)
+
+82. **Rich-text substrate shape (WP10 step 0).** A body is a list of
+    blocks (paragraph, heading, bullet list, checklist); inlines
+    carry bold/italic/code marks, a link address, a mention
+    (kind + identifier; the label is display text resolved at read
+    under the M1 current-label rule), and a file reference. The
+    plain-text projection renders checklists as `[x]`/`[ ]` lines.
+    No new dependency; the substrate is in core-domain (`richtext`).
+83. **Task/Project records and the S06 mirror.** Task and Project
+    truth lives in dedicated records keyed by their Item
+    identifiers; Status, Priority, and Assignees are mirrored into
+    the seeded S06 property values on every change so generic
+    property surfaces read the same truth. The seeded registry
+    gains a Priority definition for Task and Project (Low, Medium,
+    High, Urgent; no default — born unset) and Assignees/Priority
+    definitions for Project, which M1 had not seeded.
+84. **Team sharing as grants.** The team-sharing switch is realised
+    as Viewer grants to the workspace's current members at
+    creation, and Assignees receive Editor grants. Standing always
+    requires an active membership, so leaving the team ends access
+    immediately while the assignment record remains — the S12
+    Section 4.4 behaviour through the M1 grant machinery, with no
+    second sharing model.
+85. **Control boundary and administrator standing.** The S12
+    creator + Assignees boundary is enforced on every WP10
+    mutation. Workspace Admin/Owner roles also hold control and
+    deletion standing (the pass gives Administrators deletion
+    standing under the administration rules; control-by-role is
+    the build's extension of that, recorded here).
+86. **Customer-records access at the property layer.** Until the
+    M3 customer surface owns the standing, an actor holds
+    customer-records access when their role is Admin/Owner or an
+    administrator has recorded an explicit grant. WP10 filters
+    Companies/Contacts values at read for everyone else, per
+    S12 rule 12, and refuses their writes.
+87. **Task dates carry their timezone offset.** A TaskDate stores
+    the calendar date, an optional HH:MM time, and the owning
+    Member's timezone offset in minutes east of UTC, supplied in
+    the creation context. A bare date's effective instant is
+    09:00 at that offset (S12 amendment 2). No timezone database
+    dependency is taken; offsets are values, not zone names.
+88. **Agent assignees are opaque identifiers.** M1 has no agent
+    registry, so an agent Assignee is an identifier with kind
+    Agent; assignment starts a Task Session record and posts its
+    link as a system Discussion comment. Execution is M4.
+89. **Discussion deletion standing.** Comments are editable by
+    their author only (edited timestamp kept, prior text never
+    exposed); deletable by the author or the owning Task/Project
+    creator. There is no thread record apart from its comments,
+    so deleting the only comment removes the thread exactly.
+90. **Code-change ladder.** Per the brief: branch created moves
+    to In Progress, change opened moves to In Review, merge moves
+    to Completed; never backwards; Canceled never moves. Events
+    that do not move a Task are recorded in its history with
+    cause class "automatic-ignored" and their cause reference,
+    so the S12 test-14 audit expectation is observable. The
+    residual branch-versus-opening ambiguity in the amendments is
+    noted; the brief's ladder governs.
+91. **Pagination token.** View pagination uses an opaque token of
+    the form `off:<n>` over the final flattened ordering (the
+    token's opacity is to clients; its construction is recorded
+    here, as in M1's choices).
+92. **Bulk-from-checklist API shape.** The WP10 API takes the
+    selected checklist item texts in selection order (the
+    Document-side selection and body extraction land with WP11);
+    empty items are skipped and reported with their index, and
+    each created Task is independent. The HTTP surface carries
+    Task descriptions as their plain-text projection
+    (`description_text`); full block bodies move through the
+    domain API in this package.
+93. **Saved Views.** S12 Saved Views are stored as their own
+    records (owner, optional team sharing, target Tasks/Projects,
+    view kind, grouping, sort, Status/Priority filters) on the
+    M1 substrate concepts; applying one runs the named view and
+    then the view's filters. Project-target views are stored and
+    listed; their grouped application lands with the Projects
+    surface expansion (the record and access rules are WP10's).

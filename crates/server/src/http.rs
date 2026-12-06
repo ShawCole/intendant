@@ -8,9 +8,47 @@
 //! shape ({class, message}) with the matching HTTP status.
 
 use intendant_core_domain::inbox::InboxView;
+use intendant_core_domain::richtext::RichText;
+use intendant_core_domain::tasks::{
+    AssigneeKind, CreateTask, GroupBy, Priority, TaskSort, TaskStatus, TaskViewKind,
+};
 use intendant_core_domain::{
     ActorContext, Classification, CollectionView, Domain, DomainError, Id, SearchQuery,
 };
+
+fn task_json(task: &intendant_core_domain::tasks::Task) -> serde_json::Value {
+    serde_json::json!({
+        "id": task.id.to_hex(),
+        "title": task.title,
+        "description_text": task.description.plain_text(),
+        "status": task.status.label(),
+        "priority": task.priority.map(|p| p.label()),
+        "assignees": task.assignees.iter().map(|a| serde_json::json!({
+            "actor_id": a.actor_id.to_hex(),
+            "kind": format!("{:?}", a.kind),
+        })).collect::<Vec<_>>(),
+        "creator_id": task.creator_id.to_hex(),
+        "project_id": task.project_id.map(|p| p.to_hex()),
+        "team_shared": task.team_shared,
+        "deleted_at": task.deleted_at,
+        "created_at": task.created_at,
+        "updated_at": task.updated_at,
+    })
+}
+
+fn project_json(project: &intendant_core_domain::tasks::Project) -> serde_json::Value {
+    serde_json::json!({
+        "id": project.id.to_hex(),
+        "name": project.name,
+        "description_text": project.description.plain_text(),
+        "status": project.status.label(),
+        "priority": project.priority.map(|p| p.label()),
+        "creator_id": project.creator_id.to_hex(),
+        "team_shared": project.team_shared,
+        "created_at": project.created_at,
+        "updated_at": project.updated_at,
+    })
+}
 use intendant_core_store::{BlobStore, Store};
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -440,6 +478,232 @@ impl<S: Store + BlobStore> App<S> {
                     "title": item.title,
                     "item_type": item.item_type,
                 }))
+            }
+            // ---- tasks & projects (S12) ----
+            ("POST", ["api", "tasks"]) => {
+                let ctx = self.ctx(req)?;
+                let body = req
+                    .json()
+                    .map_err(|(s, m)| Response::error(s, "validation", &m))?;
+                let priority = match body["priority"].as_str() {
+                    Some(text) => Some(Priority::parse(text).ok_or_else(|| {
+                        Response::error(400, "validation", "priority outside the verified set")
+                    })?),
+                    None => None,
+                };
+                let project_id = match body["project_id"].as_str() {
+                    Some(text) => Some(parse_id(text)?),
+                    None => None,
+                };
+                let created = self
+                    .domain
+                    .create_task(
+                        &ctx,
+                        CreateTask {
+                            title: body["title"].as_str().unwrap_or("").to_string(),
+                            description: body["description_text"]
+                                .as_str()
+                                .map(RichText::from_plain)
+                                .unwrap_or_default(),
+                            priority,
+                            project_id,
+                            team_shared: body["team_shared"].as_bool(),
+                            team_context: body["team_context"].as_bool().unwrap_or(true),
+                            ..Default::default()
+                        },
+                    )
+                    .map_err(domain_error)?;
+                ok(task_json(&created))
+            }
+            ("GET", ["api", "tasks"]) => {
+                let ctx = self.ctx(req)?;
+                let kind = match req.query_param("view").unwrap_or("all") {
+                    "my" => TaskViewKind::MyTasks,
+                    "created" => TaskViewKind::CreatedByMe,
+                    _ => TaskViewKind::AllTasks,
+                };
+                let group_by = match req.query_param("group_by").unwrap_or("none") {
+                    "priority" => GroupBy::Priority,
+                    "status" => GroupBy::Status,
+                    "assignee" => GroupBy::Assignee,
+                    _ => GroupBy::None,
+                };
+                let page = self
+                    .domain
+                    .query_tasks(&ctx, kind, None, group_by, TaskSort::UpdatedDesc, None, 200)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({
+                    "total": page.total,
+                    "groups": page.groups.iter().map(|g| serde_json::json!({
+                        "label": g.label,
+                        "tasks": g.tasks.iter().map(task_json).collect::<Vec<_>>(),
+                    })).collect::<Vec<_>>(),
+                }))
+            }
+            ("GET", ["api", "tasks", id]) => {
+                let ctx = self.ctx(req)?;
+                let task_id = parse_id(id)?;
+                let found = self.domain.get_task(&ctx, task_id).map_err(domain_error)?;
+                ok(task_json(&found))
+            }
+            ("POST", ["api", "tasks", id, "status"]) => {
+                let ctx = self.ctx(req)?;
+                let task_id = parse_id(id)?;
+                let body = req
+                    .json()
+                    .map_err(|(s, m)| Response::error(s, "validation", &m))?;
+                let status = body["status"]
+                    .as_str()
+                    .and_then(TaskStatus::parse)
+                    .ok_or_else(|| {
+                        Response::error(400, "validation", "status outside the verified set")
+                    })?;
+                let updated = self
+                    .domain
+                    .set_task_status(&ctx, task_id, status)
+                    .map_err(domain_error)?;
+                ok(task_json(&updated))
+            }
+            ("POST", ["api", "tasks", id, "assign"]) => {
+                let ctx = self.ctx(req)?;
+                let task_id = parse_id(id)?;
+                let body = req
+                    .json()
+                    .map_err(|(s, m)| Response::error(s, "validation", &m))?;
+                let actor_id = parse_id(body["actor_id"].as_str().unwrap_or(""))?;
+                let kind = match body["kind"].as_str().unwrap_or("Member") {
+                    "Agent" => AssigneeKind::Agent,
+                    _ => AssigneeKind::Member,
+                };
+                let updated = self
+                    .domain
+                    .assign_task(&ctx, task_id, actor_id, kind)
+                    .map_err(domain_error)?;
+                ok(task_json(&updated))
+            }
+            ("POST", ["api", "tasks", id, "delete"]) => {
+                let ctx = self.ctx(req)?;
+                let task_id = parse_id(id)?;
+                let deleted = self
+                    .domain
+                    .delete_task(&ctx, task_id)
+                    .map_err(domain_error)?;
+                ok(task_json(&deleted))
+            }
+            ("POST", ["api", "tasks", id, "restore"]) => {
+                let ctx = self.ctx(req)?;
+                let task_id = parse_id(id)?;
+                let restored = self
+                    .domain
+                    .restore_task(&ctx, task_id)
+                    .map_err(domain_error)?;
+                ok(task_json(&restored))
+            }
+            ("GET", ["api", "tasks", id, "comments"]) => {
+                let ctx = self.ctx(req)?;
+                let task_id = parse_id(id)?;
+                let comments = self
+                    .domain
+                    .list_discussion(&ctx, task_id)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({
+                    "comments": comments.iter().map(|c| serde_json::json!({
+                        "id": c.id.to_hex(),
+                        "author_id": c.author_id.to_hex(),
+                        "text": c.body.plain_text(),
+                        "system_ref": c.system_ref,
+                        "created_at": c.created_at,
+                        "edited_at": c.edited_at,
+                    })).collect::<Vec<_>>(),
+                }))
+            }
+            ("POST", ["api", "tasks", id, "comments"]) => {
+                let ctx = self.ctx(req)?;
+                let task_id = parse_id(id)?;
+                let body = req
+                    .json()
+                    .map_err(|(s, m)| Response::error(s, "validation", &m))?;
+                let comment = self
+                    .domain
+                    .add_discussion_comment(
+                        &ctx,
+                        task_id,
+                        RichText::from_plain(body["text"].as_str().unwrap_or("")),
+                    )
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({
+                    "id": comment.id.to_hex(),
+                    "text": comment.body.plain_text(),
+                    "created_at": comment.created_at,
+                }))
+            }
+            ("POST", ["api", "tasks", "bulk-from-checklist"]) => {
+                let ctx = self.ctx(req)?;
+                let body = req
+                    .json()
+                    .map_err(|(s, m)| Response::error(s, "validation", &m))?;
+                let document_id = parse_id(body["document_id"].as_str().unwrap_or(""))?;
+                let items: Vec<String> = body["items"]
+                    .as_array()
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let outcome = self
+                    .domain
+                    .create_tasks_bulk_from_checklist(&ctx, document_id, &items, true)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({
+                    "created": outcome.created.iter().map(task_json).collect::<Vec<_>>(),
+                    "skipped": outcome.skipped.iter().map(|(i, text)| serde_json::json!({
+                        "index": i, "text": text,
+                    })).collect::<Vec<_>>(),
+                }))
+            }
+            ("POST", ["api", "projects"]) => {
+                let ctx = self.ctx(req)?;
+                let body = req
+                    .json()
+                    .map_err(|(s, m)| Response::error(s, "validation", &m))?;
+                let priority = match body["priority"].as_str() {
+                    Some(text) => Some(Priority::parse(text).ok_or_else(|| {
+                        Response::error(400, "validation", "priority outside the verified set")
+                    })?),
+                    None => None,
+                };
+                let created = self
+                    .domain
+                    .create_project(
+                        &ctx,
+                        body["name"].as_str().unwrap_or(""),
+                        body["description_text"]
+                            .as_str()
+                            .map(RichText::from_plain)
+                            .unwrap_or_default(),
+                        priority,
+                        vec![],
+                        None,
+                        body["team_shared"].as_bool().unwrap_or(true),
+                    )
+                    .map_err(domain_error)?;
+                ok(project_json(&created))
+            }
+            ("GET", ["api", "projects"]) => {
+                let ctx = self.ctx(req)?;
+                let projects = self.domain.list_projects(&ctx).map_err(domain_error)?;
+                ok(serde_json::json!({
+                    "projects": projects.iter().map(project_json).collect::<Vec<_>>(),
+                }))
+            }
+            ("POST", ["api", "projects", id, "delete"]) => {
+                let ctx = self.ctx(req)?;
+                let project_id = parse_id(id)?;
+                self.domain
+                    .delete_project(&ctx, project_id)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "deleted": true }))
             }
             // ---- layout ----
             ("GET", ["api", "layout"]) => {
