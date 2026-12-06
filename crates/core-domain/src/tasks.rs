@@ -1374,6 +1374,57 @@ impl<S: Store> Domain<S> {
         )
     }
 
+    /// The M5 automation producer (S19 Section 4.2): apply a
+    /// computed target Status with the cause recorded as automatic
+    /// and the causing reference named. The guards are the pass's:
+    /// never backwards, and a Canceled Task is never moved. The
+    /// manual-override rule is evaluated by the caller, which can
+    /// see the host event's time; ignored applications are still
+    /// recorded in the history, as the machinery requires.
+    pub fn apply_automation_status(
+        &self,
+        ctx: &ActorContext,
+        task_id: crate::Id,
+        target: TaskStatus,
+        cause_ref: &str,
+    ) -> DomainResult<Task> {
+        let task = self.require_task(ctx, task_id)?;
+        if task.status == TaskStatus::Canceled {
+            self.record_status_history(
+                &task,
+                None,
+                task.status,
+                task.status,
+                "automatic-ignored",
+                Some(cause_ref.to_string()),
+            )?;
+            return Ok(task);
+        }
+        let current_rank = task.status.rank().unwrap_or(0);
+        let target_rank = target.rank().unwrap_or(0);
+        if target_rank <= current_rank {
+            if target != task.status {
+                self.record_status_history(
+                    &task,
+                    None,
+                    task.status,
+                    task.status,
+                    "automatic-ignored",
+                    Some(cause_ref.to_string()),
+                )?;
+            }
+            return Ok(task);
+        }
+        self.apply_status_change(
+            ctx,
+            task,
+            target,
+            "automatic",
+            Some(cause_ref.to_string()),
+            None,
+        )
+    }
+
     pub fn set_task_priority(
         &self,
         ctx: &ActorContext,
