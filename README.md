@@ -48,12 +48,24 @@ resume, and undo. Plans and entitlements with one refusal shape, and
 administrator workspace export — point-in-time, manifest-verified,
 round-tripping through imports.
 
-Not yet built: the agent execution layer (the agent host is a typed
-contract with a plainly-refusing unavailable implementation), realtime
-collaboration transport beyond the sync engine's checkpoints, and any
-hosted offering. The desktop shell (Tauri) compiles; the web and
-mobile directories are documented placeholders for deployments of the
-shared UI.
+The agentic layer: a working protocol endpoint with per-surface
+scoped credentials (Read Only and Read-and-Write presets, plus a
+Maximally Permissive setting chosen as a single option), agent
+actors with personas, sessions whose gated actions pass through
+structural approval gates (a decline is final; standing approvals
+are explicit, bounded, and revocable), routines under grants,
+skills as versioned markdown know-how that never acts as a tool or
+a credential, derived team memory whose access follows its sources
+live, bring-your-own agents in three modes (protocol delegate,
+paired-machine delegate, agent account holder), and notifications
+across three channels with send-time access re-checks. Agent
+sessions execute against a simulated runner at a declared contract
+— no live model wire exists in this build, and none is claimed.
+
+Not yet built: realtime collaboration transport beyond the sync
+engine's checkpoints, and any hosted offering. The desktop shell
+(Tauri) compiles; the web and mobile directories are documented
+placeholders for deployments of the shared UI.
 
 ## Layout
 
@@ -67,8 +79,8 @@ shared UI.
 - `crates/server` — the server binary (`intendant-server`): the HTTP
   transport, the PostgreSQL implementation of the store boundary, and
   the provider-port adapters.
-- `crates/agent-host` — the in-product agent execution host contract;
-  execution lands in a later milestone. Depends on core-protocol only.
+- `crates/agent-host` — the in-product agent execution host contract
+  and its simulated runner. Depends on core-protocol only.
 - `apps/ui` — the shared React/TypeScript application, served by the
   server binary.
 - `apps/desktop` — the Tauri desktop shell.

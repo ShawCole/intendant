@@ -25,6 +25,7 @@ pub mod mail;
 pub mod memory;
 pub mod messaging;
 pub mod model;
+pub mod notifications;
 pub mod permissions;
 pub mod properties;
 pub mod protocol;

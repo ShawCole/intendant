@@ -1328,3 +1328,71 @@ code lands, not retrospectively.
      (plus a document.comment_reply event) on document
      comments. Consumers read the records the events point at;
      the events carry no content of their own.
+
+## WP26 entries (2026-12-06)
+
+173. **The forty classes are catalogued; the producers are the
+     honest subset.** The class set is the observation's forty.
+     This build produces sixteen of them from real events
+     (channel message, reply, reaction, mention, and invite;
+     document comment, comment reply, and both document
+     mention classes; new email; access granted; agent session
+     waiting and settled; routine run finished and failed;
+     memory dispute; computer setup; skill updated). The rest
+     are catalogued and never fire — including task
+     assignment, which the observation itself watched fail to
+     fire from the property surface. Producing a class without
+     its event would be inventing behaviour; the catalogue is
+     complete so preferences and settings are stable when
+     producers land.
+174. **Observation governs over pass text, three times.** The
+     pass's coalescing step is not implemented: bursts produce
+     one record per event per channel. The pass's quiet-hours
+     machinery is not implemented: the per-Item controls
+     (mute, mentions-only, snooze) stand in its place. The
+     digest is a single toggle with no member-selectable
+     period, and it defaults off — instant delivery is the
+     observed default behaviour, the digest an opt-in.
+175. **Delivery is an explicit pass, and channel outcomes are
+     provider-feedback records.** No background scheduler and
+     no live email or push provider exist in this build.
+     Queued records move when the delivery pass runs; push and
+     email outcomes are decided from the feedback operations
+     (token-invalid, bounce), which are the channels' contract
+     surface here — the same honesty boundary as the sync
+     provider ports and the simulated runner. A deployment
+     wires real providers behind the same records.
+176. **Device death at three consecutive failures.** The pass
+     fixes the registration states (Active, Failing, Dead) and
+     that a dead registration is never retried forever, but no
+     count; this build moves a registration to Dead at three
+     consecutive failed deliveries, visible in the Member's
+     settings throughout.
+177. **Email suspension at two bounces.** The pass: repeated
+     bounces suspend email for the Member, with a settings
+     notice. This build suspends at the second recorded
+     bounce; the suspension and the bounce count live on the
+     preferences record the settings surface renders.
+178. **The mail Noise discipline reads the member's own Inbox
+     Entry.** A thread's classification for notification
+     purposes is the classification the member's Inbox Entry
+     carries — rules and the sensitivity scale already decided
+     it there, and the notification engine does not
+     re-derive it. Noise mail creates no in-app or push
+     record and, digest permitting, one held email record.
+179. **M4 closes here.** The agentic layer stands: protocol
+     credentials with per-surface scopes and the Maximally
+     Permissive setting (entries 144-153, 168-172), agent
+     actors, personas, sessions and structural gates, routines,
+     skills (154-161), team memory (162-167), external agents
+     in three modes (168-172), and notifications (173-178).
+     Every M4 acceptance surface is exercised by automated
+     tests against the domain, gated on both toolchains, with
+     CI green per package. The remaining distance to a public
+     release is not in this layer: it is the release act, the
+     final licence call (entry 34), formal trademark
+     clearance, a production sign-in delivery replacing the
+     development code endpoint, and real provider adapters
+     where a deployment claims live mail, calendar, push, or
+     model execution — each recorded where it belongs, none of
+     them silently assumed.
