@@ -1,4 +1,13 @@
 
+/* App-surface styling for the pre-library panes (Inbox, Files,
+   Search, and the sibling panes that share their primitives).
+   Stage 2 replaced this file and dropped the legacy rules, so
+   those surfaces rendered unstyled; this section restores them
+   on the design token layer (tokens.css) — the token layer is
+   the single source of values. Ported from the pre-Stage-2
+   rules (git history, commit 2e86a72^) with hard-coded values
+   converted to tokens; ledger entry 225. */
+
 /* Stage 2 surfaces: the bordered frame the table/board
    compositions sit in inside a pane. */
 .stage2-frame {
@@ -7,4 +16,142 @@
   overflow: hidden;
   background: var(--color-surface-base);
   margin: var(--space-3) 0;
+}
+
+/* ------------------------------------------------ legacy panes */
+
+.surface {
+  padding: var(--space-3);
+  overflow-y: auto;
+  font-family: var(--font-ui);
+  font-size: var(--text-base);
+  color: var(--color-text-primary);
+}
+
+.muted {
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+}
+
+.error {
+  color: var(--color-status-danger);
+}
+
+/* Form controls inside the legacy panes, scoped to the
+   containers that use them so component-library surfaces are
+   untouched. */
+.tabs button,
+.entry-actions button,
+.search-box button {
+  background: var(--color-hover-wash);
+  color: var(--color-text-primary);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  padding: var(--space-1) var(--space-3);
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--text-sm);
+}
+
+.tabs button:hover,
+.entry-actions button:hover,
+.search-box button:hover {
+  border-color: var(--color-accent-primary);
+}
+
+.search-box input,
+.upload input {
+  background: var(--color-surface-overlay);
+  color: var(--color-text-primary);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  padding: var(--space-2);
+  font: inherit;
+  font-size: var(--text-sm);
+}
+
+/* Inbox view tabs. */
+.tabs {
+  display: flex;
+  gap: var(--space-1);
+  margin-bottom: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.tab {
+  text-transform: capitalize;
+}
+
+.tab.active {
+  background: var(--color-accent-primary);
+  color: var(--color-accent-on-primary);
+  border-color: var(--color-accent-primary);
+}
+
+/* Shared list primitives (Inbox entries, Files, Search results). */
+.entries {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.entry {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-2);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-3);
+  background: var(--color-surface-overlay);
+}
+
+.entry.selected {
+  border-color: var(--color-accent-primary);
+  outline: 1px solid var(--color-accent-primary);
+}
+
+.entry-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.unseen {
+  font-weight: var(--weight-bold);
+}
+
+.entry-actions {
+  display: flex;
+  gap: var(--space-1);
+  flex: none;
+}
+
+.hint {
+  margin-top: var(--space-3);
+}
+
+/* Search pane. */
+.search-box {
+  display: flex;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.search-box input {
+  flex: 1;
+}
+
+/* Files pane upload control. */
+.upload {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+  margin-bottom: var(--space-3);
 }

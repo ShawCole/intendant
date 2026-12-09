@@ -2038,3 +2038,34 @@ code lands, not retrospectively.
      entry 216) — the ghost and drop zone are transient
      interaction chrome with no reference crop, verified
      by live drag simulation instead.
+225. **Restyle pass: Inbox, Files, and Search restored to
+     the token system (Shaw's approval, 2026-12-08).**
+     Stage 2's stylesheet replacement (entry 217) dropped
+     the legacy class rules the pre-library panes still
+     render with; entry 224 restored the shell geometry
+     only. The three surfaces named by Shaw rendered
+     unstyled: their classes (surface, entries, entry,
+     entry-main layout, muted, error, tabs/tab, unseen,
+     entry-actions, hint, search-box, upload) had no rules
+     in the shipped CSS — confirmed against the live
+     bundle, where only entry-main's drag touch-action
+     survived. The rules are restored in apps/ui/src/
+     styles.css, ported from the pre-Stage-2 stylesheet
+     (git history, the parent of the Stage 2 commit) with
+     every hard-coded value converted to design tokens;
+     form controls are styled scoped to the containers
+     that use them (tabs, entry-actions, search-box,
+     upload) so component-library surfaces are untouched.
+     No behaviour changed. Sibling panes sharing the same
+     primitives (Documents, Tasks lists) regain the same
+     rules, as they had them before the replacement.
+     Also closed: the card 31 search field's placement
+     variants (cmp-search-pane, cmp-search-settings)
+     shipped as class hooks with no rules; pane now
+     resolves to full width, settings to natural width
+     with a 220px floor, per the card's two placements.
+     Out of scope and still open, recorded for a later
+     pass: other legacy classes dropped by the same
+     replacement (signin, overlay/menu, thread-read,
+     theme picker, keymap) belong to surfaces outside
+     this pass.

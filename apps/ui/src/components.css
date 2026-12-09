@@ -1288,6 +1288,18 @@
   color: var(--color-text-tertiary);
 }
 
+/* Card 31 placements: the pane placement fills its context;
+   the settings placement sits at natural width in a settings
+   row. The variant hooks shipped with no rules (ledger 225). */
+.cmp-search-pane {
+  width: 100%;
+}
+
+.cmp-search-settings {
+  width: auto;
+  min-width: 220px;
+}
+
 /* ------------------------------------------------- select */
 
 .cmp-select {
