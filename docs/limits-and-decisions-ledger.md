@@ -1678,3 +1678,107 @@ code lands, not retrospectively.
      The UI has no key-handling test harness; verification
      is by typecheck, production build, and driving the
      rebuilt UI over HTTP against the redeployed stand-up.
+210. **Stage 1 token layer (component build card 0a).** The
+     UI's visual values now live in one token layer
+     (apps/ui/src/tokens.css): 57 custom properties — 27
+     colour properties declared identically by name under
+     each theme (surfaces base/raised/rail/overlay, text
+     primary/secondary/tertiary, borders default/strong,
+     accent primary and on-accent, hover and selected
+     washes, focus ring, scrim, four status colours, five
+     stage hues) and 30 theme-independent properties (six
+     type sizes, four weights, twelve spacing steps on a
+     4px scale, four radii, three shadows, two font stacks,
+     two motion durations). Values were sampled from the
+     reference capture libraries with a colour picker over
+     the crops, both themes: light surfaces #fcfcfc /
+     #f9f9f9 / #f5f5f5 (rail) / #ffffff, text #232323 /
+     #666666, borders #ebebeb / #d9d9d9; dark surfaces
+     #171717 / #191919 / #0e0e0e (rail) / #262626, text
+     #ebebeb / #b3b3b3, borders #2e2e2e / #3f3f3f; the
+     accent is #3e63dd in both themes (the shipped
+     product's own accent, confirmed against the primary
+     button captures). Marked PROVISIONAL in the token
+     file header, because the captures do not evidence
+     them directly: text-tertiary (#9d9d9d / #707070),
+     success and warning status colours, stage hues 2, 4
+     and 5 (stage 1 red and stage 3 = accent blue are
+     sampled), and the type scale as a scale. Tokens are
+     scoped to any [data-theme] subtree, so the app root,
+     harness panels and overlay portals resolve the same
+     values; the pre-Stage-1 stylesheet variables alias
+     the tokens so older surfaces inherit the system
+     unchanged in behaviour.
+211. **Stage 1 button language is the accent form
+     (branding decision).** The primary button's evidenced
+     forms conflict across the reference libraries: a black
+     pill in one library's light theme only, and the blue
+     accent button in the other library in both themes.
+     Stage 1 standardises on the blue-accent, radius/md
+     form: it is the shipped product's existing accent, it
+     is legible in both themes, and the black pill has no
+     dark-theme evidence. The black-pill form is not
+     built. Recorded here because a future design pass
+     with fuller evidence may revisit it.
+212. **Stage 1 visual harness and fidelity grades (build
+     card 0b).** A development harness ships in the UI at
+     /?harness, rendering every Stage 1 component in both
+     themes with its evidenced states, from the component
+     library in apps/ui/src/components.tsx. Grading
+     followed the build cards' rule: Playwright/Chromium
+     screenshots of the harness, compared against each
+     card's named reference crops, one A–F grade per
+     component per theme. Final grades — card 1 app shell
+     B/B, 2 pane sidebar B/B, 3 breadcrumb trail B/B,
+     4 top bar B/B, 5 settings sidebar B/B, 6 record tab
+     bar B/B, 7 create menu modal B/B, 8 workspace
+     switcher B/B (open menu provisional, per the card's
+     own flag), 9 primary button A/A, 10 secondary button
+     B/B, 11 create affordance B/B, 12 kebab button B/B,
+     13 avatar B/B, 14 stage/status pill B/B, 15 record
+     chip B/B, 16 illustrated empty state B/B, 17 inline
+     empty text A/B. No component grades below B in
+     either theme. Fixed during grading, before the final
+     screenshots: the icon rail gained its own sampled
+     surface tone, its unread marker took the reference's
+     green (the count badge stays red), and its active
+     treatment dropped an accent bar the reference does
+     not have; the breadcrumb trail learned single-line
+     truncation (segments shrink and ellipsize instead of
+     wrapping or overflowing); the settings sidebar rows
+     gained the icons the reference rows carry; the avatar
+     gained its photo form in the harness; overlays
+     rendered outside the app root initially resolved no
+     token values (the token scoping in entry 210 is the
+     fix); the kebab menu's anchor moved from the
+     trigger's right edge to its left, after the
+     right-anchored form opened off-canvas; the empty
+     state's line illustration was redrawn after the first
+     drawing failed to read at screenshot size (the art
+     remains original work, per the card).
+213. **Stage 1 shell-integration divergences.** Four, all
+     recorded rather than silently shipped. (a) The create
+     menu modal, wired into the shell, routes a picked
+     type to that type's surface instead of creating the
+     item in place; in-place creation from the menu is
+     the surfaces' own later-stage work. The menu's
+     evidenced interaction distinction is preserved:
+     a mouse pick acts immediately, a keyboard selection
+     is confirmed with Enter. (b) The bare "C" create
+     shortcut named on the card is not bound: the
+     published keymap owns key bindings and assigns g+c
+     to the calendar; binding a bare C would collide with
+     typing in inputs the keymap does not guard. (c) The
+     workspace switcher's open menu is built to the
+     card's written behaviour and marked provisional —
+     no capture evidences it — and the shell persists the
+     created workspace's name in local storage because
+     the API exposes workspace creation but no workspace
+     list to read the name back from. (d) The settings
+     sidebar and the record tab bar ship in the component
+     library and the harness; the surfaces that host them
+     are rebuilt in their own stages, so the live shell
+     does not mount them yet. The icon set is original
+     stroke work throughout; the reference icon rail
+     reads filled rather than stroked, which is the
+     standing difference behind the shell's B grade.

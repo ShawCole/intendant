@@ -35,9 +35,96 @@ import {
   isTypingTarget,
   SHELL_BINDINGS,
 } from "./keymap";
+import {
+  CreateMenuModal,
+  Icon,
+  IconRail,
+  PrimaryButton,
+  SidebarGroups,
+  TopBar,
+  WorkspaceSwitcher,
+  type CreateType,
+  type IconName,
+  type RailItem,
+} from "./components";
 
 const DEVICE_CLASS = "desktop";
 const MAX_PANES = 6;
+
+// The shell's surface set, in rail order. The rail shows the
+// icons; the sidebar shows the same set as labelled rows.
+const SHELL_SURFACES: {
+  surface: string;
+  label: string;
+  icon: IconName;
+  arg?: string;
+}[] = [
+  { surface: "inbox", label: "Inbox", icon: "inbox", arg: "default" },
+  { surface: "files", label: "Files", icon: "folder" },
+  { surface: "tasks", label: "Tasks", icon: "tasks" },
+  { surface: "documents", label: "Documents", icon: "document" },
+  { surface: "messages", label: "Messages", icon: "chat" },
+  { surface: "mail", label: "Mail", icon: "mail" },
+  { surface: "calendar", label: "Calendar", icon: "calendar" },
+  { surface: "crm", label: "CRM", icon: "building" },
+  { surface: "imports", label: "Imports", icon: "import" },
+  { surface: "export", label: "Export", icon: "export" },
+  { surface: "databases", label: "Databases", icon: "database" },
+  { surface: "search", label: "Search", icon: "search" },
+];
+
+// The create menu's types in the live shell: the subset of
+// the evidenced type set whose creation lives on a surface
+// this build has. Picking a type opens that surface, where
+// its own creation flow runs (recorded divergence).
+const SHELL_CREATE_TYPES: CreateType[] = [
+  {
+    id: "document",
+    name: "Document",
+    description: "A collaborative document with history and comments.",
+    icon: "document",
+  },
+  {
+    id: "database",
+    name: "Database",
+    description:
+      "A structured set of records with fields you define, shown in tables and boards.",
+    icon: "database",
+  },
+  {
+    id: "task",
+    name: "Task",
+    description: "A unit of work with a status, a priority, and an owner.",
+    icon: "tasks",
+  },
+  {
+    id: "channel",
+    name: "Channel",
+    description: "A shared conversation space for a team or a topic.",
+    icon: "chat",
+  },
+  {
+    id: "email",
+    name: "Email",
+    description: "A new message in the shared inbox.",
+    icon: "mail",
+  },
+  {
+    id: "folder",
+    name: "Folder",
+    description: "A container that groups files and documents.",
+    icon: "folder",
+  },
+];
+
+const CREATE_SURFACE: Record<string, PaneState> = {
+  document: { surface: "documents" },
+  database: { surface: "databases" },
+  task: { surface: "tasks" },
+  channel: { surface: "messages" },
+  email: { surface: "mail" },
+  folder: { surface: "files" },
+};
 
 type ThemePref = "light" | "dark" | "device";
 
@@ -136,6 +223,10 @@ function SignIn({
         { accessToken: token, workspaceId: "" },
         workspaceName || "My Workspace",
       );
+      // The shell's workspace switcher shows the name the
+      // member chose; the session record carries only the id,
+      // so the name is kept alongside it on this device.
+      localStorage.setItem("intendant.workspaceName", ws.name);
       onSignedIn({ accessToken: token, workspaceId: ws.id });
     } catch (e) {
       setError(e instanceof Error ? e.message : "failed");
@@ -152,7 +243,9 @@ function SignIn({
             Email
             <input value={email} onChange={(e) => setEmail(e.target.value)} type="email" />
           </label>
-          <button onClick={requestCode}>Send sign-in code</button>
+          <PrimaryButton onClick={() => void requestCode()}>
+            Send sign-in code
+          </PrimaryButton>
           {devCode && (
             <p className="notice">
               Development build: your code is <strong>{devCode}</strong> (a production
@@ -163,7 +256,7 @@ function SignIn({
             Code
             <input value={code} onChange={(e) => setCode(e.target.value)} />
           </label>
-          <button onClick={redeem}>Sign in</button>
+          <PrimaryButton onClick={() => void redeem()}>Sign in</PrimaryButton>
         </>
       )}
       {token && (
@@ -179,7 +272,9 @@ function SignIn({
               }}
             />
           </label>
-          <button onClick={createWorkspace}>Create workspace</button>
+          <PrimaryButton onClick={() => void createWorkspace()}>
+            Create workspace
+          </PrimaryButton>
         </>
       )}
     </div>
@@ -197,6 +292,7 @@ function Shell({ session, theme, chooseTheme, onSignOut }: ShellProps) {
   const [layout, setLayout] = useState<LayoutDocument | null>(null);
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [overlay, setOverlay] = useState<"none" | "commands" | "keymap">("none");
+  const [createOpen, setCreateOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const gPending = useRef<number>(0);
   const saveTimer = useRef<number | undefined>(undefined);
@@ -374,54 +470,65 @@ function Shell({ session, theme, chooseTheme, onSignOut }: ShellProps) {
     );
   }
 
+  const activeSurface = layout.panes[layout.focused]?.surface;
+  const workspaceName =
+    localStorage.getItem("intendant.workspaceName") || "Workspace";
+  const railItems: RailItem[] = SHELL_SURFACES.map((s) => ({
+    id: s.surface,
+    label: s.label,
+    icon: s.icon,
+    dot: s.surface === "inbox" && (counts["default"] ?? 0) > 0,
+  }));
+  const railFoot: RailItem[] = [
+    { id: "commands", label: "Command menu", icon: "terminal" },
+    { id: "keymap", label: "Keymap", icon: "help" },
+  ];
+  const onRailSelect = (id: string) => {
+    if (id === "commands") return setOverlay("commands");
+    if (id === "keymap") return setOverlay("keymap");
+    const target = SHELL_SURFACES.find((s) => s.surface === id);
+    if (target) openSurface({ surface: target.surface, arg: target.arg });
+  };
+
   return (
-    <div className="shell">
-      <aside className="sidebar">
-        <div className="brand">Intendant</div>
-        <button className="nav" onClick={() => openSurface({ surface: "inbox", arg: "default" })}>
-          Inbox
-          {(counts["default"] ?? 0) > 0 && <span className="badge">{counts["default"]}</span>}
+    <div className="shell cmp-shell">
+<div className="cmp-rail-column">
+        <button
+          type="button"
+          className="cmp-rail-create"
+          aria-label="Create"
+          title="Create"
+          onClick={() => setCreateOpen(true)}
+        >
+          <Icon name="plus" size={18} />
         </button>
-        <button className="nav" onClick={() => openSurface({ surface: "files" })}>
-          Files
-        </button>
-        <button className="nav" onClick={() => openSurface({ surface: "tasks" })}>
-          Tasks
-        </button>
-        <button className="nav" onClick={() => openSurface({ surface: "documents" })}>
-          Documents
-        </button>
-        <button className="nav" onClick={() => openSurface({ surface: "messages" })}>
-          Messages
-        </button>
-        <button className="nav" onClick={() => openSurface({ surface: "mail" })}>
-          Mail
-        </button>
-        <button className="nav" onClick={() => openSurface({ surface: "calendar" })}>
-          Calendar
-        </button>
-        <button className="nav" onClick={() => openSurface({ surface: "crm" })}>
-          CRM
-        </button>
-        <button className="nav" onClick={() => openSurface({ surface: "imports" })}>
-          Imports
-        </button>
-        <button className="nav" onClick={() => openSurface({ surface: "export" })}>
-          Export
-        </button>
-        <button className="nav" onClick={() => openSurface({ surface: "databases" })}>
-          Databases
-        </button>
-        <button className="nav" onClick={() => openSurface({ surface: "search" })}>
-          Search
-        </button>
-        <button className="nav" onClick={() => setOverlay("commands")}>
-          Command menu <kbd>Ctrl K</kbd>
-        </button>
-        <button className="nav" onClick={() => setOverlay("keymap")}>
-          Keymap <kbd>g ?</kbd>
-        </button>
-        <div className="sidebar-foot">
+        <IconRail
+          items={railItems}
+          footItems={railFoot}
+          activeId={activeSurface}
+          onSelect={onRailSelect}
+        />
+      </div>
+      <aside className="cmp-shell-sidebar">
+        <WorkspaceSwitcher name={workspaceName} />
+        <SidebarGroups
+          groups={[
+            {
+              items: SHELL_SURFACES.map((s) => ({
+                id: s.surface,
+                label: s.label,
+                icon: s.icon,
+                badge:
+                  s.surface === "inbox"
+                    ? (counts["default"] ?? 0)
+                    : undefined,
+              })),
+            },
+          ]}
+          activeId={activeSurface}
+          onSelect={onRailSelect}
+        />
+        <div className="cmp-shell-foot">
           <label className="theme-picker">
             Theme
             <select
@@ -440,7 +547,7 @@ function Shell({ session, theme, chooseTheme, onSignOut }: ShellProps) {
             </select>
           </label>
           <span className="theme-now">now: {theme}</span>
-          <button className="nav" onClick={onSignOut}>
+          <button type="button" className="cmp-side-row" onClick={onSignOut}>
             Sign out
           </button>
         </div>
@@ -461,21 +568,24 @@ function Shell({ session, theme, chooseTheme, onSignOut }: ShellProps) {
                 if (layout.focused !== i) persist({ ...layout, focused: i });
               }}
             >
-              <header className="pane-head">
-                <span>{paneTitle(pane)}</span>
-                {layout.panes.length > 1 && (
-                  <button
-                    className="pane-close"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      closePane(i);
-                    }}
-                    aria-label="Close pane"
-                  >
-                    ×
-                  </button>
-                )}
-              </header>
+              <TopBar
+                title={paneTitle(pane)}
+                actions={
+                  layout.panes.length > 1 ? (
+                    <button
+                      type="button"
+                      className="cmp-kebab"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        closePane(i);
+                      }}
+                      aria-label="Close pane"
+                    >
+                      <Icon name="x" size={15} />
+                    </button>
+                  ) : undefined
+                }
+              />
               <PaneBody
                 session={session}
                 pane={pane}
@@ -498,6 +608,16 @@ function Shell({ session, theme, chooseTheme, onSignOut }: ShellProps) {
         />
       )}
       {overlay === "keymap" && <KeymapOverlay close={() => setOverlay("none")} />}
+      <CreateMenuModal
+        open={createOpen}
+        types={SHELL_CREATE_TYPES}
+        onClose={() => setCreateOpen(false)}
+        onPick={(type) => {
+          setCreateOpen(false);
+          const target = CREATE_SURFACE[type.id];
+          if (target) openSurface(target);
+        }}
+      />
     </div>
   );
 }
