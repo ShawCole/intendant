@@ -75,6 +75,11 @@ import {
 const DEVICE_CLASS = "desktop";
 const MAX_PANES = 6;
 
+// Drag-to-split commitment distance (Stage 1.2, ledger 224):
+// a press that travels less than this is a click or a text
+// selection, never a drag — no ghost, no drop zone, no split.
+const DRAG_SPLIT_THRESHOLD_PX = 8;
+
 // The shell's surface set, in rail order. The rail shows the
 // icons (with name tooltips); the pane beside it shows the
 // selected surface's own structure — never this list again
@@ -323,6 +328,19 @@ function Shell({ session, theme, chooseTheme, onSignOut }: ShellProps) {
   const [notice, setNotice] = useState<string | null>(null);
   const gPending = useRef<number>(0);
   const saveTimer = useRef<number | undefined>(undefined);
+  // Drag-to-split (Stage 1.2): panesRef measures the content
+  // region for the drop zone; suppressOpenRef swallows the
+  // trailing click of a completed drag so it cannot also
+  // fire the source's ordinary (swap) open.
+  const panesRef = useRef<HTMLElement | null>(null);
+  const suppressOpenRef = useRef(false);
+  const [dragSplit, setDragSplit] = useState<{
+    label: string;
+    x: number;
+    y: number;
+    armed: boolean;
+    leftArmed: boolean;
+  } | null>(null);
 
   const refreshCounts = useCallback(async () => {
     try {
@@ -382,6 +400,7 @@ function Shell({ session, theme, chooseTheme, onSignOut }: ShellProps) {
   // deliberate secondary action in openSurfaceInPane below.
   const openSurface = useCallback(
     (pane: PaneState) => {
+      if (suppressOpenRef.current) return;
       if (!layout) return;
       // One item, one pane: focus the existing pane instead.
       if (pane.item_id) {
@@ -444,6 +463,7 @@ function Shell({ session, theme, chooseTheme, onSignOut }: ShellProps) {
   // swaps. A right-click offers the same choice as a menu.
   const openFromNav = useCallback(
     (pane: PaneState, e?: React.MouseEvent) => {
+      if (suppressOpenRef.current) return;
       if (e && (e.metaKey || e.ctrlKey)) openSurfaceInPane(pane);
       else openSurface(pane);
     },
@@ -472,6 +492,144 @@ function Shell({ session, theme, chooseTheme, onSignOut }: ShellProps) {
     },
     [layout, persist],
   );
+
+  // -------------------------------------------------------------
+  // Drag-to-split (Stage 1.2; Shaw's approval, 2026-12-08;
+  // ledger 224): the primary deliberate pane open. Pressing a
+  // page source — a pane-sidebar row, an item row in the
+  // content area, or a pane's own header — and dragging it
+  // into the right half of the content region lights a drop
+  // zone there; releasing opens the dragged page in the
+  // right pane. Drag-created splits are two-up by
+  // construction: with two or more panes open, a drop
+  // replaces the rightmost pane's content instead of adding
+  // another, so a drag can never grow the pane count past
+  // two or raise the pane-limit notice. Dragging the right
+  // pane's header back onto the left pane collapses the pair
+  // to the single left page. A drag that never enters the
+  // zone is a no-op, and the ordinary click (swap, ledger
+  // 215) is untouched: a press that travels less than
+  // DRAG_SPLIT_THRESHOLD_PX never becomes a drag.
+  // -------------------------------------------------------------
+  const openDragSplit = (pane: PaneState) => {
+    if (!layout) return;
+    // One item, one pane: focus the existing pane instead.
+    if (pane.item_id) {
+      const existing = layout.panes.findIndex((p) => p.item_id === pane.item_id);
+      if (existing >= 0) {
+        if (existing !== layout.focused) persist({ ...layout, focused: existing });
+        return;
+      }
+    }
+    if (layout.panes.length === 1) {
+      persist({ panes: [layout.panes[0], pane], focused: 1 });
+      return;
+    }
+    // The two-up cap: the drop replaces the rightmost pane.
+    const right = layout.panes.length - 1;
+    const current = layout.panes[right];
+    if (
+      current.surface === pane.surface &&
+      current.arg === pane.arg &&
+      current.item_id === pane.item_id
+    ) {
+      if (layout.focused !== right) persist({ ...layout, focused: right });
+      return;
+    }
+    const nextPanes = [...layout.panes];
+    nextPanes[right] = pane;
+    persist({ panes: nextPanes, focused: right });
+  };
+
+  const beginDragSplit = (
+    pane: PaneState,
+    label: string,
+    kind: "page" | "header",
+    sourceIndex: number | undefined,
+    e: React.PointerEvent,
+  ) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    if (
+      (e.target as HTMLElement).closest(
+        "input, textarea, select, [contenteditable]",
+      )
+    ) {
+      return;
+    }
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let active = false;
+    const zoneAt = (x: number, y: number): "right" | "left" | null => {
+      const rect = panesRef.current?.getBoundingClientRect();
+      if (!rect || x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) {
+        return null;
+      }
+      return x >= rect.left + rect.width / 2 ? "right" : "left";
+    };
+    const onMove = (ev: PointerEvent) => {
+      if (!active) {
+        if (
+          Math.hypot(ev.clientX - startX, ev.clientY - startY) <
+          DRAG_SPLIT_THRESHOLD_PX
+        ) {
+          return;
+        }
+        active = true;
+        suppressOpenRef.current = true;
+      }
+      const zone = zoneAt(ev.clientX, ev.clientY);
+      setDragSplit({
+        label,
+        x: ev.clientX,
+        y: ev.clientY,
+        armed: zone === "right",
+        leftArmed: kind === "header" && zone === "left",
+      });
+    };
+    const finish = (drop: boolean, ev?: PointerEvent) => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      if (active && drop && ev) {
+        const zone = zoneAt(ev.clientX, ev.clientY);
+        if (zone === "right" && kind === "page") {
+          openDragSplit(pane);
+        } else if (
+          zone === "left" &&
+          kind === "header" &&
+          sourceIndex !== undefined &&
+          layout &&
+          layout.panes.length === 2 &&
+          sourceIndex === 1
+        ) {
+          // The right pane's header dragged back onto the
+          // left pane: collapse the pair to the left page.
+          closePane(1);
+        }
+      }
+      if (active) {
+        // The source's trailing click belongs to the drag,
+        // not to navigation; release the guard after it.
+        window.setTimeout(() => {
+          suppressOpenRef.current = false;
+        }, 0);
+      }
+      setDragSplit(null);
+    };
+    const onUp = (ev: PointerEvent) => finish(true, ev);
+    const onCancel = () => finish(false);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+  };
+
+  // Page sources (sidebar rows, content item rows) all drag
+  // as pages; only a pane's own header drags as a header.
+  const beginPageDrag = (
+    pane: PaneState,
+    label: string,
+    e: React.PointerEvent,
+  ) => beginDragSplit(pane, label, "page", undefined, e);
 
   // The keyboard contract: overlays first, then text entry, then
   // the focused surface, then shell-global bindings.
@@ -580,7 +738,7 @@ function Shell({ session, theme, chooseTheme, onSignOut }: ShellProps) {
   };
 
   return (
-    <div className="shell cmp-shell">
+    <div className={dragSplit ? "shell cmp-shell drag-splitting" : "shell cmp-shell"}>
 <div className="cmp-rail-column">
         <button
           type="button"
@@ -610,6 +768,7 @@ function Shell({ session, theme, chooseTheme, onSignOut }: ShellProps) {
           counts={counts}
           open={openFromNav}
           openContext={openContextMenu}
+          beginDrag={beginPageDrag}
           onCreate={() => setCreateOpen(true)}
         />
         <div className="cmp-shell-foot">
@@ -636,7 +795,7 @@ function Shell({ session, theme, chooseTheme, onSignOut }: ShellProps) {
           </button>
         </div>
       </aside>
-      <main className="panes">
+      <main className="panes" ref={panesRef}>
         {notice && (
           <div className="notice-bar" role="status">
             {notice}
@@ -652,6 +811,19 @@ function Shell({ session, theme, chooseTheme, onSignOut }: ShellProps) {
                 if (layout.focused !== i) persist({ ...layout, focused: i });
               }}
             >
+              <div
+                className="pane-drag-handle"
+                onPointerDown={(e) => {
+                  if (
+                    (e.target as HTMLElement).closest(
+                      "button, input, select, textarea, a",
+                    )
+                  ) {
+                    return;
+                  }
+                  beginDragSplit(pane, paneTitle(pane), "header", i, e);
+                }}
+              >
               <TopBar
                 title={paneTitle(pane)}
                 actions={
@@ -670,16 +842,37 @@ function Shell({ session, theme, chooseTheme, onSignOut }: ShellProps) {
                   ) : undefined
                 }
               />
+              </div>
               <PaneBody
                 session={session}
                 pane={pane}
                 active={i === layout.focused}
                 openSurface={openSurface}
+                beginDrag={beginPageDrag}
                 onInboxChanged={refreshCounts}
               />
             </section>
           ))}
         </div>
+        {dragSplit?.armed && (
+          <div className="drag-split-zone" aria-hidden="true">
+            <span className="drag-split-zone-label">Open here — side by side</span>
+          </div>
+        )}
+        {dragSplit?.leftArmed && (
+          <div className="drag-split-zone drag-split-zone-left" aria-hidden="true">
+            <span className="drag-split-zone-label">Release to close this pane</span>
+          </div>
+        )}
+        {dragSplit && (
+          <div
+            className="drag-split-ghost"
+            style={{ left: dragSplit.x, top: dragSplit.y }}
+            aria-hidden="true"
+          >
+            {dragSplit.label}
+          </div>
+        )}
       </main>
       {overlay === "commands" && (
         <CommandMenu
@@ -1007,6 +1200,7 @@ function SurfacePane({
   counts,
   open,
   openContext,
+  beginDrag,
   onCreate,
 }: {
   session: Session;
@@ -1015,6 +1209,7 @@ function SurfacePane({
   counts: Record<string, number>;
   open: (p: PaneState, e?: React.MouseEvent) => void;
   openContext: (p: PaneState, e: React.MouseEvent) => void;
+  beginDrag: (p: PaneState, label: string, e: React.PointerEvent) => void;
   onCreate: () => void;
 }) {
   const [groups, setGroups] = useState<SidebarGroup[] | null>(null);
@@ -1075,6 +1270,7 @@ function SurfacePane({
         activeId={activeId}
         onSelect={(id, e) => open({ surface, arg: id }, e)}
         onContextMenuItem={(id, e) => openContext({ surface, arg: id }, e)}
+        onDragStartItem={(id, label, e) => beginDrag({ surface, arg: id }, label, e)}
       />
     </>
   );
@@ -1099,12 +1295,14 @@ function PaneBody({
   pane,
   active,
   openSurface,
+  beginDrag,
   onInboxChanged,
 }: {
   session: Session;
   pane: PaneState;
   active: boolean;
   openSurface: (p: PaneState) => void;
+  beginDrag?: (p: PaneState, label: string, e: React.PointerEvent) => void;
   onInboxChanged: () => void;
 }) {
   if (pane.item_id) {
@@ -1124,6 +1322,7 @@ function PaneBody({
           initialView={pane.arg === "signal" ? "signal" : "default"}
           active={active}
           openSurface={openSurface}
+          beginDrag={beginDrag}
           onChanged={onInboxChanged}
         />
       );
@@ -1148,7 +1347,7 @@ function PaneBody({
     case "export":
       return <ExportPane session={session} />;
     case "search":
-      return <SearchPane session={session} openSurface={openSurface} />;
+      return <SearchPane session={session} openSurface={openSurface} beginDrag={beginDrag} />;
     default:
       return (
         <div className="surface">
@@ -1167,12 +1366,14 @@ function InboxPane({
   initialView,
   active,
   openSurface,
+  beginDrag,
   onChanged,
 }: {
   session: Session;
   initialView: string;
   active: boolean;
   openSurface: (p: PaneState) => void;
+  beginDrag?: (p: PaneState, label: string, e: React.PointerEvent) => void;
   onChanged: () => void;
 }) {
   const [view, setView] = useState(initialView);
@@ -1252,7 +1453,19 @@ function InboxPane({
             className={i === selected ? "entry selected" : "entry"}
             onClick={() => setSelected(i)}
           >
-            <div className="entry-main">
+            <div
+              className="entry-main"
+              onPointerDown={
+                beginDrag
+                  ? (e) =>
+                      beginDrag(
+                        { surface: "item", item_id: entry.target_item_id },
+                        entry.target_title ?? "(untitled)",
+                        e,
+                      )
+                  : undefined
+              }
+            >
               <span className={entry.seen === "Unseen" ? "unseen" : undefined}>
                 {entry.target_title ?? "(untitled)"}
               </span>
@@ -1938,9 +2151,11 @@ function TasksPane({
 function SearchPane({
   session,
   openSurface,
+  beginDrag,
 }: {
   session: Session;
   openSurface: (p: PaneState) => void;
+  beginDrag?: (p: PaneState, label: string, e: React.PointerEvent) => void;
 }) {
   const [text, setText] = useState("");
   const [results, setResults] = useState<
@@ -1973,7 +2188,14 @@ function SearchPane({
       <ul className="entries">
         {results.map((r) => (
           <li key={r.item_id} className="entry">
-            <div className="entry-main">
+            <div
+              className="entry-main"
+              onPointerDown={
+                beginDrag
+                  ? (e) => beginDrag({ surface: "item", item_id: r.item_id }, r.title, e)
+                  : undefined
+              }
+            >
               <span>{r.title}</span>
               <span className="muted">
                 {r.item_type}

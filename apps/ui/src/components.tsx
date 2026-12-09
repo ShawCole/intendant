@@ -699,11 +699,15 @@ export function SidebarGroups({
   activeId,
   onSelect,
   onContextMenuItem,
+  onDragStartItem,
 }: {
   groups: SidebarGroup[];
   activeId?: string;
   onSelect?: (id: string, e: React.MouseEvent) => void;
   onContextMenuItem?: (id: string, e: React.MouseEvent) => void;
+  /** Drag-to-split source (Stage 1.2): a press on a row may
+      become a drag; the shell decides what the drag means. */
+  onDragStartItem?: (id: string, label: string, e: React.PointerEvent) => void;
 }) {
   return (
     <>
@@ -720,6 +724,11 @@ export function SidebarGroups({
                 className={`cmp-side-row${item.id === activeId ? " cmp-side-active" : ""}`}
                 aria-current={item.id === activeId ? "page" : undefined}
                 onClick={(e) => onSelect?.(item.id, e)}
+                onPointerDown={
+                  onDragStartItem
+                    ? (e) => onDragStartItem(item.id, item.label, e)
+                    : undefined
+                }
                 onContextMenu={
                   onContextMenuItem ? (e) => onContextMenuItem(item.id, e) : undefined
                 }

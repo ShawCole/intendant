@@ -1987,3 +1987,54 @@ code lands, not retrospectively.
      object values as record names). Verified live against
      a company–contact–opportunity chain created through
      the API on the shipped build.
+224. **Stage 1.2: drag-to-split — the primary deliberate
+     pane open (Shaw's approval, 2026-12-08).** Beside the
+     swap default (entry 215), a member now opens a second
+     page by dragging one toward the right half of the
+     screen — the visible, physical gesture Shaw approved
+     over the invisible modifier paths. The interaction, as
+     built: (a) sources are the pane-sidebar rows, the
+     content-area item rows that open an item page (inbox
+     entries, search results), and each pane's own header
+     (its title bar, excluding the header's buttons and
+     fields). Rows that open an in-surface panel rather
+     than a page — the CRM record rows — are not sources:
+     they name no pane. (b) A press becomes a drag only
+     after travelling 8px; below that it stays a click or
+     a text selection. While a drag is live, a ghost chip
+     follows the pointer with the page's name, and
+     entering the right half of the content region lights
+     a drop zone over that half — the zone is the
+     commitment signal; releasing anywhere else cancels
+     with no navigation change. Text selection is
+     suspended only while a drag is live. (c) A drop opens
+     the dragged page at the right: from one pane it
+     becomes the second; with two or more panes open it
+     replaces the rightmost pane's content. Drag-created
+     splits are two-up by construction — a drag never
+     grows the count past the split and never raises the
+     pane-limit notice; the deliberate paths of entry 215
+     keep their own behaviour and limit. An item already
+     open is focused, per the standing one-item-one-pane
+     rule. (d) Collapse: closing the right pane as before,
+     or dragging its header back onto the left pane, which
+     closes it and returns to the single left page.
+     (e) Touch follows the same pointer events: rows keep
+     vertical scrolling (a scroll cancels the drag through
+     pointercancel, without a drop) while horizontal
+     movement drags; the header is a pure handle. The
+     context menu's "Open in new pane" remains the
+     non-drag equivalent, and the keyboard paths are
+     unchanged. One supporting repair: Stage 2's stylesheet
+     replacement had dropped the legacy rules the shell's
+     JSX still uses for the content region, leaving panes
+     stacked in a content-width column; the pane geometry
+     (content region, pane row, pane columns, notice bar)
+     is restored here in token terms, because the drop
+     zone's right half and the two-up split both depend on
+     it. Card 1's behaviour text and acceptance criteria
+     now name drag-to-split as the primary deliberate open;
+     its fidelity grade is unchanged (B light / B dark,
+     entry 216) — the ghost and drop zone are transient
+     interaction chrome with no reference crop, verified
+     by live drag simulation instead.
