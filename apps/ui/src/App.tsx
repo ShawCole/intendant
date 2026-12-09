@@ -1550,10 +1550,37 @@ function dbRecords(
       const cell = row.values[f.id];
       let v: unknown = cell ? cell.value : null;
       if (relFields.has(f.id)) {
-        const ids =
-          row.relations?.[f.id] ??
-          (Array.isArray(v) ? (v as string[]) : []);
-        v = ids.map((id) => ({ id, name: names.get(id) ?? id }));
+        // Two sources, one result: the cell itself carries
+        // the linked ids; the row's relations map (the
+        // server's bidirectional view) carries ids with
+        // labels. Prefer the cell's ids, resolve names from
+        // the caller's name map and the relations map.
+        const relNames = new Map<string, string>();
+        for (const entry of row.relations?.[f.id] ?? []) {
+          if (typeof entry === "string") {
+            relNames.set(entry, names.get(entry) ?? entry);
+          } else if (entry && typeof entry === "object") {
+            const variant = Object.values(
+              entry as Record<string, unknown>,
+            )[0] as { label?: string; target_id?: string } | undefined;
+            if (variant?.target_id) {
+              relNames.set(
+                variant.target_id,
+                variant.label ?? names.get(variant.target_id) ?? variant.target_id,
+              );
+            }
+          }
+        }
+        const cellIds = Array.isArray(v)
+          ? (v as unknown[]).filter(
+              (x): x is string => typeof x === "string",
+            )
+          : [];
+        const ids = cellIds.length > 0 ? cellIds : [...relNames.keys()];
+        v = ids.map((id) => ({
+          id,
+          name: relNames.get(id) ?? names.get(id) ?? id,
+        }));
       } else if (f.name === "domain" && typeof v === "string" && v) {
         v = { domain: v };
       } else if (f.type === "Currency" && v && typeof v === "object") {

@@ -1975,3 +1975,15 @@ code lands, not retrospectively.
      normalises on read. The create path now sends that
      shape; verified live by creating an opportunity row
      and reading its stored cell back.
+223. **Stage 2 live-verification correction: relation
+     resolution from database views.** The row relations
+     map is not an array of bare ids: each entry is a
+     variant object carrying the linked record's label and
+     target id, while the relation cell itself carries the
+     bare ids. The Stage 2 adapter now prefers the cell's
+     ids and resolves names from both the relations map's
+     labels and the caller's name map (previously it read
+     the relations map as ids, which would have rendered
+     object values as record names). Verified live against
+     a company–contact–opportunity chain created through
+     the API on the shipped build.

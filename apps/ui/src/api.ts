@@ -792,7 +792,10 @@ export interface DatabaseRowView {
   id: string;
   label: string;
   values: Record<string, { type: string; value: unknown } | null>;
-  relations?: Record<string, string[]>;
+  /** The server's bidirectional relation view: per relation
+      field, entries naming the linked records (a variant
+      object carrying label + target_id, or a bare id). */
+  relations?: Record<string, unknown[]>;
 }
 
 export interface DatabaseView {
