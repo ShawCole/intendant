@@ -2069,3 +2069,21 @@ code lands, not retrospectively.
      replacement (signin, overlay/menu, thread-read,
      theme picker, keymap) belong to surfaces outside
      this pass.
+226. **Declared color-scheme per theme (Shaw's report,
+     2026-12-09).** Shaw, viewing the harness on his
+     phone (device in dark mode), saw the light panels
+     render dark; on desktop the same page was correct.
+     Reproduced by emulation: at mobile width under both
+     colour schemes the light panel computes to its light
+     values — the page was not flipping; the phone's
+     browser layer was darkening undeclared content.
+     The token layer declared no color-scheme anywhere,
+     which is the signal browsers use to decide a page
+     handles its own themes. tokens.css now declares
+     color-scheme: light under [data-theme="light"] and
+     color-scheme: dark under [data-theme="dark"], which
+     is also what themes native scrollbars and form
+     controls per panel. The declaration covers the
+     product shell as well as the harness, since both
+     resolve tokens through the same [data-theme]
+     subtrees. Device-side confirmation is Shaw's reload.

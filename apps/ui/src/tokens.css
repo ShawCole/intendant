@@ -22,6 +22,7 @@
    (--color-surface-base for color/surface-base). */
 
 [data-theme="light"] {
+  color-scheme: light;
   /* Colour roles — light.
      surface-base: content ground, sampled from the reference
      content areas (#fcfcfc in both capture sets).
@@ -77,6 +78,7 @@
 }
 
 [data-theme="dark"] {
+  color-scheme: dark;
   /* Colour roles — dark.
      surface-base #171717 (content ground in both capture
      sets); surface-raised #191919 (sidebar captures);
