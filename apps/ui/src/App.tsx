@@ -3092,12 +3092,13 @@ function CrmPane({
             value: { type: "Relation", value: [String(v)] },
           });
         } else if (f.type === "Currency") {
+          // The wire shape is the registry's own: micros + code.
           const o = v as { micros?: number; code?: string };
           typed.push({
             field_id: f.id,
             value: {
               type: "Currency",
-              value: { amount: o.micros ?? 0, currency: o.code ?? "USD" },
+              value: { micros: o.micros ?? 0, code: o.code ?? "USD" },
             },
           });
         } else {

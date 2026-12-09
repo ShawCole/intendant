@@ -1966,3 +1966,12 @@ code lands, not retrospectively.
      only; the live table omits it. (h) The live record
      panel's tab set is Timeline and Notes; per-record
      Tasks and Files tabs await their data wiring.
+222. **Stage 2 live-verification correction: the Currency
+     wire shape.** End-to-end verification of the shipped
+     Stage 2 build found the opportunity create path
+     sending Currency as {amount, currency}, which the
+     server rejects ("invalid cell value"). The wire shape
+     is {micros, code} — the same shape the adapter already
+     normalises on read. The create path now sends that
+     shape; verified live by creating an opportunity row
+     and reading its stored cell back.
