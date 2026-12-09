@@ -36,18 +36,40 @@ import {
   SHELL_BINDINGS,
 } from "./keymap";
 import {
+  AggregateFooter,
   CreateAffordance,
   CreateMenuModal,
+  CreateRecordPanel,
+  DataTable,
+  EmptyStateFull,
+  FieldGroupSection,
+  FieldRow,
   Icon,
   IconRail,
+  InlineEmptyText,
+  KanbanBoard,
   PrimaryButton,
+  RecordHeader,
+  RecordIconCluster,
+  RecordPageLayout,
+  RecordSidePanel,
+  RelationSection,
+  SecondaryButton,
+  SelectField,
   SidebarGroups,
+  TextInput,
   TopBar,
+  ViewBar,
   WorkspaceSwitcher,
+  applyView,
   type CreateType,
+  type FieldDef,
+  type FieldTypeName,
   type IconName,
   type RailItem,
+  type RecordData,
   type SidebarGroup,
+  type ViewState,
 } from "./components";
 
 const DEVICE_CLASS = "desktop";
@@ -879,26 +901,43 @@ async function surfacePaneGroups(
         ];
       }
       case "crm": {
+        // Card 36's groups, composed here as the shell composes
+        // the pane's parts: Records, Sales, Pipelines, and the
+        // footer actions as the closing group.
+        const dbs = await api.databases(session);
+        const hasCrm = dbs.databases.some((d) => d.name === "Companies");
+        if (!hasCrm) {
+          return [
+            {
+              title: "Records",
+              items: [],
+              emptyText: "CRM is not set up yet",
+            },
+          ];
+        }
         const [companies, contacts, queue] = await Promise.all([
           api.crmCompanies(session),
           api.crmContacts(session),
           api.crmEnrichmentQueue(session),
         ]);
+        const pipelines = loadPipelines();
         return [
           {
-            title: "Objects",
+            title: "Records",
             items: [
               {
                 id: "companies",
                 label: "Companies",
                 icon: "building" as IconName,
                 badge: companies.companies.length,
+                badgeTone: "count" as const,
               },
               {
-                id: "contacts",
-                label: "Contacts",
+                id: "people",
+                label: "People",
                 icon: "user" as IconName,
                 badge: contacts.contacts.length,
+                badgeTone: "count" as const,
               },
               {
                 id: "enrichment",
@@ -906,6 +945,33 @@ async function surfacePaneGroups(
                 icon: "spark" as IconName,
                 badge: queue.offers.length,
               },
+            ],
+          },
+          {
+            title: "Sales",
+            items: [
+              { id: "tasks", label: "Tasks", icon: "tasks" as IconName },
+              { id: "email", label: "Email", icon: "mail" as IconName },
+              { id: "notes", label: "Notes", icon: "document" as IconName },
+              { id: "calls", label: "Calls", icon: "phone" as IconName },
+            ],
+          },
+          {
+            title: "Pipelines",
+            items: [
+              ...pipelines.map((p) => ({
+                id: `pipeline:${p.id}`,
+                label: p.name,
+                icon: "card" as IconName,
+              })),
+              { id: "new-pipeline", label: "New pipeline", icon: "plus" as IconName },
+            ],
+          },
+          {
+            items: [
+              { id: "import", label: "Import", icon: "import" as IconName },
+              { id: "export", label: "Export", icon: "export" as IconName },
+              { id: "crm-settings", label: "CRM settings", icon: "sliders" as IconName },
             ],
           },
         ];
@@ -1076,7 +1142,7 @@ function PaneBody({
     case "calendar":
       return <CalendarPane session={session} />;
     case "crm":
-      return <CrmPane session={session} initialSection={pane.arg} />;
+      return <CrmPane session={session} initialSection={pane.arg} openSurface={openSurface} />;
     case "imports":
       return <ImportsPane session={session} />;
     case "export":
@@ -1417,6 +1483,109 @@ function DocumentsPane({
 }
 
 
+
+/* ------------------------------------------- Stage 2 adapters
+   The database engine's views are the metadata registry the
+   Stage 2 components consume: field definitions carrying the
+   registry's type names, rows whose cells are typed values.
+   These adapters translate the wire shape into the component
+   library's FieldDef / RecordData model. Wire value types:
+   Text, TextArray, Phone, Select (values arrive typed
+   "Choice"), Relation, Currency, DateTime, Number, Boolean. */
+
+const SERVER_TYPE_MAP: Record<string, FieldTypeName> = {
+  Text: "Text",
+  TextArray: "Array",
+  Phone: "Phones",
+  Select: "Select",
+  Relation: "Relation",
+  Currency: "Currency",
+  DateTime: "DateTime",
+  Date: "Date",
+  Number: "Number",
+  Boolean: "Boolean",
+  RichText: "RichText",
+  Actor: "Actor",
+  Json: "Json",
+  UniqueId: "UniqueId",
+};
+
+function dbFieldDefs(view: DatabaseView): FieldDef[] {
+  return view.fields
+    .filter((f) => !f.system)
+    .map((f) => {
+      let type: FieldTypeName = SERVER_TYPE_MAP[f.type] ?? "Text";
+      // The contacts object's emails field is a text array on
+      // the wire; its rendered form is the Emails type's.
+      if (f.name === "emails") type = "Emails";
+      // A domain is the Links type's domain kind, however the
+      // wire stores it.
+      const isDomain = f.name === "domain";
+      return {
+        id: f.id,
+        label: f.label,
+        type: isDomain ? ("Links" as FieldTypeName) : type,
+        linkKind: isDomain ? ("domain" as const) : undefined,
+        options: (f.options ?? [])
+          .filter((o) => o.active !== false)
+          .map((o, j) => ({
+            value: o.value,
+            label: o.label,
+            stage: ((j % 5) + 1) as 1 | 2 | 3 | 4 | 5,
+          })),
+      };
+    });
+}
+
+function dbRecords(
+  view: DatabaseView,
+  names: Map<string, string>,
+): RecordData[] {
+  const relFields = new Set(
+    view.fields.filter((f) => f.type === "Relation").map((f) => f.id),
+  );
+  return view.rows.map((row) => {
+    const values: Record<string, unknown> = {};
+    for (const f of view.fields) {
+      const cell = row.values[f.id];
+      let v: unknown = cell ? cell.value : null;
+      if (relFields.has(f.id)) {
+        const ids =
+          row.relations?.[f.id] ??
+          (Array.isArray(v) ? (v as string[]) : []);
+        v = ids.map((id) => ({ id, name: names.get(id) ?? id }));
+      } else if (f.name === "domain" && typeof v === "string" && v) {
+        v = { domain: v };
+      } else if (f.type === "Currency" && v && typeof v === "object") {
+        // The registry's Currency domain: amount in micros plus
+        // an ISO code — normalised to the renderer's shape.
+        const o = v as {
+          micros?: number;
+          amount?: number;
+          code?: string;
+          currency?: string;
+        };
+        v = {
+          micros: o.micros ?? o.amount ?? 0,
+          code: o.code ?? o.currency ?? "USD",
+        };
+      }
+      values[f.id] = v ?? null;
+    }
+    return { id: row.id, values };
+  });
+}
+
+function fieldIdByName(view: DatabaseView, name: string): string | null {
+  return view.fields.find((f) => f.name === name)?.id ?? null;
+}
+
+const EMPTY_VIEW_STATE: ViewState = {
+  filters: [],
+  sort: null,
+  hiddenFieldIds: [],
+};
+
 function DatabasesPane({
   session,
   initialDatabaseId,
@@ -1429,6 +1598,9 @@ function DatabasesPane({
   const [name, setName] = useState("");
   const [rowLabel, setRowLabel] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [view, setView] = useState<ViewState>(EMPTY_VIEW_STATE);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
 
   const load = useCallback(
     async (id: string) => {
@@ -1478,66 +1650,95 @@ function DatabasesPane({
     }
   };
 
-  const columns = (data?.fields ?? []).filter((f) => !f.system);
+  const fields = data ? dbFieldDefs(data) : [];
+  const names = new Map((data?.rows ?? []).map((r) => [r.id, r.label]));
+  const records = data ? dbRecords(data, names) : [];
+  const visible = applyView(records, fields, view);
+  const shownFields = fields.filter((f) => !view.hiddenFieldIds.includes(f.id));
+  const titleFieldId = data?.database.label_field_id ?? fields[0]?.id ?? "";
+
   return (
     <div className="surface">
       <h2>Databases</h2>
       {error && <p className="error">{error}</p>}
+      {notice && <p className="muted">{notice}</p>}
       {!data && (
         <div className="row">
-          <input
+          <TextInput
             value={name}
-            onChange={(e) => setName(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") void create();
-            }}
+            onChange={setName}
             placeholder="New database name"
+            onEnter={() => void create()}
           />
-          <button className="nav" onClick={() => void create()}>
-            Create database
-          </button>
+          <PrimaryButton onClick={() => void create()}>Create database</PrimaryButton>
         </div>
       )}
       {data && (
         <>
           <h3>{data.database.name}</h3>
-          <table>
-            <thead>
-              <tr>
-                {columns.map((f) => (
-                  <th key={f.id}>{f.label}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {data.rows.map((row) => (
-                <tr key={row.id}>
-                  {columns.map((f) => {
-                    const cell = row.values[f.id];
-                    return <td key={f.id}>{cell ? String(cell.value ?? "") : ""}</td>;
-                  })}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <div className="row">
-            <input
-              value={rowLabel}
-              onChange={(e) => setRowLabel(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") void addRow();
-              }}
-              placeholder="New row label"
+          <div className="stage2-frame">
+            <ViewBar
+              viewName="All records"
+              count={visible.length}
+              fields={fields}
+              view={view}
+              onViewChange={setView}
             />
-            <button className="nav" onClick={() => void addRow()}>
-              Add row
-            </button>
+            <DataTable
+              fields={shownFields}
+              records={visible}
+              titleFieldId={titleFieldId}
+              sort={view.sort}
+              onSortChange={(s) => setView((v) => ({ ...v, sort: s }))}
+              selectedIds={selected}
+              onSelectionChange={setSelected}
+              onAddColumn={() =>
+                setNotice(
+                  "Adding a field lands with the data-model surfaces (Stage 5); this database's fields are fixed at creation today.",
+                )
+              }
+            />
+            <AggregateFooter fields={shownFields} records={visible} />
+          </div>
+          <div className="row">
+            <TextInput
+              value={rowLabel}
+              onChange={setRowLabel}
+              placeholder="New row label"
+              onEnter={() => void addRow()}
+            />
+            <PrimaryButton onClick={() => void addRow()}>Add row</PrimaryButton>
           </div>
         </>
       )}
     </div>
   );
 }
+
+const TASK_STATUS_FIELD: FieldDef = {
+  id: "status",
+  label: "Status",
+  type: "Select",
+  options: [
+    { value: "Not Started", label: "Not Started", stage: 2 },
+    { value: "In Progress", label: "In Progress", stage: 3 },
+    { value: "In Review", label: "In Review", stage: 4 },
+    { value: "Completed", label: "Completed", stage: 5 },
+    { value: "Canceled", label: "Canceled", stage: 1 },
+  ],
+};
+
+const TASK_PRIORITY_FIELD: FieldDef = {
+  id: "priority",
+  label: "Priority",
+  type: "Select",
+  options: [
+    { value: "Low", label: "Low", stage: 2 },
+    { value: "Medium", label: "Medium", stage: 3 },
+    { value: "High", label: "High", stage: 1 },
+    { value: "Urgent", label: "Urgent", stage: 1 },
+  ],
+};
 
 function TasksPane({
   session,
@@ -1639,7 +1840,38 @@ function TasksPane({
         </button>
       </div>
       {projectName && <p className="muted">Showing tasks in {projectName}.</p>}
-      {visibleGroups.map((g) => (
+      {form === "board" ? (
+        <div className="stage2-frame">
+          <KanbanBoard
+            groupField={TASK_STATUS_FIELD}
+            records={visibleGroups.flatMap((g) =>
+              g.tasks.map((t) => ({
+                id: t.id,
+                values: {
+                  title: t.title,
+                  status: t.status,
+                  priority: t.priority,
+                },
+              })),
+            )}
+            cardFields={[TASK_PRIORITY_FIELD]}
+            titleFieldId="title"
+            onMove={(rec, to) => {
+              void (async () => {
+                try {
+                  await api.setTaskStatus(session, rec.id, to);
+                  await load();
+                } catch (e) {
+                  setError(
+                    e instanceof Error ? e.message : "status change failed",
+                  );
+                }
+              })();
+            }}
+          />
+        </div>
+      ) : (
+        visibleGroups.map((g) => (
         <div key={g.label}>
           {form !== "list" && <h3>{g.label}</h3>}
           <ul className="entries">
@@ -1659,7 +1891,8 @@ function TasksPane({
             ))}
           </ul>
         </div>
-      ))}
+        ))
+      )}
       <h3>Projects</h3>
       <ul className="entries">
         {projects.map((proj) => (
@@ -2481,42 +2714,121 @@ function recordText(record: CrmRecordView, keys: string[]): string {
   return "";
 }
 
+
+/* The CRM surface (Stage 2 wiring): the Companies, Contacts
+   and Opportunities objects are databases in the registry, so
+   every Stage 2 surface here — tables, board, record page,
+   create panels — is generated from their field definitions
+   by the same components the harness grades. Before the CRM
+   objects exist the surface shows its gated state (card 37):
+   the CRM is unavailable until setup creates the objects. */
+
+interface CrmObjects {
+  companies: DatabaseView;
+  contacts: DatabaseView;
+  opportunities: DatabaseView;
+}
+
+interface PipelineRef {
+  id: string;
+  name: string;
+  stages: string[];
+}
+
+const PIPELINES_KEY = "intendant.pipelines";
+
+function loadPipelines(): PipelineRef[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(PIPELINES_KEY) ?? "[]");
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
 function CrmPane({
   session,
   initialSection,
+  openSurface,
 }: {
   session: Session;
   initialSection?: string;
+  openSurface: (p: PaneState) => void;
 }) {
-  const [companies, setCompanies] = useState<CrmRecordView[]>([]);
-  const [contacts, setContacts] = useState<CrmRecordView[]>([]);
+  const [objects, setObjects] = useState<CrmObjects | null>(null);
+  const [gated, setGated] = useState(false);
   const [offers, setOffers] = useState<EnrichmentOfferView[]>([]);
-  const [board, setBoard] = useState<{ stage: { id: string; label: string }; records: CrmRecordView[] }[]>([]);
-  const [timeline, setTimeline] = useState<{ target_kind: string; source: string; at: number }[]>([]);
-  const [companyName, setCompanyName] = useState("");
-  const [companyDomain, setCompanyDomain] = useState("");
-  const [contactName, setContactName] = useState("");
-  const [contactEmail, setContactEmail] = useState("");
-  const [pipelineId, setPipelineId] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [createKind, setCreateKind] = useState<
+    "company" | "contact" | "opportunity" | null
+  >(null);
+  const [createError, setCreateError] = useState<string | null>(null);
+  const [timeline, setTimeline] = useState<
+    { target_kind: string; source: string; at: number }[]
+  >([]);
+  const [companyView, setCompanyView] = useState<ViewState>(EMPTY_VIEW_STATE);
+  const [oppView, setOppView] = useState<ViewState>(EMPTY_VIEW_STATE);
+  const [boardMode, setBoardMode] = useState(false);
+  const [pipelines, setPipelines] = useState<PipelineRef[]>(loadPipelines);
+  const [pipelineName, setPipelineName] = useState("");
+  const [pipelineStages, setPipelineStages] = useState("New, Qualified, Won");
+  const [pipelineFilter, setPipelineFilter] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const [c, k, q] = await Promise.all([
-        api.crmCompanies(session),
-        api.crmContacts(session),
+      const list = await api.databases(session);
+      const byName = (n: string) => list.databases.find((d) => d.name === n);
+      const c = byName("Companies");
+      const k = byName("Contacts");
+      const o = byName("Opportunities");
+      if (!c || !k || !o) {
+        setGated(true);
+        setObjects(null);
+        return;
+      }
+      const [cv, kv, ov, q] = await Promise.all([
+        api.getDatabase(session, c.id),
+        api.getDatabase(session, k.id),
+        api.getDatabase(session, o.id),
         api.crmEnrichmentQueue(session),
       ]);
-      setCompanies(c.companies);
-      setContacts(k.contacts);
+      setObjects({ companies: cv, contacts: kv, opportunities: ov });
       setOffers(q.offers);
+      setGated(false);
+      setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : "failed");
     }
   }, [session]);
   useEffect(() => {
-    load();
+    void load();
   }, [load]);
+
+  // The pane beside the rail steers this surface (Stage 1.1):
+  // Sales rows that belong to other surfaces navigate there;
+  // the rest scroll their section into view.
+  useEffect(() => {
+    if (!initialSection) return;
+    if (initialSection === "tasks") openSurface({ surface: "tasks" });
+    else if (initialSection === "email") openSurface({ surface: "mail" });
+    else if (initialSection === "notes") openSurface({ surface: "documents" });
+    else if (initialSection === "calls") openSurface({ surface: "calendar" });
+    else if (initialSection === "import") openSurface({ surface: "imports" });
+    else if (initialSection === "export") openSurface({ surface: "export" });
+    else if (initialSection === "new-pipeline") {
+      document.getElementById("crm-pipelines")?.scrollIntoView();
+    } else if (initialSection.startsWith("pipeline:")) {
+      const ref = pipelines.find(
+        (p) => `pipeline:${p.id}` === initialSection,
+      );
+      if (ref) setPipelineFilter(ref.name);
+      document.getElementById("crm-opportunities")?.scrollIntoView();
+    } else {
+      document.getElementById(`crm-${initialSection}`)?.scrollIntoView();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialSection, objects]);
 
   const act = async (fn: () => Promise<unknown>) => {
     try {
@@ -2527,146 +2839,629 @@ function CrmPane({
     }
   };
 
-  // The pane beside the rail names a section (Stage 1.1);
-  // scroll it into view when the surface opens on it.
+  const setup = async () => {
+    try {
+      await api.crmSetup(session);
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "setup failed");
+    }
+  };
+
+  /* ---------------- derived data (metadata-driven) -------- */
+
+  const names = new Map<string, string>();
+  if (objects) {
+    for (const view of [objects.companies, objects.contacts, objects.opportunities]) {
+      for (const row of view.rows) names.set(row.id, row.label);
+    }
+  }
+
+  const companyFieldsAll = objects ? dbFieldDefs(objects.companies) : [];
+  const companyFields = companyFieldsAll.filter((f) => f.type !== "Relation");
+  const companyRecords = objects ? dbRecords(objects.companies, names) : [];
+  const visibleCompanies = applyView(companyRecords, companyFieldsAll, companyView);
+  const shownCompanyFields = companyFields.filter(
+    (f) => !companyView.hiddenFieldIds.includes(f.id),
+  );
+  const companyTitleId = objects?.companies.database.label_field_id ?? "";
+
+  const peopleFieldsAll = objects ? dbFieldDefs(objects.contacts) : [];
+  const peopleFields = peopleFieldsAll.filter((f) => f.type !== "Relation");
+  const peopleRecords = objects ? dbRecords(objects.contacts, names) : [];
+  const peopleTitleId = objects?.contacts.database.label_field_id ?? "";
+
+  const oppFieldsAll = objects ? dbFieldDefs(objects.opportunities) : [];
+  const oppRecordsRaw = objects ? dbRecords(objects.opportunities, names) : [];
+  const oppStageId = objects ? fieldIdByName(objects.opportunities, "stage") : null;
+  const oppPipelineId = objects
+    ? fieldIdByName(objects.opportunities, "pipeline")
+    : null;
+  const oppStageValues = [
+    ...new Set(
+      oppRecordsRaw
+        .map((r) => (oppStageId ? String(r.values[oppStageId] ?? "") : ""))
+        .filter(Boolean),
+    ),
+  ];
+  const oppFields = oppFieldsAll.map((f) =>
+    oppStageId && f.id === oppStageId
+      ? {
+          ...f,
+          type: "Select" as FieldTypeName,
+          options: oppStageValues.map((v, i) => ({
+            value: v,
+            label: v,
+            stage: ((i % 5) + 1) as 1 | 2 | 3 | 4 | 5,
+          })),
+        }
+      : f,
+  );
+  const oppTitleId = objects?.opportunities.database.label_field_id ?? "";
+  const oppRecords = pipelineFilter
+    ? oppRecordsRaw.filter(
+        (r) =>
+          oppPipelineId &&
+          String(r.values[oppPipelineId] ?? "") === pipelineFilter,
+      )
+    : oppRecordsRaw;
+  const visibleOpps = applyView(oppRecords, oppFields, oppView);
+  const shownOppFields = oppFields.filter(
+    (f) => !oppView.hiddenFieldIds.includes(f.id),
+  );
+
+  const stageField = companyFieldsAll.find(
+    (f) => objects && f.id === fieldIdByName(objects.companies, "stage"),
+  );
+
+  /* ---------------- record panel (cards 23–29) ------------ */
+
+  const openRecord = openId
+    ? (companyRecords.find((r) => r.id === openId) ?? null)
+    : null;
+  const openIndex = openRecord
+    ? visibleCompanies.findIndex((r) => r.id === openRecord.id)
+    : -1;
+
   useEffect(() => {
-    if (!initialSection) return;
-    document.getElementById(`crm-${initialSection}`)?.scrollIntoView();
-  }, [initialSection, companies, contacts, offers]);
+    if (!openId) {
+      setTimeline([]);
+      return;
+    }
+    let live = true;
+    (async () => {
+      try {
+        const result = await api.crmTimeline(session, openId);
+        if (live) setTimeline(result.timeline);
+      } catch {
+        if (live) setTimeline([]);
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [session, openId]);
+
+  const openCompany = (r: RecordData) => setOpenId(r.id);
+
+  const linkedPeople = (company: RecordData) => {
+    if (!objects) return [];
+    const companyRelId = fieldIdByName(objects.contacts, "company");
+    const contactsRelId = fieldIdByName(objects.companies, "contacts");
+    const fromContacts = peopleRecords
+      .filter(
+        (p) =>
+          companyRelId &&
+          Array.isArray(p.values[companyRelId]) &&
+          (p.values[companyRelId] as { id: string }[]).some(
+            (x) => x.id === company.id,
+          ),
+      )
+      .map((p) => ({ id: p.id, name: String(p.values[peopleTitleId] ?? p.id) }));
+    const fromCompany =
+      contactsRelId && Array.isArray(company.values[contactsRelId])
+        ? (company.values[contactsRelId] as { id: string; name: string }[])
+        : [];
+    const seen = new Set<string>();
+    return [...fromCompany, ...fromContacts].filter((x) =>
+      seen.has(x.id) ? false : (seen.add(x.id), true),
+    );
+  };
+
+  const linkedOpps = (company: RecordData) => {
+    if (!objects) return [];
+    const oppCompanyId = fieldIdByName(objects.opportunities, "company");
+    return oppRecordsRaw
+      .filter(
+        (o) =>
+          oppCompanyId &&
+          Array.isArray(o.values[oppCompanyId]) &&
+          (o.values[oppCompanyId] as { id: string }[]).some(
+            (x) => x.id === company.id,
+          ),
+      )
+      .map((o) => ({ id: o.id, name: String(o.values[oppTitleId] ?? o.id) }));
+  };
+
+  /* ---------------- creation (card 35) -------------------- */
+
+  const createFieldsFor = (kind: "company" | "contact" | "opportunity") => {
+    if (!objects) return [];
+    if (kind === "company") {
+      return companyFieldsAll.filter((f) =>
+        ["name", "domain", "stage"].includes(
+          objects.companies.fields.find((x) => x.id === f.id)?.name ?? "",
+        ),
+      );
+    }
+    if (kind === "contact") {
+      const companyId = fieldIdByName(objects.contacts, "company");
+      return peopleFieldsAll
+        .filter((f) => f.type !== "Relation" || f.id === companyId)
+        .map((f) =>
+          f.id === companyId
+            ? {
+                ...f,
+                type: "Select" as FieldTypeName,
+                options: companyRecords.map((c) => ({
+                  value: c.id,
+                  label: String(c.values[companyTitleId] ?? c.id),
+                })),
+              }
+            : f,
+        );
+    }
+    const companyId = fieldIdByName(objects.opportunities, "company");
+    return oppFieldsAll.map((f) =>
+      f.id === companyId
+        ? {
+            ...f,
+            type: "Select" as FieldTypeName,
+            options: companyRecords.map((c) => ({
+              value: c.id,
+              label: String(c.values[companyTitleId] ?? c.id),
+            })),
+          }
+        : f,
+    );
+  };
+
+  const submitCreate = async (values: Record<string, unknown>) => {
+    if (!objects || !createKind) return;
+    setCreateError(null);
+    try {
+      if (createKind === "company") {
+        const nameId = fieldIdByName(objects.companies, "name");
+        const domainId = fieldIdByName(objects.companies, "domain");
+        const stageId = fieldIdByName(objects.companies, "stage");
+        const nameVal = nameId ? String(values[nameId] ?? "") : "";
+        if (!nameVal.trim()) {
+          setCreateError("A company needs a name.");
+          return;
+        }
+        const domainVal = domainId
+          ? ((values[domainId] as { domain?: string } | null)?.domain ?? "")
+          : "";
+        const created = await api.crmCreateCompany(
+          session,
+          nameVal.trim(),
+          domainVal,
+        );
+        const stageVal = stageId ? (values[stageId] as string | null) : null;
+        if (stageVal) await api.crmSetStage(session, created.company.id, stageVal);
+        setCreateKind(null);
+        await load();
+        // Card 28's behaviour: the panel now shows the record.
+        setOpenId(created.company.id);
+        return;
+      }
+      if (createKind === "contact") {
+        const nameId = fieldIdByName(objects.contacts, "name");
+        const emailsId = fieldIdByName(objects.contacts, "emails");
+        const companyId = fieldIdByName(objects.contacts, "company");
+        const nameVal = nameId ? String(values[nameId] ?? "") : "";
+        if (!nameVal.trim()) {
+          setCreateError("A person needs a name.");
+          return;
+        }
+        const emails = emailsId
+          ? ((values[emailsId] as string[] | null) ?? [])
+          : [];
+        const companyVal = companyId
+          ? (values[companyId] as string | null)
+          : null;
+        await api.crmCreateContact(
+          session,
+          nameVal.trim(),
+          emails,
+          companyVal ?? undefined,
+        );
+        setCreateKind(null);
+        await load();
+        return;
+      }
+      // Opportunity: a row in the Opportunities object.
+      const typed: { field_id: string; value: { type: string; value: unknown } }[] = [];
+      for (const f of objects.opportunities.fields) {
+        if (f.system) continue;
+        const v = values[f.id];
+        if (v === null || v === undefined || v === "") continue;
+        if (f.type === "Relation") {
+          typed.push({
+            field_id: f.id,
+            value: { type: "Relation", value: [String(v)] },
+          });
+        } else if (f.type === "Currency") {
+          const o = v as { micros?: number; code?: string };
+          typed.push({
+            field_id: f.id,
+            value: {
+              type: "Currency",
+              value: { amount: o.micros ?? 0, currency: o.code ?? "USD" },
+            },
+          });
+        } else {
+          typed.push({
+            field_id: f.id,
+            value: { type: f.type, value: v },
+          });
+        }
+      }
+      await api.addDatabaseRow(session, objects.opportunities.database.id, typed);
+      setCreateKind(null);
+      await load();
+    } catch (e) {
+      setCreateError(e instanceof Error ? e.message : "create failed");
+    }
+  };
+
+  const createPipeline = async () => {
+    const stages = pipelineStages
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (!pipelineName.trim() || stages.length === 0) return;
+    try {
+      const result = await api.crmCreatePipeline(
+        session,
+        pipelineName.trim(),
+        stages,
+      );
+      const next = [
+        ...pipelines,
+        { id: result.pipeline.id, name: pipelineName.trim(), stages },
+      ];
+      setPipelines(next);
+      localStorage.setItem(PIPELINES_KEY, JSON.stringify(next));
+      setPipelineName("");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "pipeline create failed");
+    }
+  };
+
+  /* ---------------- render -------------------------------- */
+
+  if (gated) {
+    return (
+      <div className="surface">
+        {error && <p className="error">{error}</p>}
+        <EmptyStateFull
+          headline="Set up the CRM to start"
+          copy="Companies, people and pipelines live in the CRM objects. Set them up to start tracking your relationships."
+          ctaLabel="Set up CRM"
+          onCta={() => void setup()}
+        />
+      </div>
+    );
+  }
+
+  const lastInteractionId = objects
+    ? fieldIdByName(objects.companies, "lastInteraction")
+    : null;
+  const openLastInteraction =
+    openRecord && lastInteractionId
+      ? (openRecord.values[lastInteractionId] as number | null)
+      : null;
+  const latestTimeline = timeline.length
+    ? timeline.reduce((a, b) => (a.at >= b.at ? a : b))
+    : null;
 
   return (
     <div className="surface">
       {error && <p className="error">{error}</p>}
-      <h3>CRM</h3>
-      <div className="composer">
-        <button onClick={() => act(() => api.crmSetup(session))}>Set up CRM objects</button>
-        <button
-          onClick={() =>
-            act(async () => {
-              const result = await api.crmCreatePipeline(session, "Sales", [
-                "New",
-                "Qualified",
-                "Won",
-              ]);
-              setPipelineId(result.pipeline.id);
-            })
-          }
-        >
-          Create Sales pipeline
-        </button>
-        <button
-          disabled={!pipelineId}
-          onClick={() =>
-            act(async () => {
-              const result = await api.crmBoard(session, pipelineId);
-              setBoard(result.board);
-            })
-          }
-        >
-          Show board
-        </button>
+
+      <h3 id="crm-companies">Companies</h3>
+      <div className="row">
+        <SecondaryButton onClick={() => setBoardMode((v) => !v)}>
+          {boardMode ? "Show table" : "Show board"}
+        </SecondaryButton>
+        <PrimaryButton icon="plus" onClick={() => setCreateKind("company")}>
+          New company
+        </PrimaryButton>
       </div>
-      <h4 id="crm-companies">Companies</h4>
-      <ul className="entries">
-        {companies.map((company) => (
-          <li key={company.id} className="entry">
-            <div className="entry-main">
-              <span>{recordText(company, ["name"]) || recordText(company, ["domain"])}</span>
-              <span className="muted">{recordText(company, ["domain"])}</span>
-            </div>
-            <select
-              defaultValue=""
-              onChange={(e) =>
-                act(() =>
-                  api.crmSetStage(session, company.id, e.target.value === "" ? null : e.target.value),
-                )
-              }
-            >
-              <option value="">No stage</option>
-              {STAGES.map((stage) => (
-                <option key={stage} value={stage}>
-                  {stage}
-                </option>
-              ))}
-            </select>
-            <button
-              onClick={() =>
-                act(async () => {
-                  const result = await api.crmTimeline(session, company.id);
-                  setTimeline(result.timeline);
-                })
-              }
-            >
-              Timeline
-            </button>
-          </li>
-        ))}
-      </ul>
-      <div className="composer">
-        <input placeholder="company name" value={companyName} onChange={(e) => setCompanyName(e.target.value)} />
-        <input placeholder="domain" value={companyDomain} onChange={(e) => setCompanyDomain(e.target.value)} />
-        <button onClick={() => act(() => api.crmCreateCompany(session, companyName, companyDomain))}>
-          Add company
-        </button>
-      </div>
-      <h4 id="crm-contacts">Contacts</h4>
-      <ul className="entries">
-        {contacts.map((contact) => (
-          <li key={contact.id} className="entry">
-            <div className="entry-main">
-              <span>{recordText(contact, ["name"]) || recordText(contact, ["emails"])}</span>
-              <span className="muted">{recordText(contact, ["emails"])}</span>
-            </div>
-          </li>
-        ))}
-      </ul>
-      <div className="composer">
-        <input placeholder="contact name" value={contactName} onChange={(e) => setContactName(e.target.value)} />
-        <input placeholder="email" value={contactEmail} onChange={(e) => setContactEmail(e.target.value)} />
-        <button
-          onClick={() =>
-            act(() => api.crmCreateContact(session, contactName, contactEmail ? [contactEmail] : []))
-          }
-        >
-          Add contact
-        </button>
-      </div>
-      {board.length > 0 && (
-        <>
-          <h4>Pipeline board</h4>
-          {board.map((group) => (
-            <p key={group.stage.id} className="muted">
-              {group.stage.label}: {group.records.length} opportunit
-              {group.records.length === 1 ? "y" : "ies"}
-            </p>
-          ))}
-        </>
+      {boardMode && stageField ? (
+        <div className="stage2-frame">
+          <KanbanBoard
+            groupField={stageField}
+            records={companyRecords}
+            cardFields={companyFields.filter((f) => f.id !== stageField.id)}
+            titleFieldId={companyTitleId}
+            onMove={(rec, to) =>
+              void act(() => api.crmSetStage(session, rec.id, to))
+            }
+            onOpenRecord={openCompany}
+          />
+        </div>
+      ) : (
+        <div className="stage2-frame">
+          <ViewBar
+            viewName="All Companies"
+            count={visibleCompanies.length}
+            fields={companyFieldsAll}
+            view={companyView}
+            onViewChange={setCompanyView}
+          />
+          <DataTable
+            fields={shownCompanyFields}
+            records={visibleCompanies}
+            titleFieldId={companyTitleId}
+            sort={companyView.sort}
+            onSortChange={(s) => setCompanyView((v) => ({ ...v, sort: s }))}
+            onOpenRecord={openCompany}
+          />
+          <AggregateFooter
+            fields={shownCompanyFields}
+            records={visibleCompanies}
+          />
+        </div>
       )}
-      {timeline.length > 0 && (
-        <>
-          <h4>Timeline</h4>
-          {timeline.map((entry, i) => (
-            <p key={i} className="muted">
-              {entry.target_kind} · {entry.source} · {new Date(entry.at).toISOString()}
-            </p>
+
+      <h3 id="crm-people">People</h3>
+      <div className="row">
+        <PrimaryButton icon="plus" onClick={() => setCreateKind("contact")}>
+          New person
+        </PrimaryButton>
+      </div>
+      <div className="stage2-frame">
+        <DataTable
+          fields={peopleFields}
+          records={peopleRecords}
+          titleFieldId={peopleTitleId}
+        />
+        <AggregateFooter fields={peopleFields} records={peopleRecords} />
+      </div>
+
+      <h3 id="crm-opportunities">Opportunities</h3>
+      <div className="row">
+        <PrimaryButton icon="plus" onClick={() => setCreateKind("opportunity")}>
+          New opportunity
+        </PrimaryButton>
+        {pipelines.length > 0 && (
+          <SelectField
+            value={pipelineFilter}
+            options={pipelines.map((p) => ({ value: p.name, label: p.name }))}
+            onChange={setPipelineFilter}
+            variant="pill"
+            placeholder="All pipelines"
+          />
+        )}
+      </div>
+      <div className="stage2-frame">
+        <ViewBar
+          viewName="Pipeline"
+          count={visibleOpps.length}
+          fields={oppFields}
+          view={oppView}
+          onViewChange={setOppView}
+        />
+        <DataTable
+          fields={shownOppFields}
+          records={visibleOpps}
+          titleFieldId={oppTitleId}
+          rowNumbers
+          sort={oppView.sort}
+          onSortChange={(s) => setOppView((v) => ({ ...v, sort: s }))}
+          onAddColumn={() =>
+            setError(
+              "Adding a field lands with the data-model surfaces (Stage 5).",
+            )
+          }
+        />
+        <AggregateFooter fields={shownOppFields} records={visibleOpps} />
+      </div>
+
+      <h3 id="crm-pipelines">Pipelines</h3>
+      <div className="row">
+        <TextInput
+          value={pipelineName}
+          onChange={setPipelineName}
+          placeholder="Pipeline name"
+        />
+        <TextInput
+          value={pipelineStages}
+          onChange={setPipelineStages}
+          placeholder="Stages, comma separated"
+        />
+        <PrimaryButton onClick={() => void createPipeline()}>
+          Create pipeline
+        </PrimaryButton>
+      </div>
+      {pipelines.length === 0 ? (
+        <InlineEmptyText>No pipelines yet</InlineEmptyText>
+      ) : (
+        <ul className="entries">
+          {pipelines.map((p) => (
+            <li key={p.id} className="entry">
+              <div className="entry-main">
+                <span>{p.name}</span>
+                <span className="muted">{p.stages.join(" → ")}</span>
+              </div>
+            </li>
           ))}
-        </>
+        </ul>
       )}
+
       {offers.length > 0 && (
         <>
-          <h4 id="crm-enrichment">Enrichment review queue</h4>
+          <h3 id="crm-enrichment">Enrichment review queue</h3>
           {offers.map((offer) => (
             <div key={offer.id} className="entry">
               <span className="muted">
                 {offer.field_name} from {offer.source}
               </span>
-              <button onClick={() => act(() => api.crmApplyEnrichment(session, offer.id))}>
+              <SecondaryButton
+                onClick={() =>
+                  void act(() => api.crmApplyEnrichment(session, offer.id))
+                }
+              >
                 Accept value
-              </button>
+              </SecondaryButton>
             </div>
           ))}
         </>
       )}
+
+      {/* Record panel: cards 23–29 composed in the slide-over. */}
+      <RecordSidePanel
+        open={Boolean(openRecord)}
+        title={
+          openRecord ? String(openRecord.values[companyTitleId] ?? "Record") : ""
+        }
+        onClose={() => setOpenId(null)}
+      >
+        {openRecord && objects && (
+          <RecordPageLayout
+            header={
+              <RecordHeader
+                name={String(openRecord.values[companyTitleId] ?? "")}
+                meta={
+                  openLastInteraction
+                    ? `Last interacted ${new Date(openLastInteraction).toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" })}${latestTimeline ? ` · via ${latestTimeline.source}` : ""}`
+                    : undefined
+                }
+                quickActions={[
+                  {
+                    label:
+                      (openRecord.values[
+                        fieldIdByName(objects.companies, "domain") ?? ""
+                      ] as { domain?: string } | null)?.domain ?? "No domain",
+                    icon: "globe",
+                  },
+                  { label: "Email", icon: "mail" },
+                  { label: "Task", icon: "tasks" },
+                ]}
+              />
+            }
+            actions={
+              <RecordIconCluster
+                hasPrev={openIndex > 0}
+                hasNext={openIndex >= 0 && openIndex < visibleCompanies.length - 1}
+                onPrev={() =>
+                  openIndex > 0 && setOpenId(visibleCompanies[openIndex - 1]!.id)
+                }
+                onNext={() =>
+                  openIndex >= 0 &&
+                  openIndex < visibleCompanies.length - 1 &&
+                  setOpenId(visibleCompanies[openIndex + 1]!.id)
+                }
+                kebabMenu={
+                  <>
+                    <button type="button">Rename</button>
+                    <button type="button">Duplicate</button>
+                    <button type="button">Delete</button>
+                  </>
+                }
+              />
+            }
+            tabs={[
+              { id: "timeline", label: "Timeline" },
+              { id: "notes", label: "Notes" },
+            ]}
+            activeTab="timeline"
+            onTabSelect={() => undefined}
+            left={
+              <>
+                <FieldGroupSection title="General">
+                  {companyFieldsAll
+                    .filter((f) => f.type !== "Relation" && f.type !== "Select")
+                    .map((f) => (
+                      <FieldRow
+                        key={f.id}
+                        field={f}
+                        value={openRecord.values[f.id]}
+                      />
+                    ))}
+                </FieldGroupSection>
+                {stageField && (
+                  <FieldGroupSection title="Business">
+                    <FieldRow
+                      field={stageField}
+                      value={openRecord.values[stageField.id]}
+                      editable
+                      onCommit={(v) =>
+                        void act(() =>
+                          api.crmSetStage(
+                            session,
+                            openRecord.id,
+                            typeof v === "string" ? v : null,
+                          ),
+                        )
+                      }
+                    />
+                  </FieldGroupSection>
+                )}
+                <RelationSection
+                  title="People"
+                  records={linkedPeople(openRecord)}
+                />
+                <RelationSection
+                  title="Opportunities"
+                  records={linkedOpps(openRecord)}
+                />
+              </>
+            }
+            tabContent={
+              timeline.length > 0 ? (
+                <div>
+                  {timeline.map((entry, i) => (
+                    <p key={i} className="muted">
+                      {entry.target_kind} · {entry.source} ·{" "}
+                      {new Date(entry.at).toLocaleString()}
+                    </p>
+                  ))}
+                </div>
+              ) : (
+                <InlineEmptyText>No interactions yet</InlineEmptyText>
+              )
+            }
+          />
+        )}
+      </RecordSidePanel>
+
+      <CreateRecordPanel
+        open={createKind !== null}
+        objectName={
+          createKind === "company"
+            ? "Company"
+            : createKind === "contact"
+              ? "Person"
+              : "Opportunity"
+        }
+        icon={
+          createKind === "company"
+            ? "building"
+            : createKind === "contact"
+              ? "user"
+              : "card"
+        }
+        fields={createKind ? createFieldsFor(createKind) : []}
+        error={createError}
+        onClose={() => {
+          setCreateKind(null);
+          setCreateError(null);
+        }}
+        onSubmit={(values) => void submitCreate(values)}
+      />
     </div>
   );
 }

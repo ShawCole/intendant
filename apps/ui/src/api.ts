@@ -323,7 +323,12 @@ export const api = {
     }),
 
   // ---- M3: CRM ----
-  crmSetup: (session: Session) => call<Record<string, unknown>>(session, "POST", "/api/crm/setup"),
+  crmSetup: (session: Session) =>
+    call<{
+      companies_object_id: string;
+      contacts_object_id: string;
+      opportunities_object_id: string;
+    }>(session, "POST", "/api/crm/setup"),
   crmCompanies: (session: Session) =>
     call<{ companies: CrmRecordView[] }>(session, "GET", "/api/crm/companies"),
   crmCreateCompany: (session: Session, name: string, domain: string) =>
@@ -780,12 +785,14 @@ export interface DatabaseFieldView {
   label: string;
   type: string;
   system: boolean;
+  options?: { value: string; label: string; active?: boolean }[];
 }
 
 export interface DatabaseRowView {
   id: string;
   label: string;
   values: Record<string, { type: string; value: unknown } | null>;
+  relations?: Record<string, string[]>;
 }
 
 export interface DatabaseView {

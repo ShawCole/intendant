@@ -1871,3 +1871,98 @@ code lands, not retrospectively.
      the rail column's stacking lift in entry 214(b).
      Nothing below B in either theme; no divergence
      beyond entries 214–215 needs recording.
+217. **Stage 2 component library: the CRM core loop
+     (build cards 18–38).** Twenty-one components built into
+     apps/ui/src/components.tsx on the Stage 1 primitives and
+     token layer, with a Stage 2 section in the visual
+     harness (apps/ui/src/harness2.tsx) rendering every
+     card's states in both themes. The section is
+     metadata-driven throughout: tables, boards, record
+     pages, relation sections, sidebars and creation forms
+     are generated from Field Definitions, never hand-built
+     per object type. The field-type catalogue carried is
+     the registry's full list — 21 types (9 basic, 5
+     composite, 7 special) plus the 4 developer-catalogue
+     types; the older "17 types" figure does not reproduce
+     from the catalogue and is not used anywhere in the
+     section. Wiring: the Databases surface renders its
+     tables through cards 18–20; the Tasks board form is
+     card 21 (drag writes the task's status through the
+     existing endpoint); the CRM surface is generated from
+     the Companies, Contacts and Opportunities objects'
+     own field definitions (cards 36–38, 23–29, 35).
+218. **Stage 2 fidelity grades (card 0b workflow).**
+     Harness screenshots against each card's named crops,
+     both themes, populated and empty states. Card 18 B/B;
+     19 B/B; 20 B/B (bar) with menus provisional (entry
+     220); 21 B/B (drag per entry 219); 22 B/B; 23 B/B;
+     24 B/B; 25 B/B expanded, collapsed provisional; 26
+     B/B for evidenced types, the five spec-only renderings
+     (Rating, Full Name, Morph Relation, Structured JSON,
+     Array) provisional against the registry's value
+     domains; 27 B/B; 28 B light, dark provisional
+     (unevidenced in the reference); 29 B/B (favourite
+     filled state and disabled-at-ends state token-defined,
+     per the card); 30 B/B; 31 B/B; 32 B/B; 33 B/B
+     (settings-row open list unevidenced, provisional);
+     34 B/B for the empty editor and the rendered body,
+     populated editor provisional; 35 B light, dark
+     provisional; 36 B/B; 37 B/B; 38 B/B. Nothing below B
+     in either theme. Grading fixes landed during the
+     pass: field-type icons in table headers, the outlined
+     pill form for link/domain/email/phone chips, column
+     separators and no-wrap cells, the "+ Add New" table
+     row, row numbers on the pipeline table, the board no
+     longer repeating its group field inside its cards,
+     and record titles resolving through relation values.
+219. **Kanban drag-to-change-status is a build decision
+     (gap #24).** Whether the reference board performs the
+     stage change by drag is unconfirmed in either library.
+     This product ships drag as the invocation: dropping a
+     card writes the grouped field's value through the
+     surface's own write path (task status, company stage).
+     The same change remains available without drag by
+     opening the record and editing the field. Recorded
+     here so the behaviour is never cited as evidenced.
+220. **View-bar menus are spec-built and provisional
+     (card 20's GAP).** The Filter, Sort and Options menus
+     were never opened in either reference library. They
+     are built from the behaviour contracts: filter
+     operators from the registry's per-type operator table,
+     sort as a single-field toggle, Options as field
+     visibility for the current view. They are graded
+     against the spec text and marked provisional in the
+     code; a future capture that opens them supersedes
+     this entry.
+221. **Stage 2 wiring divergences and limits.** (a) The
+     CRM objects are registry databases: the CRM surface
+     reads their field definitions and rows through the
+     database views, so the live tables are the same
+     generated components the harness grades. (b) The
+     board endpoint returns stage structure with no
+     records on this build, and no row-update endpoint
+     exists; the live board therefore groups Companies by
+     their own stage field, with drag writing through the
+     company-stage endpoint, while Opportunities — which
+     have no write path for stage — appear in the pipeline
+     table (card 38). (c) Pipelines have no list endpoint;
+     the client keeps a local registry of the pipelines it
+     created (localStorage) for the sidebar and the
+     pipeline filter. (d) Live field editing is limited to
+     the company stage (the one field with a write
+     endpoint); other field rows render read-only in the
+     live record panel, though the row component's
+     edit-in-place is built and graded in the harness.
+     (e) Adapter promotions: a field named "domain" is
+     rendered as the Links type's domain kind, and the
+     contacts object's text-array "emails" field as the
+     Emails type; both are presentation mappings over
+     unchanged wire data. (f) The sidebar list item gains
+     a neutral "count" badge tone for census counts
+     (object totals), backwards-compatible with Stage 1's
+     alert form, which remains the default for unread
+     counts. (g) The companies table's tutorial banner is
+     a reference surface banner, evidenced in the harness
+     only; the live table omits it. (h) The live record
+     panel's tab set is Timeline and Notes; per-record
+     Tasks and Files tabs await their data wiring.

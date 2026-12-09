@@ -32,6 +32,7 @@ import {
   WorkspaceSwitcher,
   type CreateType,
 } from "./components";
+import Stage2Harness from "./harness2";
 
 const CREATE_TYPES: CreateType[] = [
   { id: "document", name: "Document", description: "A collaborative document with history and comments.", icon: "document" },
@@ -605,6 +606,8 @@ export default function Harness() {
           </>
         )}
       </Card>
+
+      <Stage2Harness />
 
       <div data-theme={modalTheme} style={{ display: "contents" }}>
         <CreateMenuModal
