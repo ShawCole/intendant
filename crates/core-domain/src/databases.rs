@@ -837,6 +837,29 @@ impl<S: Store> Domain<S> {
         self.load(coll::DB_OBJECTS, &id.to_hex())
     }
 
+    /// Every Database in the Actor's Workspace that the Actor
+    /// may read, name-ordered. Read standing is the Object's
+    /// own Item standing, and filtering happens here — before
+    /// the list is counted or displayed anywhere (the standing
+    /// rule). Added for the shell's Databases pane (Stage 1.1),
+    /// which had no enumeration path: a Database is an Item,
+    /// but the search corpus does not index the definitions
+    /// themselves.
+    pub fn list_databases(&self, ctx: &ActorContext) -> DomainResult<Vec<ObjectDefinition>> {
+        let scanned: Vec<ObjectDefinition> = self.scan(coll::DB_OBJECTS, "")?;
+        let mut visible: Vec<ObjectDefinition> = Vec::new();
+        for object in scanned {
+            if object.workspace_id != ctx.workspace_id || object.deleted {
+                continue;
+            }
+            if self.can_read_db(ctx, object.id)? {
+                visible.push(object);
+            }
+        }
+        visible.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(visible)
+    }
+
     fn require_object(&self, id: crate::Id) -> DomainResult<ObjectDefinition> {
         self.db_object(id)?
             .filter(|o| !o.deleted)

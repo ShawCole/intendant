@@ -127,22 +127,29 @@ function ShellDemo() {
             ]}
             currentId="w1"
           />
+          {/* Stage 1.1: the pane shows the selected surface's
+              own structure — here the Inbox's triage views —
+              never the surface list the rail already shows. */}
+          <div className="cmp-pane-head-row">
+            <span className="cmp-pane-title">
+              Inbox
+              <Icon name="chevron-down" size={14} />
+            </span>
+            <CreateAffordance variant="split" label="New" />
+          </div>
           <SidebarGroups
             groups={[
               {
                 items: [
-                  { id: "inbox", label: "Inbox", icon: "inbox", badge: 3 },
-                  { id: "files", label: "Files", icon: "folder" },
-                  { id: "tasks", label: "Tasks", icon: "tasks" },
-                  { id: "documents", label: "Documents", icon: "document" },
-                  { id: "messages", label: "Messages", icon: "chat" },
-                  { id: "mail", label: "Mail", icon: "mail" },
-                  { id: "calendar", label: "Calendar", icon: "calendar" },
-                  { id: "crm", label: "CRM", icon: "building" },
+                  { id: "default", label: "Default", icon: "inbox", badge: 3 },
+                  { id: "signal", label: "Signal", icon: "spark" },
+                  { id: "noise", label: "Noise", icon: "bell" },
+                  { id: "snoozed", label: "Snoozed", icon: "help" },
+                  { id: "done", label: "Done", icon: "check" },
                 ],
               },
             ]}
-            activeId="inbox"
+            activeId="default"
           />
           <div className="cmp-shell-foot">
             <div className="cmp-member-row">

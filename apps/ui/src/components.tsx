@@ -497,21 +497,25 @@ export function IconRail({
   footItems,
   activeId,
   onSelect,
+  onContextMenuItem,
 }: {
   items: RailItem[];
   footItems?: RailItem[];
   activeId?: string;
-  onSelect?: (id: string) => void;
+  onSelect?: (id: string, e: React.MouseEvent) => void;
+  onContextMenuItem?: (id: string, e: React.MouseEvent) => void;
 }) {
   const renderItem = (item: RailItem) => (
     <button
       key={item.id}
       type="button"
       className={`cmp-rail-item${item.id === activeId ? " cmp-rail-active" : ""}`}
-      title={item.label}
       aria-label={item.label}
       aria-current={item.id === activeId ? "page" : undefined}
-      onClick={() => onSelect?.(item.id)}
+      onClick={(e) => onSelect?.(item.id, e)}
+      onContextMenu={
+        onContextMenuItem ? (e) => onContextMenuItem(item.id, e) : undefined
+      }
     >
       <Icon name={item.icon} size={20} />
       {item.badge != null && item.badge > 0 ? (
@@ -519,6 +523,13 @@ export function IconRail({
       ) : item.dot ? (
         <span className="cmp-rail-dot" />
       ) : null}
+      {/* The rail is icon-only (card 1): the surface's name
+          rides in a tooltip shown on hover and keyboard
+          focus — never a native title, which would double
+          up with it. */}
+      <span className="cmp-rail-tip" role="tooltip">
+        {item.label}
+      </span>
     </button>
   );
   return (
@@ -622,10 +633,12 @@ export function SidebarGroups({
   groups,
   activeId,
   onSelect,
+  onContextMenuItem,
 }: {
   groups: SidebarGroup[];
   activeId?: string;
-  onSelect?: (id: string) => void;
+  onSelect?: (id: string, e: React.MouseEvent) => void;
+  onContextMenuItem?: (id: string, e: React.MouseEvent) => void;
 }) {
   return (
     <>
@@ -641,7 +654,10 @@ export function SidebarGroups({
                 type="button"
                 className={`cmp-side-row${item.id === activeId ? " cmp-side-active" : ""}`}
                 aria-current={item.id === activeId ? "page" : undefined}
-                onClick={() => onSelect?.(item.id)}
+                onClick={(e) => onSelect?.(item.id, e)}
+                onContextMenu={
+                  onContextMenuItem ? (e) => onContextMenuItem(item.id, e) : undefined
+                }
               >
                 {item.icon && <Icon name={item.icon} size={16} />}
                 <span className="cmp-side-label">{item.label}</span>
@@ -664,6 +680,7 @@ export function PaneSidebar({
   groups,
   activeId,
   onSelect,
+  onContextMenuItem,
   children,
 }: {
   title: string;
@@ -671,7 +688,8 @@ export function PaneSidebar({
   onCreate?: () => void;
   groups: SidebarGroup[];
   activeId?: string;
-  onSelect?: (id: string) => void;
+  onSelect?: (id: string, e: React.MouseEvent) => void;
+  onContextMenuItem?: (id: string, e: React.MouseEvent) => void;
   children?: ReactNode;
 }) {
   return (
@@ -685,7 +703,12 @@ export function PaneSidebar({
           <CreateAffordance variant="split" label={createLabel} onCreate={onCreate} />
         )}
       </div>
-      <SidebarGroups groups={groups} activeId={activeId} onSelect={onSelect} />
+      <SidebarGroups
+        groups={groups}
+        activeId={activeId}
+        onSelect={onSelect}
+        onContextMenuItem={onContextMenuItem}
+      />
       {children}
     </div>
   );

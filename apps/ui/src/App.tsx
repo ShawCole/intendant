@@ -36,6 +36,7 @@ import {
   SHELL_BINDINGS,
 } from "./keymap";
 import {
+  CreateAffordance,
   CreateMenuModal,
   Icon,
   IconRail,
@@ -46,13 +47,17 @@ import {
   type CreateType,
   type IconName,
   type RailItem,
+  type SidebarGroup,
 } from "./components";
 
 const DEVICE_CLASS = "desktop";
 const MAX_PANES = 6;
 
 // The shell's surface set, in rail order. The rail shows the
-// icons; the sidebar shows the same set as labelled rows.
+// icons (with name tooltips); the pane beside it shows the
+// selected surface's own structure — never this list again
+// (Stage 1.1, Shaw's directive: the two menus must not
+// mirror one another).
 const SHELL_SURFACES: {
   surface: string;
   label: string;
@@ -344,7 +349,47 @@ function Shell({ session, theme, chooseTheme, onSignOut }: ShellProps) {
     [session],
   );
 
+  // Swap-by-default navigation (Shaw's directive, 2026-12-08,
+  // ledger 215): an ordinary open — a rail pick, a pane row, a
+  // link between items — replaces the focused pane's content.
+  // One page at a time; the pane count never grows from an
+  // ordinary click. This deliberately overrides the reference
+  // shell model's pane-accumulating default (S26): Shaw hit
+  // the pane-limit notice on his first exploration and ruled
+  // the accumulation out. Panes survive only as the explicit,
+  // deliberate secondary action in openSurfaceInPane below.
   const openSurface = useCallback(
+    (pane: PaneState) => {
+      if (!layout) return;
+      // One item, one pane: focus the existing pane instead.
+      if (pane.item_id) {
+        const existing = layout.panes.findIndex((p) => p.item_id === pane.item_id);
+        if (existing >= 0) {
+          if (existing !== layout.focused) persist({ ...layout, focused: existing });
+          return;
+        }
+      }
+      const current = layout.panes[layout.focused];
+      if (
+        current &&
+        current.surface === pane.surface &&
+        current.arg === pane.arg &&
+        current.item_id === pane.item_id
+      ) {
+        return; // Already showing exactly this — nothing to swap.
+      }
+      const nextPanes = [...layout.panes];
+      nextPanes[layout.focused] = pane;
+      persist({ panes: nextPanes, focused: layout.focused });
+    },
+    [layout, persist],
+  );
+
+  // The deliberate pane path: modifier-click, the context
+  // menu's "Open in new pane", and the Mod+\ split. Only here
+  // may the pane count grow — and only here can the pane-limit
+  // notice appear.
+  const openSurfaceInPane = useCallback(
     (pane: PaneState) => {
       if (!layout) return;
       // One item, one pane: focus the existing pane instead.
@@ -355,13 +400,7 @@ function Shell({ session, theme, chooseTheme, onSignOut }: ShellProps) {
           return;
         }
       }
-      const focusedPane = layout.panes[layout.focused];
       const nextPanes = [...layout.panes];
-      if (focusedPane && !focusedPane.item_id && focusedPane.surface === pane.surface && !pane.item_id) {
-        nextPanes[layout.focused] = pane;
-        persist({ panes: nextPanes, focused: layout.focused });
-        return;
-      }
       if (nextPanes.length >= MAX_PANES) {
         // At the recorded pane bound: replace the
         // least-recently-used pane (the first unfocused one) and
@@ -377,6 +416,28 @@ function Shell({ session, theme, chooseTheme, onSignOut }: ShellProps) {
     },
     [layout, persist],
   );
+
+  // Navigation as the rail and the pane rows invoke it: a
+  // modifier-click is the deliberate pane open; a plain click
+  // swaps. A right-click offers the same choice as a menu.
+  const openFromNav = useCallback(
+    (pane: PaneState, e?: React.MouseEvent) => {
+      if (e && (e.metaKey || e.ctrlKey)) openSurfaceInPane(pane);
+      else openSurface(pane);
+    },
+    [openSurface, openSurfaceInPane],
+  );
+
+  const [ctxMenu, setCtxMenu] = useState<{
+    x: number;
+    y: number;
+    pane: PaneState;
+  } | null>(null);
+
+  const openContextMenu = useCallback((pane: PaneState, e: React.MouseEvent) => {
+    e.preventDefault();
+    setCtxMenu({ x: e.clientX, y: e.clientY, pane });
+  }, []);
 
   const closePane = useCallback(
     (index: number) => {
@@ -405,6 +466,10 @@ function Shell({ session, theme, chooseTheme, onSignOut }: ShellProps) {
           gPending.current = 0;
           return;
         }
+        if (ctxMenu) {
+          setCtxMenu(null);
+          return;
+        }
         if (overlay !== "none") {
           setOverlay("none");
           return;
@@ -414,13 +479,10 @@ function Shell({ session, theme, chooseTheme, onSignOut }: ShellProps) {
       if (overlay !== "none") return;
       if (isTypingTarget(e.target)) return;
       if (mod && e.key === "\\") {
+        // The split shortcut is a deliberate pane open — one
+        // of the three opt-in paths (ledger 215).
         e.preventDefault();
-        if (layout && layout.panes.length < MAX_PANES) {
-          persist({
-            panes: [...layout.panes, { surface: "inbox", arg: "default" }],
-            focused: layout.panes.length,
-          });
-        }
+        openSurfaceInPane({ surface: "inbox", arg: "default" });
         return;
       }
       if (mod && e.shiftKey && e.key.toLowerCase() === "w") {
@@ -460,7 +522,7 @@ function Shell({ session, theme, chooseTheme, onSignOut }: ShellProps) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [layout, overlay, persist, closePane, openSurface]);
+  }, [layout, overlay, persist, closePane, openSurface, openSurfaceInPane, ctxMenu]);
 
   if (!layout) {
     return (
@@ -483,11 +545,16 @@ function Shell({ session, theme, chooseTheme, onSignOut }: ShellProps) {
     { id: "commands", label: "Command menu", icon: "terminal" },
     { id: "keymap", label: "Keymap", icon: "help" },
   ];
-  const onRailSelect = (id: string) => {
+  const onRailSelect = (id: string, e?: React.MouseEvent) => {
     if (id === "commands") return setOverlay("commands");
     if (id === "keymap") return setOverlay("keymap");
     const target = SHELL_SURFACES.find((s) => s.surface === id);
-    if (target) openSurface({ surface: target.surface, arg: target.arg });
+    if (target) openFromNav({ surface: target.surface, arg: target.arg }, e);
+  };
+
+  const onRailContext = (id: string, e: React.MouseEvent) => {
+    const target = SHELL_SURFACES.find((s) => s.surface === id);
+    if (target) openContextMenu({ surface: target.surface, arg: target.arg }, e);
   };
 
   return (
@@ -497,36 +564,31 @@ function Shell({ session, theme, chooseTheme, onSignOut }: ShellProps) {
           type="button"
           className="cmp-rail-create"
           aria-label="Create"
-          title="Create"
           onClick={() => setCreateOpen(true)}
         >
           <Icon name="plus" size={18} />
+          <span className="cmp-rail-tip" role="tooltip">
+            Create
+          </span>
         </button>
         <IconRail
           items={railItems}
           footItems={railFoot}
           activeId={activeSurface}
           onSelect={onRailSelect}
+          onContextMenuItem={onRailContext}
         />
       </div>
       <aside className="cmp-shell-sidebar">
         <WorkspaceSwitcher name={workspaceName} />
-        <SidebarGroups
-          groups={[
-            {
-              items: SHELL_SURFACES.map((s) => ({
-                id: s.surface,
-                label: s.label,
-                icon: s.icon,
-                badge:
-                  s.surface === "inbox"
-                    ? (counts["default"] ?? 0)
-                    : undefined,
-              })),
-            },
-          ]}
-          activeId={activeSurface}
-          onSelect={onRailSelect}
+        <SurfacePane
+          session={session}
+          surface={activeSurface ?? "inbox"}
+          arg={layout.panes[layout.focused]?.arg}
+          counts={counts}
+          open={openFromNav}
+          openContext={openContextMenu}
+          onCreate={() => setCreateOpen(true)}
         />
         <div className="cmp-shell-foot">
           <label className="theme-picker">
@@ -562,7 +624,7 @@ function Shell({ session, theme, chooseTheme, onSignOut }: ShellProps) {
         <div className="pane-row">
           {layout.panes.map((pane, i) => (
             <section
-              key={i}
+              key={`${i}:${pane.surface}:${pane.arg ?? ""}:${pane.item_id ?? ""}`}
               className={i === layout.focused ? "pane focused" : "pane"}
               onClick={() => {
                 if (layout.focused !== i) persist({ ...layout, focused: i });
@@ -608,6 +670,34 @@ function Shell({ session, theme, chooseTheme, onSignOut }: ShellProps) {
         />
       )}
       {overlay === "keymap" && <KeymapOverlay close={() => setOverlay("none")} />}
+      {ctxMenu && (
+        <>
+          <div
+            className="cmp-context-backdrop"
+            onClick={() => setCtxMenu(null)}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              setCtxMenu(null);
+            }}
+          />
+          <div
+            className="cmp-context-menu"
+            role="menu"
+            style={{ left: ctxMenu.x, top: ctxMenu.y }}
+          >
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                openSurfaceInPane(ctxMenu.pane);
+                setCtxMenu(null);
+              }}
+            >
+              Open in new pane
+            </button>
+          </div>
+        </>
+      )}
       <CreateMenuModal
         open={createOpen}
         types={SHELL_CREATE_TYPES}
@@ -619,6 +709,308 @@ function Shell({ session, theme, chooseTheme, onSignOut }: ShellProps) {
         }}
       />
     </div>
+  );
+}
+
+
+// ---------------------------------------------------------------
+// The pane beside the rail (card 2, Stage 1.1): its content is
+// a product of the selected rail surface — the surface's own
+// structure, never the surface list the rail already shows.
+// Surfaces with no secondary structure (Search: one search
+// box; Imports: one staging workflow) render nothing here —
+// the pane collapses rather than repeat the navigation.
+// Every list comes from the API under the member's own
+// context, so permission filtering has already happened
+// before anything is counted or grouped (the standing rule).
+// ---------------------------------------------------------------
+
+const INBOX_PANE_VIEWS: { id: string; label: string; icon: IconName }[] = [
+  { id: "default", label: "Default", icon: "inbox" },
+  { id: "signal", label: "Signal", icon: "spark" },
+  { id: "noise", label: "Noise", icon: "bell" },
+  { id: "snoozed", label: "Snoozed", icon: "help" },
+  { id: "done", label: "Done", icon: "check" },
+];
+
+async function surfacePaneGroups(
+  session: Session,
+  surface: string,
+): Promise<SidebarGroup[]> {
+  try {
+    switch (surface) {
+      case "messages": {
+        const result = await api.messagingSpaces(session);
+        const row = (s: SpaceView) => ({
+          id: s.id,
+          label: s.name || "Untitled",
+          icon: "chat" as IconName,
+          badge: s.unread_count ?? 0,
+        });
+        const groups: SidebarGroup[] = [
+          {
+            title: "Channels",
+            items: result.spaces
+              .filter((s) => s.kind === "Channel" || s.kind === "GroupConversation")
+              .map(row),
+            emptyText: "No conversations yet",
+          },
+          {
+            title: "Direct messages",
+            items: result.spaces.filter((s) => s.kind === "DirectMessage").map(row),
+            emptyText: "No conversations yet",
+          },
+        ];
+        const agents = result.spaces.filter((s) => s.kind === "AgentConversation");
+        if (agents.length > 0) {
+          groups.push({ title: "Agents", items: agents.map(row) });
+        }
+        return groups;
+      }
+      case "mail": {
+        const [conns, threads, drafts] = await Promise.all([
+          api.providerConnections(session),
+          api.mailThreads(session),
+          api.mailDrafts(session),
+        ]);
+        return [
+          {
+            title: "Accounts",
+            items: conns.connections
+              .filter((c) => c.kind === "mail")
+              .map((c) => ({
+                id: c.id,
+                label: c.external_account,
+                icon: "mail" as IconName,
+              })),
+            emptyText: "No accounts connected",
+          },
+          {
+            title: "Folders",
+            items: [
+              {
+                id: "threads",
+                label: "Threads",
+                icon: "mail" as IconName,
+                badge: threads.threads.length,
+              },
+              {
+                id: "drafts",
+                label: "Drafts",
+                icon: "document" as IconName,
+                badge: drafts.drafts.length,
+              },
+            ],
+          },
+        ];
+      }
+      case "files": {
+        const result = await api.files(session);
+        return [
+          {
+            items: result.files.map((f) => ({
+              id: f.item_id,
+              label: f.name,
+              icon: "document" as IconName,
+            })),
+            emptyText: "No files yet",
+          },
+        ];
+      }
+      case "tasks": {
+        const result = await api.projects(session);
+        return [
+          {
+            title: "Views",
+            items: [
+              { id: "all", label: "All tasks" },
+              { id: "list", label: "List" },
+              { id: "board", label: "Board" },
+              { id: "timeline", label: "Timeline" },
+            ],
+          },
+          {
+            title: "Projects",
+            items: result.projects.map((p) => ({ id: `project:${p.id}`, label: p.name })),
+            emptyText: "No projects yet",
+          },
+        ];
+      }
+      case "documents": {
+        const result = await api.documents(session);
+        return [
+          {
+            items: result.documents.map((d) => ({
+              id: d.id,
+              label: d.name || "(untitled)",
+              icon: "document" as IconName,
+            })),
+            emptyText: "No documents yet",
+          },
+        ];
+      }
+      case "calendar": {
+        const result = await api.providerConnections(session);
+        return [
+          {
+            title: "Calendars",
+            items: result.connections
+              .filter((c) => c.kind === "calendar")
+              .map((c) => ({
+                id: c.id,
+                label: c.external_account,
+                icon: "calendar" as IconName,
+              })),
+            emptyText: "No calendars connected",
+          },
+        ];
+      }
+      case "databases": {
+        const result = await api.databases(session);
+        return [
+          {
+            items: result.databases.map((d) => ({
+              id: d.id,
+              label: d.name,
+              icon: "database" as IconName,
+            })),
+            emptyText: "No databases yet",
+          },
+        ];
+      }
+      case "crm": {
+        const [companies, contacts, queue] = await Promise.all([
+          api.crmCompanies(session),
+          api.crmContacts(session),
+          api.crmEnrichmentQueue(session),
+        ]);
+        return [
+          {
+            title: "Objects",
+            items: [
+              {
+                id: "companies",
+                label: "Companies",
+                icon: "building" as IconName,
+                badge: companies.companies.length,
+              },
+              {
+                id: "contacts",
+                label: "Contacts",
+                icon: "user" as IconName,
+                badge: contacts.contacts.length,
+              },
+              {
+                id: "enrichment",
+                label: "Enrichment queue",
+                icon: "spark" as IconName,
+                badge: queue.offers.length,
+              },
+            ],
+          },
+        ];
+      }
+      case "export": {
+        const result = await api.exports(session);
+        return [
+          {
+            title: "Exports",
+            items: result.exports.map((x) => ({
+              id: x.item_id,
+              label: `${x.state} · ${new Date(x.as_of).toLocaleDateString()}`,
+              icon: "export" as IconName,
+            })),
+            emptyText: "No exports yet",
+          },
+        ];
+      }
+      default:
+        return [];
+    }
+  } catch {
+    // A failed list leaves the pane empty, never an error
+    // wall: the surface itself reports its own load failures.
+    return [];
+  }
+}
+
+function SurfacePane({
+  session,
+  surface,
+  arg,
+  counts,
+  open,
+  openContext,
+  onCreate,
+}: {
+  session: Session;
+  surface: string;
+  arg?: string;
+  counts: Record<string, number>;
+  open: (p: PaneState, e?: React.MouseEvent) => void;
+  openContext: (p: PaneState, e: React.MouseEvent) => void;
+  onCreate: () => void;
+}) {
+  const [groups, setGroups] = useState<SidebarGroup[] | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    setGroups(null);
+    (async () => {
+      const built = await surfacePaneGroups(session, surface);
+      if (live) setGroups(built);
+    })();
+    return () => {
+      live = false;
+    };
+  }, [session, surface]);
+
+  // No secondary structure: the pane collapses to nothing.
+  if (surface === "search" || surface === "imports") return null;
+
+  const meta = SHELL_SURFACES.find((s) => s.surface === surface);
+  const title = meta?.label ?? surface;
+
+  let paneGroups: SidebarGroup[];
+  let activeId: string | undefined;
+  if (surface === "inbox") {
+    // The inbox's structure is its triage views; the counts
+    // are already the shell's own, refreshed on every change.
+    paneGroups = [
+      {
+        items: INBOX_PANE_VIEWS.map((v) => ({ ...v, badge: counts[v.id] ?? 0 })),
+      },
+    ];
+    activeId = arg ?? "default";
+  } else {
+    paneGroups = groups ?? [];
+    activeId =
+      arg ?? (surface === "tasks" ? "all" : surface === "crm" ? "companies" : undefined);
+  }
+
+  // The head row and groups are the pane sidebar's own
+  // parts (card 2), composed directly here as the Stage 1
+  // shell composed its primitives: the aside supplies the
+  // column's surface and padding, so the library component's
+  // outer wrapper is not nested inside it.
+  return (
+    <>
+      <div className="cmp-pane-head-row">
+        <span className="cmp-pane-title">
+          {title}
+          <Icon name="chevron-down" size={14} />
+        </span>
+        {surface !== "export" && (
+          <CreateAffordance variant="split" label="New" onCreate={onCreate} />
+        )}
+      </div>
+      <SidebarGroups
+        groups={paneGroups}
+        activeId={activeId}
+        onSelect={(id, e) => open({ surface, arg: id }, e)}
+        onContextMenuItem={(id, e) => openContext({ surface, arg: id }, e)}
+      />
+    </>
   );
 }
 
@@ -670,21 +1062,21 @@ function PaneBody({
         />
       );
     case "files":
-      return <FilesPane session={session} />;
+      return <FilesPane session={session} initialFileId={pane.arg} />;
     case "tasks":
-      return <TasksPane session={session} />;
+      return <TasksPane session={session} initialArg={pane.arg} />;
     case "documents":
-      return <DocumentsPane session={session} />;
+      return <DocumentsPane session={session} initialDocumentId={pane.arg} />;
     case "messages":
-      return <MessagesPane session={session} />;
+      return <MessagesPane session={session} initialSpaceId={pane.arg} />;
     case "databases":
-      return <DatabasesPane session={session} />;
+      return <DatabasesPane session={session} initialDatabaseId={pane.arg} />;
     case "mail":
       return <MailPane session={session} />;
     case "calendar":
       return <CalendarPane session={session} />;
     case "crm":
-      return <CrmPane session={session} />;
+      return <CrmPane session={session} initialSection={pane.arg} />;
     case "imports":
       return <ImportsPane session={session} />;
     case "export":
@@ -838,7 +1230,13 @@ function InboxPane({
   );
 }
 
-function FilesPane({ session }: { session: Session }) {
+function FilesPane({
+  session,
+  initialFileId,
+}: {
+  session: Session;
+  initialFileId?: string;
+}) {
   const [files, setFiles] = useState<
     { item_id: string; name: string; size: number; state: string; content_type: string }[]
   >([]);
@@ -879,7 +1277,10 @@ function FilesPane({ session }: { session: Session }) {
       {files.length === 0 && <p className="muted">No files yet.</p>}
       <ul className="entries">
         {files.map((f) => (
-          <li key={f.item_id} className="entry">
+          <li
+            key={f.item_id}
+            className={f.item_id === initialFileId ? "entry selected" : "entry"}
+          >
             <div className="entry-main">
               <span>{f.name}</span>
               <span className="muted">
@@ -894,7 +1295,13 @@ function FilesPane({ session }: { session: Session }) {
 }
 
 
-function DocumentsPane({ session }: { session: Session }) {
+function DocumentsPane({
+  session,
+  initialDocumentId,
+}: {
+  session: Session;
+  initialDocumentId?: string;
+}) {
   const [documents, setDocuments] = useState<
     { id: string; name: string; body_text: string }[]
   >([]);
@@ -924,6 +1331,21 @@ function DocumentsPane({ session }: { session: Session }) {
     const list = await api.documentComments(session, id);
     setComments(list.comments);
   };
+
+  // The pane beside the rail names the document to open
+  // (Stage 1.1); open it once the list has loaded.
+  const openedFromPane = useRef<string | null>(null);
+  useEffect(() => {
+    if (
+      initialDocumentId &&
+      openedFromPane.current !== initialDocumentId &&
+      documents.some((d) => d.id === initialDocumentId)
+    ) {
+      openedFromPane.current = initialDocumentId;
+      void open(initialDocumentId);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [documents, initialDocumentId]);
 
   const create = async () => {
     const created = await api.createDocument(session, "", "Untitled body");
@@ -995,7 +1417,13 @@ function DocumentsPane({ session }: { session: Session }) {
 }
 
 
-function DatabasesPane({ session }: { session: Session }) {
+function DatabasesPane({
+  session,
+  initialDatabaseId,
+}: {
+  session: Session;
+  initialDatabaseId?: string;
+}) {
   const [databaseId, setDatabaseId] = useState<string | null>(null);
   const [data, setData] = useState<DatabaseView | null>(null);
   const [name, setName] = useState("");
@@ -1013,6 +1441,16 @@ function DatabasesPane({ session }: { session: Session }) {
     },
     [session],
   );
+
+  // The pane beside the rail names the database to open
+  // (Stage 1.1), from the list endpoint added in the same
+  // pass.
+  useEffect(() => {
+    if (initialDatabaseId) {
+      setDatabaseId(initialDatabaseId);
+      void load(initialDatabaseId);
+    }
+  }, [initialDatabaseId, load]);
 
   const create = async () => {
     if (!name.trim()) return;
@@ -1101,12 +1539,35 @@ function DatabasesPane({ session }: { session: Session }) {
   );
 }
 
-function TasksPane({ session }: { session: Session }) {
+function TasksPane({
+  session,
+  initialArg,
+}: {
+  session: Session;
+  initialArg?: string;
+}) {
   const [groups, setGroups] = useState<
-    { label: string; tasks: { id: string; title: string; status: string; priority: string | null }[] }[]
+    {
+      label: string;
+      tasks: {
+        id: string;
+        title: string;
+        status: string;
+        priority: string | null;
+        project_id: string | null;
+      }[];
+    }[]
   >([]);
   const [projects, setProjects] = useState<{ id: string; name: string; status: string }[]>([]);
-  const [form, setForm] = useState<"list" | "board" | "timeline">("list");
+  // The pane beside the rail steers this surface (Stage 1.1):
+  // a view name picks the form, "project:<id>" filters to one
+  // project, anything else is the plain all-tasks list.
+  const [form, setForm] = useState<"list" | "board" | "timeline">(
+    initialArg === "board" || initialArg === "timeline" ? initialArg : "list",
+  );
+  const projectId = initialArg?.startsWith("project:")
+    ? initialArg.slice("project:".length)
+    : null;
   const [title, setTitle] = useState("");
   const [error, setError] = useState<string | null>(null);
   const load = useCallback(async () => {
@@ -1143,6 +1604,17 @@ function TasksPane({ session }: { session: Session }) {
       setError(e instanceof Error ? e.message : "status change failed");
     }
   };
+  const visibleGroups = projectId
+    ? groups
+        .map((g) => ({
+          ...g,
+          tasks: g.tasks.filter((t) => t.project_id === projectId),
+        }))
+        .filter((g) => g.tasks.length > 0)
+    : groups;
+  const projectName = projectId
+    ? (projects.find((p) => p.id === projectId)?.name ?? "the selected project")
+    : null;
   return (
     <div className="surface">
       {error && <p className="error">{error}</p>}
@@ -1166,7 +1638,8 @@ function TasksPane({ session }: { session: Session }) {
           Create task
         </button>
       </div>
-      {groups.map((g) => (
+      {projectName && <p className="muted">Showing tasks in {projectName}.</p>}
+      {visibleGroups.map((g) => (
         <div key={g.label}>
           {form !== "list" && <h3>{g.label}</h3>}
           <ul className="entries">
@@ -1390,7 +1863,13 @@ function KeymapOverlay({ close }: { close: () => void }) {
   );
 }
 
-function MessagesPane({ session }: { session: Session }) {
+function MessagesPane({
+  session,
+  initialSpaceId,
+}: {
+  session: Session;
+  initialSpaceId?: string;
+}) {
   const [spaces, setSpaces] = useState<SpaceView[]>([]);
   const [directory, setDirectory] = useState<SpaceView[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
@@ -1410,11 +1889,19 @@ function MessagesPane({ session }: { session: Session }) {
       ]);
       setSpaces(mine.spaces);
       setDirectory(all.spaces);
-      if (!selected && mine.spaces.length > 0) setSelected(mine.spaces[0].id);
+      if (!selected && mine.spaces.length > 0) {
+        // The pane beside the rail names the space to open
+        // (Stage 1.1); without one, the first space stands.
+        const preferred =
+          initialSpaceId && mine.spaces.some((s) => s.id === initialSpaceId)
+            ? initialSpaceId
+            : mine.spaces[0].id;
+        setSelected(preferred);
+      }
     } catch {
       setNotice("Could not load spaces.");
     }
-  }, [session, selected]);
+  }, [session, selected, initialSpaceId]);
 
   const loadMessages = useCallback(async () => {
     if (!selected) return;
@@ -1994,7 +2481,13 @@ function recordText(record: CrmRecordView, keys: string[]): string {
   return "";
 }
 
-function CrmPane({ session }: { session: Session }) {
+function CrmPane({
+  session,
+  initialSection,
+}: {
+  session: Session;
+  initialSection?: string;
+}) {
   const [companies, setCompanies] = useState<CrmRecordView[]>([]);
   const [contacts, setContacts] = useState<CrmRecordView[]>([]);
   const [offers, setOffers] = useState<EnrichmentOfferView[]>([]);
@@ -2034,6 +2527,13 @@ function CrmPane({ session }: { session: Session }) {
     }
   };
 
+  // The pane beside the rail names a section (Stage 1.1);
+  // scroll it into view when the surface opens on it.
+  useEffect(() => {
+    if (!initialSection) return;
+    document.getElementById(`crm-${initialSection}`)?.scrollIntoView();
+  }, [initialSection, companies, contacts, offers]);
+
   return (
     <div className="surface">
       {error && <p className="error">{error}</p>}
@@ -2066,7 +2566,7 @@ function CrmPane({ session }: { session: Session }) {
           Show board
         </button>
       </div>
-      <h4>Companies</h4>
+      <h4 id="crm-companies">Companies</h4>
       <ul className="entries">
         {companies.map((company) => (
           <li key={company.id} className="entry">
@@ -2109,7 +2609,7 @@ function CrmPane({ session }: { session: Session }) {
           Add company
         </button>
       </div>
-      <h4>Contacts</h4>
+      <h4 id="crm-contacts">Contacts</h4>
       <ul className="entries">
         {contacts.map((contact) => (
           <li key={contact.id} className="entry">
@@ -2154,7 +2654,7 @@ function CrmPane({ session }: { session: Session }) {
       )}
       {offers.length > 0 && (
         <>
-          <h4>Enrichment review queue</h4>
+          <h4 id="crm-enrichment">Enrichment review queue</h4>
           {offers.map((offer) => (
             <div key={offer.id} className="entry">
               <span className="muted">

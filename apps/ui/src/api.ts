@@ -225,6 +225,8 @@ export const api = {
     }),
   getDatabase: (session: Session, id: string) =>
     call<DatabaseView>(session, "GET", `/api/databases/${id}`),
+  databases: (session: Session) =>
+    call<{ databases: { id: string; name: string }[] }>(session, "GET", "/api/databases"),
   addDatabaseRow: (session: Session, id: string, values: unknown[]) =>
     call<DatabaseRowView>(session, "POST", `/api/databases/${id}/rows`, { values }),
   files: (session: Session) =>

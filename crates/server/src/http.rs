@@ -1408,6 +1408,13 @@ impl<S: Store + BlobStore> App<S> {
                 ok(task_json(&task))
             }
             // ---- databases (S15, on the runtime-metadata schema model) ----
+            ("GET", ["api", "databases"]) => {
+                let ctx = self.ctx(req)?;
+                let objects = self.domain.list_databases(&ctx).map_err(domain_error)?;
+                ok(serde_json::json!({
+                    "databases": objects.iter().map(database_json).collect::<Vec<_>>(),
+                }))
+            }
             ("POST", ["api", "databases"]) => {
                 let ctx = self.ctx(req)?;
                 let body = req

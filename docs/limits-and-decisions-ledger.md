@@ -1782,3 +1782,92 @@ code lands, not retrospectively.
      stroke work throughout; the reference icon rail
      reads filled rather than stroked, which is the
      standing difference behind the shell's B grade.
+214. **Stage 1.1: the pane beside the rail is contextual
+     (Shaw's directive, 2026-12-08).** Stage 1 shipped the
+     sidebar carrying a flat surface-navigation list next
+     to the icon rail — the two menus mirrored one another.
+     Shaw rejected that: the rail is the surface menu, and
+     the pane beside it must be a product of the selected
+     surface. The pane now renders, per surface: Inbox —
+     the triage views (Default/Signal/Noise/Snoozed/Done)
+     with the shell's own live counts; Messages — Channels
+     (channels and group conversations), Direct messages,
+     and Agents when agent conversations exist, with
+     unread badges; Mail — connected accounts and the
+     Threads/Drafts folders with counts; Files — the flat
+     file list (the file model has no folder hierarchy in
+     this build, so no tree is invented); Tasks — Views
+     (All tasks/List/Board/Timeline) and Projects;
+     Documents — the document list; Calendar — connected
+     calendars; Databases — the database list; CRM —
+     Companies/Contacts/Enrichment queue with counts;
+     Export — past exports (and no create affordance: an
+     export is made from the surface, not the pane).
+     Search and Imports have no secondary structure — one
+     search box, one staging workflow — so the pane
+     collapses to nothing rather than repeat the
+     navigation. Settings is not a rail surface in this
+     build, so card 5's sidebar stays staged (entry 213d
+     stands). Every list is read through the API under the
+     member's own context, so permission filtering happens
+     server-side before anything is counted or grouped.
+     Three supporting changes: (a) a database list
+     endpoint (GET /api/databases) with a domain listing
+     that filters by read standing before display — no
+     enumeration path existed, because databases are
+     registry definitions the search corpus does not
+     index; (b) rail icons carry a custom tooltip (the
+     surface's name, shown on hover and keyboard focus,
+     native title removed so the two never double up),
+     and the rail column is stacking-lifted so tooltips
+     paint over the pane; (c) the shell composes the pane
+     sidebar's head row and groups directly, as Stage 1
+     composed primitives, rather than nesting the library
+     component's outer wrapper inside the shell's aside.
+     Selecting a pane row steers the surface in the
+     content region: a space, document, database, or file
+     opens; a task view or project filters the task
+     surface; a CRM row scrolls to its section.
+215. **Stage 1.1: swap-by-default navigation (Shaw's
+     directive, 2026-12-08).** An ordinary open — a rail
+     pick, a pane row, a link between items — now replaces
+     the focused pane's content; the pane count never
+     grows from an ordinary click. This is a deliberate
+     divergence from the reference shell model's
+     pane-accumulating default, recorded as Shaw's product
+     decision: he hit the pane-limit notice during his
+     first exploration of the stand-up and ruled the
+     accumulation out ("not six panes on the page at the
+     same time"). The pane machinery survives only as an
+     explicit, deliberate secondary action, in three forms:
+     modifier-click (Ctrl/Cmd) on a rail item or pane row,
+     a right-click context menu offering "Open in new
+     pane", and the existing Mod+\ split shortcut. The
+     pane-limit notice can now occur only on that
+     deliberate path. Pre-existing multi-pane layouts load
+     unchanged — an ordinary open swaps the focused pane
+     rather than silently destroying an arrangement the
+     member built deliberately. Card 1's behaviour text
+     was updated to match (swap-by-default; panes opt-in
+     only).
+216. **Stage 1.1: cards 1–2 re-graded.** Card 0b workflow,
+     harness screenshots against the cards' named crops
+     (icon rail and pane sidebar, both themes), plus
+     hover shots proving the rail tooltip. Card 1: B
+     light, B dark — unchanged basis: the layout, tones,
+     and the new contextual pane match the reference's
+     model (the pane-sidebar crops evidence exactly this
+     shape: surface title, create affordance, the
+     surface's own grouped lists), and the standing
+     difference remains the original stroke icon set
+     against the reference's filled one. Card 2: B light,
+     B dark — the component itself is unchanged from
+     Stage 1; what changed is its content model, which
+     now matches the reference instead of the flat
+     navigation list Stage 1 borrowed. The tooltip is
+     graded as part of card 1: visible on hover and focus
+     in both themes, naming the surface, floating over
+     the pane. One grading fix landed during the pass:
+     the rail column's stacking lift in entry 214(b).
+     Nothing below B in either theme; no divergence
+     beyond entries 214–215 needs recording.

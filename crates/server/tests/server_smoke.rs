@@ -649,6 +649,19 @@ fn http_databases_end_to_end() {
     assert_eq!(status, 200, "{body}");
     let db = body["id"].as_str().unwrap().to_string();
 
+    // The list endpoint (Stage 1.1, for the shell's Databases
+    // pane) enumerates the workspace's Databases, this one
+    // included.
+    let (status, body) = client.call("GET", "/api/databases", Some(&token), Some(&ws), None);
+    assert_eq!(status, 200, "{body}");
+    let listed = body["databases"].as_array().unwrap();
+    assert!(
+        listed
+            .iter()
+            .any(|d| d["id"].as_str() == Some(db.as_str()) && d["name"] == "CRM"),
+        "created database missing from the list: {body}"
+    );
+
     // Read it back: fields projected, no rows yet.
     let (status, body) = client.call(
         "GET",
