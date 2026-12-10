@@ -37,12 +37,26 @@ pub enum ImportTarget {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(
+        export,
+        export_to = "../../../apps/ui/src/api-types.ts",
+        rename_all = "snake_case"
+    )
+)]
 pub enum DuplicatePolicy {
     Skip,
     Update,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
 pub struct FieldMapping {
     pub source_field: String,
     /// A field identifier (hex) for Object targets; one of
@@ -52,6 +66,11 @@ pub struct FieldMapping {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
 pub struct ImportObject {
     pub source_id: String,
     pub fields: Vec<(String, String)>,
@@ -67,11 +86,23 @@ impl ImportObject {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
 pub struct ImportPlan {
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub id: Id,
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub workspace_id: Id,
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub created_by: Id,
     pub source_kind: String,
+    #[cfg_attr(
+        feature = "ts",
+        ts(type = "{ \"Object\": string } | \"Tasks\" | \"Documents\"")
+    )]
     pub target: ImportTarget,
     pub mapping: Vec<FieldMapping>,
     /// Target field (or built-in name) -> default raw value,
@@ -83,17 +114,24 @@ pub struct ImportPlan {
     pub ignored_fields: Vec<String>,
     /// The importer's stated offset from UTC, in minutes, used
     /// for timezone-less source times.
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub timezone_offset_minutes: i64,
     pub currency: String,
     pub duplicate_policy: DuplicatePolicy,
     pub notify_assignees: bool,
     pub objects: Vec<ImportObject>,
     pub executed: bool,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub created_at: i64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
 pub enum PreviewClass {
     Create,
     Update,
@@ -102,28 +140,49 @@ pub enum PreviewClass {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
 pub struct PreviewEntry {
     pub source_id: String,
     pub class: PreviewClass,
     pub reason: String,
+    #[cfg_attr(feature = "ts", ts(type = "string | null"))]
     pub target_id: Option<Id>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
 pub struct BatchOutcome {
     pub source_id: String,
     /// created | updated | skipped | failed | undone |
     /// not_undone
     pub outcome: String,
+    #[cfg_attr(feature = "ts", ts(type = "string | null"))]
     pub target_id: Option<Id>,
     pub reason: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
 pub struct ImportBatch {
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub item_id: Id,
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub workspace_id: Id,
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub plan_id: Id,
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub importer_id: Id,
     /// in_progress | completed | partially_undone | undone
     pub state: String,
@@ -131,7 +190,9 @@ pub struct ImportBatch {
     /// The single completion notification record for the
     /// importer, naming counts by class.
     pub notification: Option<String>,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub created_at: i64,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub completed_at: Option<i64>,
 }
 

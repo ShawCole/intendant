@@ -8,18 +8,30 @@ use serde::{Deserialize, Serialize};
 // ---------------------------------------------------------------- S01
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
 pub enum UserState {
     Active,
     Suspended,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
 pub struct UserAccount {
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub id: Id,
     /// Normalised sign-in address (trimmed, case-folded).
     pub email: String,
     pub display_name: String,
     pub state: UserState,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub created_at: i64,
 }
 
@@ -493,6 +505,11 @@ pub struct Tag {
 // ---------------------------------------------------------------- S07
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
 pub enum FileOrigin {
     DirectUpload,
     MailAttachment,
@@ -503,6 +520,11 @@ pub enum FileOrigin {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
 pub enum FileState {
     Staged,
     Processing,
@@ -514,13 +536,22 @@ pub enum FileState {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
 pub struct FileRecord {
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub item_id: Id,
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub workspace_id: Id,
     pub name: String,
+    #[cfg_attr(feature = "ts", ts(type = "string | null"))]
     pub folder_id: Option<Id>,
     pub origin: FileOrigin,
     pub state: FileState,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub size: u64,
     /// SHA-256 of the content, hex encoded.
     pub fingerprint: String,
@@ -533,12 +564,15 @@ pub struct FileRecord {
     pub preview_available: bool,
     /// Set when the file was extracted from a source item: the source
     /// and the attachment position within it. The pair is unique.
+    #[cfg_attr(feature = "ts", ts(type = "string | null"))]
     pub source_item_id: Option<Id>,
     pub source_position: Option<u32>,
     /// While true and the file has no grants of its own, its sharing
     /// is exactly its source's sharing.
     pub inherits_source_sharing: bool,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub deleted_at: Option<i64>,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub created_at: i64,
 }
 
@@ -597,6 +631,11 @@ pub struct ReasonInstance {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
 pub enum TriageState {
     Pending,
     Done,
@@ -604,6 +643,11 @@ pub enum TriageState {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
 pub enum SeenState {
     Unseen,
     Seen,
@@ -677,12 +721,22 @@ pub struct AuditEntry {
 /// each other: search indexing, inbox intake, and sharing derivation
 /// all consume this log.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
 pub struct DomainEvent {
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub seq: u64,
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub workspace_id: Id,
     pub kind: String,
+    #[cfg_attr(feature = "ts", ts(type = "string | null"))]
     pub actor_id: Option<Id>,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub at: i64,
+    #[cfg_attr(feature = "ts", ts(type = "unknown"))]
     pub data: serde_json::Value,
 }
 

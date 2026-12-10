@@ -32,19 +32,29 @@ use serde::{Deserialize, Serialize};
 const GIB: u64 = 1 << 30;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
 pub struct PlanDefinition {
     pub id: String,
     pub name: String,
     /// Cents per seat-month on annual billing.
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub price_cents_annual: i64,
     /// Cents per seat-month on monthly billing, when it
     /// differs.
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub price_cents_monthly: Option<i64>,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub storage_bytes_per_seat: u64,
     /// None means unlimited.
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub connected_mail_accounts: Option<u64>,
     /// Decision D6 (entry 135): absolute published defaults,
     /// operator-configurable.
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub ai_credits_per_seat_month: u64,
 }
 
@@ -94,11 +104,20 @@ pub fn plan_by_id(id: &str) -> Option<PlanDefinition> {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
 pub struct PlanAssignment {
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub workspace_id: Id,
     pub plan_id: String,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub seats: u64,
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub assigned_by: Id,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub assigned_at: i64,
 }
 
@@ -121,33 +140,66 @@ impl EntitlementRefusal {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
 pub struct EntitlementStatus {
     pub plan: PlanDefinition,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub seats: u64,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub storage_used_bytes: u64,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub storage_limit_bytes: u64,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub mail_accounts_used: u64,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub mail_accounts_limit: Option<u64>,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub ai_credits_per_seat_month: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
 pub struct MemberUsage {
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub member_id: Id,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub file_count: u64,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub file_bytes: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
 pub struct WorkspaceUsage {
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub storage_used_bytes: u64,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub storage_limit_bytes: u64,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub mail_accounts_used: u64,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub member_count: u64,
     pub per_member_files: Vec<MemberUsage>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
 pub struct ManifestEntry {
     pub class: String,
     pub count: usize,

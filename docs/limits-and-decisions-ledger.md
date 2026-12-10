@@ -2087,3 +2087,36 @@ code lands, not retrospectively.
      product shell as well as the harness, since both
      resolve tokens through the same [data-theme]
      subtrees. Device-side confirmation is Shaw's reload.
+227. **Protocol views extracted; TypeScript wire types are
+     generated, never hand-mirrored (D6, Shaw approved
+     2026-12-10).** The server's HTTP responses were assembled
+     by hand in the HTTP layer — some 150 ad-hoc JSON
+     constructions — while the UI kept its own hand-written
+     copies of the same shapes in its API client. The copies
+     drifted twice in one build stage (entries 222 and 223:
+     a currency wire shape and a relation-entry shape, both
+     discovered by live probing, not by any compiler). The
+     response shapes now live as typed structs in
+     intendant-core-protocol (a views module, one struct per
+     response, conversions from the domain records beside
+     them); the HTTP layer serialises those structs and
+     assembles no JSON of its own. TypeScript types for the
+     UI are generated from the Rust structs with ts-rs
+     (optional, behind a feature; audit entry 2026-12-10)
+     into apps/ui/src/api-types.ts, and the API client
+     consumes the generated types under its historical
+     names. A drift gate (scripts/check-api-types.sh, run
+     by check.sh) regenerates the file and fails if it
+     differs. Wire compatibility was verified two ways:
+     shape-pin tests on the views whose serialisation is
+     not a plain field copy (tagged resolutions, restore
+     elision, comment anchors), and a golden-response diff:
+     28 live endpoints captured before the change and
+     re-captured after, compared as parsed structures.
+     Honest limits, recorded rather than smoothed over:
+     payloads the protocol deliberately carries opaquely
+     (cell values inside a row, a layout document, presence
+     detail) are typed as unknown in the generated types,
+     and the shell narrows them at its own boundary; the
+     export/import manifest shapes ride on the domain
+     records, which received the same generated treatment.

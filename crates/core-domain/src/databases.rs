@@ -271,16 +271,29 @@ pub struct ObjectDefinition {
 
 /// A Record: one Row. Its identifier is its Item identifier.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
 pub struct DbRecord {
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub id: crate::Id,
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub object_id: crate::Id,
     /// Cells by Field identifier (hex). A missing key is an
     /// empty Cell; every Row has exactly one Cell per Column.
+    #[cfg_attr(feature = "ts", ts(type = "Record<string, unknown>"))]
     pub cells: BTreeMap<String, CellValue>,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub created_at: i64,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub updated_at: i64,
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub created_by: crate::Id,
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub updated_by: crate::Id,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub position: i64,
     /// The deletion marker System Field. Row deletion is hard
     /// and immediate on every read surface; the tombstone is

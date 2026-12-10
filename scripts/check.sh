@@ -11,4 +11,5 @@ cargo test --workspace --locked
 bash scripts/check-deps.sh
 bash scripts/check-licenses.sh
 bash scripts/check-names.sh
+bash scripts/check-api-types.sh
 echo "check: all gates green"

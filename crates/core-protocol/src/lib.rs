@@ -15,6 +15,8 @@
 //! or a structured error whose class matches the domain's error
 //! classes, so clients never parse prose.
 
+pub mod views;
+
 use serde::{Deserialize, Serialize};
 
 /// One protocol call. `method` names an operation from the
@@ -65,6 +67,11 @@ impl ProtocolResponse {
 /// service_unavailable) so the classes agree across every
 /// surface.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
 pub struct ProtocolError {
     pub class: String,
     pub message: String,

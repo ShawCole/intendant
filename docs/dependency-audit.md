@@ -534,3 +534,16 @@ dual-license expressions elect their MIT or Apache-2.0 path):
 - zerovec-derive — Unicode-3.0
 - zlib-rs — Zlib
 - zmij — MIT
+
+### 2026-12-10 — D6 protocol-view extraction (build venue: the owner's GCP VM)
+
+- ts-rs 11.1.0 — license: MIT. Optional dependency of
+  intendant-core-protocol and intendant-core-domain, behind the
+  `ts` feature; used only to generate the UI's TypeScript wire
+  types (apps/ui/src/api-types.ts) from the Rust protocol views
+  at build/test time. Never linked into the server binary.
+- ts-rs-macros 11.1.0 — license: MIT. Procedural-macro companion
+  of ts-rs, same role and constraints.
+- termcolor 1.4.1 — license: Unlicense OR MIT. Transitive
+  dependency of ts-rs (terminal colour in its export
+  reporting); same build-time-only role.

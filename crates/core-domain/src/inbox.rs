@@ -1092,6 +1092,15 @@ impl<S: Store> Domain<S> {
 /// Conservative.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(
+        export,
+        export_to = "../../../apps/ui/src/api-types.ts",
+        rename_all = "snake_case"
+    )
+)]
 pub enum ClassificationSensitivity {
     /// No automatic classification: everything is Signal unless a
     /// Classification Rule says otherwise.

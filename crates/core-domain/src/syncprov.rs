@@ -26,6 +26,11 @@ use std::sync::Mutex;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
 pub enum ProviderKind {
     Mail,
     Calendar,
@@ -33,6 +38,15 @@ pub enum ProviderKind {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(
+        export,
+        export_to = "../../../apps/ui/src/api-types.ts",
+        rename_all = "snake_case"
+    )
+)]
 pub enum ConnectionState {
     Connected,
     Disconnected,
@@ -40,6 +54,15 @@ pub enum ConnectionState {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(
+        export,
+        export_to = "../../../apps/ui/src/api-types.ts",
+        rename_all = "snake_case"
+    )
+)]
 pub enum StreamState {
     Initialising,
     Live,
@@ -49,11 +72,19 @@ pub enum StreamState {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
 pub struct ProviderConnection {
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub id: crate::Id,
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub workspace_id: crate::Id,
     /// The owning member for a personal connection; None for a
     /// workspace-owned connection.
+    #[cfg_attr(feature = "ts", ts(type = "string | null"))]
     pub owner_user_id: Option<crate::Id>,
     pub kind: ProviderKind,
     pub provider: String,
@@ -70,14 +101,24 @@ pub struct ProviderConnection {
     /// Provider objects that failed to parse, counted and reported
     /// to the owner; they never block the rest of a sync.
     pub parse_failures: u32,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub created_at: i64,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub updated_at: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
 pub struct SyncStream {
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub id: crate::Id,
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub connection_id: crate::Id,
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub workspace_id: crate::Id,
     pub external_object_id: String,
     pub state: StreamState,
@@ -86,9 +127,11 @@ pub struct SyncStream {
     pub checkpoint: String,
     pub backfill_cursor: Option<String>,
     pub backfill_complete: bool,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub last_success_at: Option<i64>,
     pub last_error: Option<String>,
     pub consecutive_errors: u32,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub next_attempt_at: i64,
 }
 

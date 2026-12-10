@@ -17,6 +17,7 @@ import {
   ImportPreviewEntryView,
   PlanView,
   DatabaseView,
+  FileView,
   MailDraftView,
   MailMessageView,
   MailThreadView,
@@ -24,6 +25,7 @@ import {
   ProviderConnectionView,
   SyncStreamView,
   SpaceView,
+  TimelineEntry,
   saveSession,
   Session,
 } from "./api";
@@ -1517,7 +1519,7 @@ function FilesPane({
   initialFileId?: string;
 }) {
   const [files, setFiles] = useState<
-    { item_id: string; name: string; size: number; state: string; content_type: string }[]
+    FileView[]
   >([]);
   const [error, setError] = useState<string | null>(null);
   const load = useCallback(async () => {
@@ -1760,7 +1762,7 @@ function dbRecords(
   return view.rows.map((row) => {
     const values: Record<string, unknown> = {};
     for (const f of view.fields) {
-      const cell = row.values[f.id];
+      const cell = row.values[f.id] as { type: string; value: unknown } | null | undefined;
       let v: unknown = cell ? cell.value : null;
       if (relFields.has(f.id)) {
         // Two sources, one result: the cell itself carries
@@ -3014,7 +3016,7 @@ function CrmPane({
   >(null);
   const [createError, setCreateError] = useState<string | null>(null);
   const [timeline, setTimeline] = useState<
-    { target_kind: string; source: string; at: number }[]
+    TimelineEntry[]
   >([]);
   const [companyView, setCompanyView] = useState<ViewState>(EMPTY_VIEW_STATE);
   const [oppView, setOppView] = useState<ViewState>(EMPTY_VIEW_STATE);

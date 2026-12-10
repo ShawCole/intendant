@@ -35,27 +35,54 @@ pub const ATTACHMENT_CEILING: u64 = 18_000_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(
+        export,
+        export_to = "../../../apps/ui/src/api-types.ts",
+        rename_all = "snake_case"
+    )
+)]
 pub enum MessageDirection {
     Inbound,
     Outbound,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
 pub struct MailThreadRec {
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub item_id: crate::Id,
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub workspace_id: crate::Id,
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub connection_id: crate::Id,
     pub provider_thread_id: String,
     pub subject: String,
     pub folder: String,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub last_activity_at: i64,
+    #[cfg_attr(feature = "ts", ts(type = "string | null"))]
     pub shared_inbox_id: Option<crate::Id>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
 pub struct MailMessageRec {
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub id: crate::Id,
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub thread_item_id: crate::Id,
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub workspace_id: crate::Id,
     pub provider_message_id: String,
     pub from: String,
@@ -64,15 +91,22 @@ pub struct MailMessageRec {
     pub bcc: Vec<String>,
     pub subject: String,
     pub body: String,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub sent_at: i64,
     /// Provider order within the thread (application order as the
     /// tie-break after sent time).
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub order: u64,
     pub direction: MessageDirection,
     pub folder: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
 pub struct MailThreadView {
     pub thread: MailThreadRec,
     /// True while any stream of the thread's connection has not
@@ -83,32 +117,61 @@ pub struct MailThreadView {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
 pub struct AttachmentReservation {
     pub name: String,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub declared_size: u64,
     pub fingerprint: String,
+    #[cfg_attr(feature = "ts", ts(type = "string | null"))]
     pub file_id: Option<crate::Id>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(
+        export,
+        export_to = "../../../apps/ui/src/api-types.ts",
+        rename_all = "snake_case"
+    )
+)]
 pub enum DraftState {
     Draft,
     Sent,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
 pub struct MailDraft {
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub id: crate::Id,
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub item_id: crate::Id,
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub workspace_id: crate::Id,
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub connection_id: crate::Id,
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub author_user_id: crate::Id,
     pub author_is_agent: bool,
     /// For agent-authored drafts: the member who asked. The draft
     /// is visible to that member and to no one else until sent.
+    #[cfg_attr(feature = "ts", ts(type = "string | null"))]
     pub requesting_member_id: Option<crate::Id>,
+    #[cfg_attr(feature = "ts", ts(type = "string | null"))]
     pub approved_by: Option<crate::Id>,
+    #[cfg_attr(feature = "ts", ts(type = "string | null"))]
     pub thread_item_id: Option<crate::Id>,
     pub to: Vec<String>,
     pub cc: Vec<String>,
@@ -127,24 +190,42 @@ pub struct MailDraft {
     /// the old key stands).
     #[serde(default)]
     pub send_attempts: u32,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub created_at: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
 pub struct SharedInbox {
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub id: crate::Id,
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub workspace_id: crate::Id,
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub connection_id: crate::Id,
+    #[cfg_attr(feature = "ts", ts(type = "string[]"))]
     pub handler_user_ids: Vec<crate::Id>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
 pub struct SharedThreadState {
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub thread_item_id: crate::Id,
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub workspace_id: crate::Id,
     pub triage: crate::TriageState,
     pub seen: crate::SeenState,
     /// (handler, action, at) per handling action.
+    #[cfg_attr(feature = "ts", ts(type = "[string, string, number][]"))]
     pub handling: Vec<(crate::Id, String, i64)>,
 }
 

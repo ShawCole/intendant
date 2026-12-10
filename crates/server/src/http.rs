@@ -20,6 +20,8 @@ use intendant_core_domain::tasks::{
 use intendant_core_domain::{
     ActorContext, Classification, CollectionView, Domain, DomainError, Id, SearchQuery,
 };
+use intendant_core_protocol::views::*;
+use intendant_core_protocol::ProtocolError;
 
 fn field_type_from_json(text: &str) -> Option<FieldType> {
     Some(match text {
@@ -89,136 +91,6 @@ fn cell_from_json(body: &serde_json::Value) -> Result<Option<CellValue>, Respons
     serde_json::from_value(body.clone())
         .map(Some)
         .map_err(|_| Response::error(400, "validation", "invalid cell value"))
-}
-
-fn row_view_json(view: &intendant_core_domain::databases::RowView) -> serde_json::Value {
-    serde_json::json!({
-        "id": view.record.id.to_hex(),
-        "label": view.label,
-        "values": view.values.iter().map(|(k, v)| (k.clone(), serde_json::to_value(v).unwrap_or(serde_json::Value::Null))).collect::<serde_json::Map<String, serde_json::Value>>(),
-        "relations": serde_json::to_value(&view.relations).unwrap_or(serde_json::Value::Null),
-        "broken_formulas": view.broken_formulas.iter().map(|f| f.to_hex()).collect::<Vec<_>>(),
-        "position": view.record.position,
-        "created_at": view.record.created_at,
-        "updated_at": view.record.updated_at,
-    })
-}
-
-fn database_json(object: &intendant_core_domain::databases::ObjectDefinition) -> serde_json::Value {
-    serde_json::json!({
-        "id": object.id.to_hex(),
-        "name": object.name,
-        "label_field_id": object.label_field_id.to_hex(),
-        "created_at": object.created_at,
-    })
-}
-
-fn field_json(field: &intendant_core_domain::databases::FieldDefinition) -> serde_json::Value {
-    serde_json::json!({
-        "id": field.id.to_hex(),
-        "name": field.name,
-        "label": field.label,
-        "type": format!("{:?}", field.field_type),
-        "options": field.options.iter().map(|o| serde_json::json!({
-            "value": o.value, "label": o.label, "active": o.active,
-        })).collect::<Vec<_>>(),
-        "searchable": field.searchable,
-        "unique": field.unique,
-        "state": format!("{:?}", field.state),
-        "system": field.system,
-    })
-}
-
-fn task_json(task: &intendant_core_domain::tasks::Task) -> serde_json::Value {
-    serde_json::json!({
-        "id": task.id.to_hex(),
-        "title": task.title,
-        "description_text": task.description.plain_text(),
-        "status": task.status.label(),
-        "priority": task.priority.map(|p| p.label()),
-        "assignees": task.assignees.iter().map(|a| serde_json::json!({
-            "actor_id": a.actor_id.to_hex(),
-            "kind": format!("{:?}", a.kind),
-        })).collect::<Vec<_>>(),
-        "creator_id": task.creator_id.to_hex(),
-        "project_id": task.project_id.map(|p| p.to_hex()),
-        "team_shared": task.team_shared,
-        "deleted_at": task.deleted_at,
-        "created_at": task.created_at,
-        "updated_at": task.updated_at,
-    })
-}
-
-fn document_json(document: &intendant_core_domain::documents::DocumentRecord) -> serde_json::Value {
-    serde_json::json!({
-        "id": document.id.to_hex(),
-        "name": document.name,
-        "body_text": document.body.plain_text(),
-        "folder_id": document.folder_id.map(|f| f.to_hex()),
-        "owner_id": document.owner_id.to_hex(),
-        "forked_from": document.forked_from.map(|(src, ord)| serde_json::json!({
-            "document_id": src.to_hex(), "version": ord,
-        })),
-        "created_at": document.created_at,
-        "updated_at": document.updated_at,
-    })
-}
-
-fn project_json(project: &intendant_core_domain::tasks::Project) -> serde_json::Value {
-    serde_json::json!({
-        "id": project.id.to_hex(),
-        "name": project.name,
-        "description_text": project.description.plain_text(),
-        "status": project.status.label(),
-        "priority": project.priority.map(|p| p.label()),
-        "creator_id": project.creator_id.to_hex(),
-        "team_shared": project.team_shared,
-        "created_at": project.created_at,
-        "updated_at": project.updated_at,
-    })
-}
-
-fn space_json(space: &intendant_core_domain::messaging::MessagingSpace) -> serde_json::Value {
-    serde_json::json!({
-        "id": space.space_id.to_hex(),
-        "kind": format!("{:?}", space.kind),
-        "visibility": space.visibility.map(|v| format!("{v:?}")),
-        "name": space.name,
-        "picture": space.picture,
-        "archived": space.archived,
-        "created_by": space.created_by.to_hex(),
-        "created_at": space.created_at,
-    })
-}
-
-fn message_json(view: &intendant_core_domain::messaging::MessageView) -> serde_json::Value {
-    let message = &view.message;
-    serde_json::json!({
-        "id": message.id.to_hex(),
-        "space_id": message.space_id.to_hex(),
-        "author_id": message.author_id.to_hex(),
-        "author_kind": format!("{:?}", message.author_kind),
-        "text": message.visible_text(),
-        "thread_root": message.thread_root.map(|r| r.to_hex()),
-        "position": message.position,
-        "edited_at": message.edited_at,
-        "deleted": message.deleted,
-        "created_at": message.created_at,
-        "reply_count": view.reply_count,
-        "collapsed_count": view.collapsed_count,
-        "inline_replies": view.inline_replies.iter().map(|r| serde_json::json!({
-            "id": r.id.to_hex(),
-            "author_id": r.author_id.to_hex(),
-            "text": r.visible_text(),
-            "position": r.position,
-            "created_at": r.created_at,
-        })).collect::<Vec<_>>(),
-        "reactions": view.reactions.iter().map(|r| serde_json::json!({
-            "symbol": r.symbol,
-            "count": r.count,
-            "mine": r.mine,
-        })).collect::<Vec<_>>(),
-    })
 }
 
 /// Build a message body from the wire shape: plain text plus
@@ -413,17 +285,19 @@ struct Response {
 }
 
 impl Response {
-    fn json(status: u16, value: serde_json::Value) -> Response {
+    fn json_t<T: serde::Serialize>(status: u16, value: &T) -> Response {
         Response {
             status,
             content_type: "application/json".to_string(),
-            body: serde_json::to_vec(&value).unwrap_or_default(),
+            body: serde_json::to_vec(value).unwrap_or_default(),
         }
     }
     fn error(status: u16, class: &str, message: &str) -> Response {
-        Response::json(
+        Response::json_t(
             status,
-            serde_json::json!({ "error": { "class": class, "message": message } }),
+            &ErrorResponse {
+                error: ProtocolError::new(class, message),
+            },
         )
     }
 }
@@ -447,8 +321,8 @@ fn domain_error(e: DomainError) -> Response {
 
 type ApiResult = Result<Response, Response>;
 
-fn ok(value: serde_json::Value) -> ApiResult {
-    Ok(Response::json(200, value))
+fn ok<T: serde::Serialize>(value: T) -> ApiResult {
+    Ok(Response::json_t(200, &value))
 }
 
 impl<S: Store + BlobStore> App<S> {
@@ -490,7 +364,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .request_sign_in_code(email)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "code": code }))
+                ok(CodeResponse { code })
             }
             ("POST", ["api", "auth", "redeem"]) => {
                 let body = req
@@ -503,12 +377,12 @@ impl<S: Store + BlobStore> App<S> {
                         body["code"].as_str().unwrap_or(""),
                     )
                     .map_err(domain_error)?;
-                ok(serde_json::json!({
-                    "user": user,
-                    "access_token": tokens.access_token,
-                    "refresh_token": tokens.refresh_token,
-                    "access_expires_at": tokens.access_expires_at,
-                }))
+                ok(RedeemResponse {
+                    user,
+                    access_token: tokens.access_token,
+                    refresh_token: tokens.refresh_token,
+                    access_expires_at: tokens.access_expires_at,
+                })
             }
             ("POST", ["api", "workspaces"]) => {
                 let token = req
@@ -522,19 +396,19 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .create_workspace(token, body["name"].as_str().unwrap_or("Workspace"), false)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({
-                    "id": ws.id.to_hex(),
-                    "name": ws.name,
-                }))
+                ok(WorkspaceCreatedView {
+                    id: ws.id.to_hex(),
+                    name: ws.name,
+                })
             }
             ("GET", ["api", "session"]) => {
                 let ctx = self.ctx(req)?;
-                ok(serde_json::json!({
-                    "user_id": ctx.user_id.to_hex(),
-                    "workspace_id": ctx.workspace_id.to_hex(),
-                    "membership_id": ctx.membership_id.to_hex(),
-                    "role": format!("{:?}", ctx.role),
-                }))
+                ok(SessionView {
+                    user_id: ctx.user_id.to_hex(),
+                    workspace_id: ctx.workspace_id.to_hex(),
+                    membership_id: ctx.membership_id.to_hex(),
+                    role: format!("{:?}", ctx.role),
+                })
             }
             // ---- inbox ----
             ("POST", ["api", "inbox", "pump"]) => {
@@ -543,16 +417,28 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .pump_inbox_events(ctx.workspace_id)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "processed": n }))
+                ok(ProcessedResponse { processed: n })
             }
             ("GET", ["api", "inbox", "counts"]) => {
                 let ctx = self.ctx(req)?;
                 let counts = self.domain.inbox_counts(&ctx).map_err(domain_error)?;
-                let mut map = serde_json::Map::new();
+                let mut view_counts = InboxCountsView {
+                    default: 0,
+                    signal: 0,
+                    noise: 0,
+                    snoozed: 0,
+                    done: 0,
+                };
                 for (view, n) in counts {
-                    map.insert(format!("{view:?}").to_lowercase(), serde_json::json!(n));
+                    match view {
+                        InboxView::Signal => view_counts.signal = n,
+                        InboxView::Noise => view_counts.noise = n,
+                        InboxView::Snoozed => view_counts.snoozed = n,
+                        InboxView::Done => view_counts.done = n,
+                        InboxView::Default => view_counts.default = n,
+                    }
                 }
-                ok(serde_json::Value::Object(map))
+                ok(view_counts)
             }
             ("GET", ["api", "inbox"]) => {
                 let ctx = self.ctx(req)?;
@@ -572,22 +458,11 @@ impl<S: Store + BlobStore> App<S> {
                     .list_inbox(&ctx, view, req.query_param("kind"), page)
                     .map_err(domain_error)?;
                 let mut out = Vec::new();
-                for entry in entries {
+                for entry in &entries {
                     let item = self.domain.item_by_id(entry.target_item_id).ok().flatten();
-                    out.push(serde_json::json!({
-                        "id": entry.id.to_hex(),
-                        "target_item_id": entry.target_item_id.to_hex(),
-                        "target_title": item.as_ref().map(|i| i.title.clone()),
-                        "target_type": item.as_ref().map(|i| i.item_type.clone()),
-                        "reasons": entry.reasons.iter().filter(|r| r.live).map(|r| format!("{:?}", r.reason)).collect::<Vec<_>>(),
-                        "triage": format!("{:?}", entry.triage),
-                        "seen": format!("{:?}", entry.seen),
-                        "classification": format!("{:?}", entry.classification),
-                        "activity_at": entry.activity_at,
-                        "snooze_wake_at": entry.snooze_wake_at,
-                    }));
+                    out.push(InboxEntryView::from_entry(entry, item.as_ref()));
                 }
-                ok(serde_json::json!({ "entries": out }))
+                ok(InboxEntriesResponse { entries: out })
             }
             ("POST", ["api", "inbox", id, "done"]) => {
                 let ctx = self.ctx(req)?;
@@ -596,7 +471,9 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .mark_inbox_done(&ctx, entry_id)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "outcome": format!("{outcome:?}") }))
+                ok(OutcomeResponse {
+                    outcome: format!("{outcome:?}"),
+                })
             }
             ("POST", ["api", "inbox", id, "snooze"]) => {
                 let ctx = self.ctx(req)?;
@@ -609,7 +486,9 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .snooze_inbox_entry(&ctx, entry_id, wake_at)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "outcome": format!("{outcome:?}") }))
+                ok(OutcomeResponse {
+                    outcome: format!("{outcome:?}"),
+                })
             }
             ("POST", ["api", "inbox", id, "reopen"]) => {
                 let ctx = self.ctx(req)?;
@@ -618,7 +497,9 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .reopen_inbox_entry(&ctx, entry_id)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "outcome": format!("{outcome:?}") }))
+                ok(OutcomeResponse {
+                    outcome: format!("{outcome:?}"),
+                })
             }
             ("POST", ["api", "inbox", id, "reclassify"]) => {
                 let ctx = self.ctx(req)?;
@@ -635,7 +516,9 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .reclassify_inbox_entry(&ctx, entry_id, classification, with_rule)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "outcome": format!("{outcome:?}") }))
+                ok(OutcomeResponse {
+                    outcome: format!("{outcome:?}"),
+                })
             }
             // ---- search and commands ----
             ("GET", ["api", "search"]) => {
@@ -651,21 +534,12 @@ impl<S: Store + BlobStore> App<S> {
                         },
                     )
                     .map_err(domain_error)?;
-                let results: Vec<serde_json::Value> = response
+                let results: Vec<SearchResultView> = response
                     .results
                     .iter()
-                    .map(|r| {
-                        serde_json::json!({
-                            "item_id": r.item.id.to_hex(),
-                            "title": r.item.title,
-                            "item_type": r.item.item_type,
-                            "snippet": r.snippet,
-                            "related": r.related,
-                            "matched_field": r.matched_field,
-                        })
-                    })
+                    .map(SearchResultView::from)
                     .collect();
-                ok(serde_json::json!({ "results": results }))
+                ok(SearchResponse { results })
             }
             ("GET", ["api", "commands"]) => {
                 let ctx = self.ctx(req)?;
@@ -673,17 +547,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .command_menu(&ctx, req.query_param("filter").unwrap_or(""))
                     .map_err(domain_error)?;
-                ok(serde_json::json!({
-                    "commands": menu.commands.iter().map(|c| serde_json::json!({
-                        "id": c.id, "label": c.label, "enabled": c.enabled
-                    })).collect::<Vec<_>>(),
-                    "recent": menu.recent.iter().map(|i| serde_json::json!({
-                        "item_id": i.id.to_hex(), "title": i.title, "item_type": i.item_type
-                    })).collect::<Vec<_>>(),
-                    "people": menu.people.iter().map(|p| serde_json::json!({
-                        "user_id": p.user_id.to_hex(), "display_name": p.display_name, "email": p.email
-                    })).collect::<Vec<_>>(),
-                }))
+                ok(CommandMenuView::from(&menu))
             }
             ("POST", ["api", "items"]) => {
                 let ctx = self.ctx(req)?;
@@ -698,11 +562,7 @@ impl<S: Store + BlobStore> App<S> {
                         body["title"].as_str().unwrap_or(""),
                     )
                     .map_err(domain_error)?;
-                ok(serde_json::json!({
-                    "id": item.id.to_hex(),
-                    "title": item.title,
-                    "item_type": item.item_type,
-                }))
+                ok(ItemRefView::from(&item))
             }
             // ---- tasks & projects (S12) ----
             ("POST", ["api", "tasks"]) => {
@@ -738,7 +598,7 @@ impl<S: Store + BlobStore> App<S> {
                         },
                     )
                     .map_err(domain_error)?;
-                ok(task_json(&created))
+                ok(TaskView::from(&created))
             }
             ("GET", ["api", "tasks"]) => {
                 let ctx = self.ctx(req)?;
@@ -757,19 +617,23 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .query_tasks(&ctx, kind, None, group_by, TaskSort::UpdatedDesc, None, 200)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({
-                    "total": page.total,
-                    "groups": page.groups.iter().map(|g| serde_json::json!({
-                        "label": g.label,
-                        "tasks": g.tasks.iter().map(task_json).collect::<Vec<_>>(),
-                    })).collect::<Vec<_>>(),
-                }))
+                ok(TaskPageView {
+                    total: page.total,
+                    groups: page
+                        .groups
+                        .iter()
+                        .map(|g| TaskGroupView {
+                            label: g.label.clone(),
+                            tasks: g.tasks.iter().map(TaskView::from).collect(),
+                        })
+                        .collect(),
+                })
             }
             ("GET", ["api", "tasks", id]) => {
                 let ctx = self.ctx(req)?;
                 let task_id = parse_id(id)?;
                 let found = self.domain.get_task(&ctx, task_id).map_err(domain_error)?;
-                ok(task_json(&found))
+                ok(TaskView::from(&found))
             }
             ("POST", ["api", "tasks", id, "status"]) => {
                 let ctx = self.ctx(req)?;
@@ -787,7 +651,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .set_task_status(&ctx, task_id, status)
                     .map_err(domain_error)?;
-                ok(task_json(&updated))
+                ok(TaskView::from(&updated))
             }
             ("POST", ["api", "tasks", id, "assign"]) => {
                 let ctx = self.ctx(req)?;
@@ -804,7 +668,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .assign_task(&ctx, task_id, actor_id, kind)
                     .map_err(domain_error)?;
-                ok(task_json(&updated))
+                ok(TaskView::from(&updated))
             }
             ("POST", ["api", "tasks", id, "delete"]) => {
                 let ctx = self.ctx(req)?;
@@ -813,7 +677,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .delete_task(&ctx, task_id)
                     .map_err(domain_error)?;
-                ok(task_json(&deleted))
+                ok(TaskView::from(&deleted))
             }
             ("POST", ["api", "tasks", id, "restore"]) => {
                 let ctx = self.ctx(req)?;
@@ -822,7 +686,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .restore_task(&ctx, task_id)
                     .map_err(domain_error)?;
-                ok(task_json(&restored))
+                ok(TaskView::from(&restored))
             }
             ("GET", ["api", "tasks", id, "comments"]) => {
                 let ctx = self.ctx(req)?;
@@ -831,16 +695,9 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .list_discussion(&ctx, task_id)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({
-                    "comments": comments.iter().map(|c| serde_json::json!({
-                        "id": c.id.to_hex(),
-                        "author_id": c.author_id.to_hex(),
-                        "text": c.body.plain_text(),
-                        "system_ref": c.system_ref,
-                        "created_at": c.created_at,
-                        "edited_at": c.edited_at,
-                    })).collect::<Vec<_>>(),
-                }))
+                ok(CommentsResponse {
+                    comments: comments.iter().map(DiscussionCommentView::from).collect(),
+                })
             }
             ("POST", ["api", "tasks", id, "comments"]) => {
                 let ctx = self.ctx(req)?;
@@ -856,11 +713,7 @@ impl<S: Store + BlobStore> App<S> {
                         RichText::from_plain(body["text"].as_str().unwrap_or("")),
                     )
                     .map_err(domain_error)?;
-                ok(serde_json::json!({
-                    "id": comment.id.to_hex(),
-                    "text": comment.body.plain_text(),
-                    "created_at": comment.created_at,
-                }))
+                ok(CreatedCommentView::from(&comment))
             }
             ("POST", ["api", "tasks", "bulk-from-checklist"]) => {
                 let ctx = self.ctx(req)?;
@@ -880,12 +733,17 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .create_tasks_bulk_from_checklist(&ctx, document_id, &items, true)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({
-                    "created": outcome.created.iter().map(task_json).collect::<Vec<_>>(),
-                    "skipped": outcome.skipped.iter().map(|(i, text)| serde_json::json!({
-                        "index": i, "text": text,
-                    })).collect::<Vec<_>>(),
-                }))
+                ok(ChecklistOutcomeView {
+                    created: outcome.created.iter().map(TaskView::from).collect(),
+                    skipped: outcome
+                        .skipped
+                        .iter()
+                        .map(|(i, text)| SkippedItemView {
+                            index: *i,
+                            text: text.clone(),
+                        })
+                        .collect(),
+                })
             }
             ("POST", ["api", "projects"]) => {
                 let ctx = self.ctx(req)?;
@@ -913,14 +771,14 @@ impl<S: Store + BlobStore> App<S> {
                         body["team_shared"].as_bool().unwrap_or(true),
                     )
                     .map_err(domain_error)?;
-                ok(project_json(&created))
+                ok(ProjectView::from(&created))
             }
             ("GET", ["api", "projects"]) => {
                 let ctx = self.ctx(req)?;
                 let projects = self.domain.list_projects(&ctx).map_err(domain_error)?;
-                ok(serde_json::json!({
-                    "projects": projects.iter().map(project_json).collect::<Vec<_>>(),
-                }))
+                ok(ProjectsResponse {
+                    projects: projects.iter().map(ProjectView::from).collect(),
+                })
             }
             ("POST", ["api", "projects", id, "delete"]) => {
                 let ctx = self.ctx(req)?;
@@ -928,7 +786,7 @@ impl<S: Store + BlobStore> App<S> {
                 self.domain
                     .delete_project(&ctx, project_id)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "deleted": true }))
+                ok(DeletedResponse { deleted: true })
             }
             // ---- documents (S13) ----
             ("POST", ["api", "documents"]) => {
@@ -952,14 +810,14 @@ impl<S: Store + BlobStore> App<S> {
                             .unwrap_or_default(),
                     )
                     .map_err(domain_error)?;
-                ok(document_json(&created))
+                ok(DocumentView::from(&created))
             }
             ("GET", ["api", "documents"]) => {
                 let ctx = self.ctx(req)?;
                 let documents = self.domain.list_documents(&ctx).map_err(domain_error)?;
-                ok(serde_json::json!({
-                    "documents": documents.iter().map(document_json).collect::<Vec<_>>(),
-                }))
+                ok(DocumentsResponse {
+                    documents: documents.iter().map(DocumentView::from).collect(),
+                })
             }
             ("GET", ["api", "documents", id]) => {
                 let ctx = self.ctx(req)?;
@@ -968,23 +826,19 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .read_document(&ctx, document_id, &self.domain)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({
-                    "document": document_json(&read.document),
-                    "embedded": read.embedded.iter().map(|r| match r {
-                        intendant_core_domain::documents::EmbeddedResolution::Live { target_id, kind, summary } =>
-                            serde_json::json!({ "state": "live", "target_id": target_id.to_hex(), "kind": format!("{kind:?}"), "summary": summary }),
-                        intendant_core_domain::documents::EmbeddedResolution::Inaccessible { target_id, kind } =>
-                            serde_json::json!({ "state": "inaccessible", "target_id": target_id.to_hex(), "kind": format!("{kind:?}") }),
-                        intendant_core_domain::documents::EmbeddedResolution::Unavailable { target_id, kind } =>
-                            serde_json::json!({ "state": "unavailable", "target_id": target_id.to_hex(), "kind": format!("{kind:?}") }),
-                    }).collect::<Vec<_>>(),
-                    "discussion": read.discussion.iter().map(|c| serde_json::json!({
-                        "id": c.id.to_hex(),
-                        "author_id": c.author_id.to_hex(),
-                        "text": c.body.plain_text(),
-                        "created_at": c.created_at,
-                    })).collect::<Vec<_>>(),
-                }))
+                ok(DocumentReadView {
+                    document: DocumentView::from(&read.document),
+                    embedded: read
+                        .embedded
+                        .iter()
+                        .map(EmbeddedResolutionView::from)
+                        .collect(),
+                    discussion: read
+                        .discussion
+                        .iter()
+                        .map(DocDiscussionView::from)
+                        .collect(),
+                })
             }
             ("POST", ["api", "documents", id, "edit"]) => {
                 let ctx = self.ctx(req)?;
@@ -1003,7 +857,7 @@ impl<S: Store + BlobStore> App<S> {
                             .unwrap_or_default(),
                     )
                     .map_err(domain_error)?;
-                ok(document_json(&updated))
+                ok(DocumentView::from(&updated))
             }
             ("GET", ["api", "documents", id, "comments"]) => {
                 let ctx = self.ctx(req)?;
@@ -1012,20 +866,9 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .list_comments(&ctx, document_id, true)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({
-                    "comments": comments.iter().map(|c| serde_json::json!({
-                        "id": c.id.to_hex(),
-                        "author_id": c.author_id.to_hex(),
-                        "text": c.body.plain_text(),
-                        "resolved": c.resolved,
-                        "anchor": match &c.anchor {
-                            intendant_core_domain::documents::CommentAnchor::Document => serde_json::json!({ "kind": "document" }),
-                            intendant_core_domain::documents::CommentAnchor::Selection { start, len, detached, .. } =>
-                                serde_json::json!({ "kind": "selection", "start": start, "len": len, "detached": detached }),
-                        },
-                        "created_at": c.created_at,
-                    })).collect::<Vec<_>>(),
-                }))
+                ok(DocumentCommentsResponse {
+                    comments: comments.iter().map(DocumentCommentView::from).collect(),
+                })
             }
             ("POST", ["api", "documents", id, "comments"]) => {
                 let ctx = self.ctx(req)?;
@@ -1049,11 +892,7 @@ impl<S: Store + BlobStore> App<S> {
                         selection,
                     )
                     .map_err(domain_error)?;
-                ok(serde_json::json!({
-                    "id": comment.id.to_hex(),
-                    "text": comment.body.plain_text(),
-                    "created_at": comment.created_at,
-                }))
+                ok(CreatedCommentView::from(&comment))
             }
             ("GET", ["api", "documents", id, "history"]) => {
                 let ctx = self.ctx(req)?;
@@ -1062,16 +901,9 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .list_versions(&ctx, document_id)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({
-                    "versions": versions.iter().map(|v| serde_json::json!({
-                        "ordinal": v.ordinal,
-                        "name": v.name,
-                        "body_text": v.body.plain_text(),
-                        "primary_editor": v.primary_editor.to_hex(),
-                        "restored_from": v.restored_from,
-                        "created_at": v.created_at,
-                    })).collect::<Vec<_>>(),
-                }))
+                ok(VersionsResponse {
+                    versions: versions.iter().map(VersionView::from).collect(),
+                })
             }
             ("POST", ["api", "documents", id, "restore"]) => {
                 let ctx = self.ctx(req)?;
@@ -1086,14 +918,18 @@ impl<S: Store + BlobStore> App<S> {
                     .map_err(domain_error)?;
                 match outcome {
                     intendant_core_domain::documents::RestoreOutcome::Restored(v) => {
-                        ok(serde_json::json!({
-                            "restored": true, "ordinal": v.ordinal,
-                        }))
+                        ok(RestoreResponse {
+                            restored: true,
+                            ordinal: Some(v.ordinal),
+                            already_current: None,
+                        })
                     }
                     intendant_core_domain::documents::RestoreOutcome::AlreadyCurrent => {
-                        ok(serde_json::json!({
-                            "restored": false, "already_current": true,
-                        }))
+                        ok(RestoreResponse {
+                            restored: false,
+                            ordinal: None,
+                            already_current: Some(true),
+                        })
                     }
                 }
             }
@@ -1108,7 +944,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .fork_version(&ctx, document_id, ordinal)
                     .map_err(domain_error)?;
-                ok(document_json(&fork))
+                ok(DocumentView::from(&fork))
             }
             ("GET", ["api", "documents", id, "export"]) => {
                 let ctx = self.ctx(req)?;
@@ -1117,7 +953,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .export_markdown(&ctx, document_id)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "markdown": markdown }))
+                ok(MarkdownResponse { markdown })
             }
             ("POST", ["api", "documents", id, "convert-checklist"]) => {
                 let ctx = self.ctx(req)?;
@@ -1126,12 +962,17 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .convert_checklist_to_tasks(&ctx, document_id, None, true)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({
-                    "created": outcome.created.iter().map(task_json).collect::<Vec<_>>(),
-                    "skipped": outcome.skipped.iter().map(|(i, text)| serde_json::json!({
-                        "index": i, "text": text,
-                    })).collect::<Vec<_>>(),
-                }))
+                ok(ChecklistOutcomeView {
+                    created: outcome.created.iter().map(TaskView::from).collect(),
+                    skipped: outcome
+                        .skipped
+                        .iter()
+                        .map(|(i, text)| SkippedItemView {
+                            index: *i,
+                            text: text.clone(),
+                        })
+                        .collect(),
+                })
             }
 
             // ---- messaging (S11) ----
@@ -1154,28 +995,26 @@ impl<S: Store + BlobStore> App<S> {
                         &id_array(&body, "participant_ids"),
                     )
                     .map_err(domain_error)?;
-                ok(space_json(&created))
+                ok(SpaceView::from(&created))
             }
             ("GET", ["api", "messaging", "directory"]) => {
                 let ctx = self.ctx(req)?;
                 let spaces = self.domain.channel_directory(&ctx).map_err(domain_error)?;
-                ok(serde_json::json!({
-                    "spaces": spaces.iter().map(space_json).collect::<Vec<_>>(),
-                }))
+                ok(SpacesResponse {
+                    spaces: spaces.iter().map(SpaceView::from).collect(),
+                })
             }
             ("GET", ["api", "messaging", "spaces"]) => {
                 let ctx = self.ctx(req)?;
                 let spaces = self.domain.list_my_spaces(&ctx).map_err(domain_error)?;
                 let mut out = Vec::new();
                 for space in &spaces {
-                    let mut entry = space_json(space);
-                    entry["unread_count"] = serde_json::json!(self
-                        .domain
-                        .unread_count(&ctx, space.space_id)
-                        .unwrap_or(0));
+                    let mut entry = SpaceView::from(space);
+                    entry.unread_count =
+                        Some(self.domain.unread_count(&ctx, space.space_id).unwrap_or(0));
                     out.push(entry);
                 }
-                ok(serde_json::json!({ "spaces": out }))
+                ok(SpacesResponse { spaces: out })
             }
             ("POST", ["api", "messaging", "dm"]) => {
                 let ctx = self.ctx(req)?;
@@ -1187,7 +1026,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .open_direct_message(&ctx, other)
                     .map_err(domain_error)?;
-                ok(space_json(&space))
+                ok(SpaceView::from(&space))
             }
             ("POST", ["api", "messaging", "groups"]) => {
                 let ctx = self.ctx(req)?;
@@ -1202,7 +1041,7 @@ impl<S: Store + BlobStore> App<S> {
                         &id_array(&body, "participant_ids"),
                     )
                     .map_err(domain_error)?;
-                ok(space_json(&space))
+                ok(SpaceView::from(&space))
             }
             ("POST", ["api", "messaging", "spaces", id, "join"]) => {
                 let ctx = self.ctx(req)?;
@@ -1211,7 +1050,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .join_channel(&ctx, space_id)
                     .map_err(domain_error)?;
-                ok(space_json(&space))
+                ok(SpaceView::from(&space))
             }
             ("POST", ["api", "messaging", "spaces", id, "leave"]) => {
                 let ctx = self.ctx(req)?;
@@ -1219,7 +1058,7 @@ impl<S: Store + BlobStore> App<S> {
                 self.domain
                     .leave_messaging_space(&ctx, space_id)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "left": true }))
+                ok(LeftResponse { left: true })
             }
             ("POST", ["api", "messaging", "spaces", id, "archive"]) => {
                 let ctx = self.ctx(req)?;
@@ -1228,7 +1067,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .archive_space(&ctx, space_id)
                     .map_err(domain_error)?;
-                ok(space_json(&space))
+                ok(SpaceView::from(&space))
             }
             ("POST", ["api", "messaging", "spaces", id, "participants"]) => {
                 let ctx = self.ctx(req)?;
@@ -1240,7 +1079,7 @@ impl<S: Store + BlobStore> App<S> {
                 self.domain
                     .add_member_to_space(&ctx, space_id, user_id)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "added": true }))
+                ok(AddedResponse { added: true })
             }
             ("POST", ["api", "messaging", "spaces", id, "read"]) => {
                 let ctx = self.ctx(req)?;
@@ -1249,7 +1088,9 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .mark_space_read(&ctx, space_id)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "read_position": position }))
+                ok(ReadPositionResponse {
+                    read_position: position,
+                })
             }
             ("POST", ["api", "messaging", "spaces", id, "unread"]) => {
                 let ctx = self.ctx(req)?;
@@ -1262,7 +1103,9 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .mark_space_unread(&ctx, space_id, at)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "read_position": position }))
+                ok(ReadPositionResponse {
+                    read_position: position,
+                })
             }
             ("POST", ["api", "messaging", "spaces", id, "preference"]) => {
                 let ctx = self.ctx(req)?;
@@ -1285,10 +1128,10 @@ impl<S: Store + BlobStore> App<S> {
                         body["snooze_until"].as_i64(),
                     )
                     .map_err(domain_error)?;
-                ok(serde_json::json!({
-                    "preference": format!("{:?}", participant.preference),
-                    "snooze_until": participant.snooze_until,
-                }))
+                ok(PreferenceResponse {
+                    preference: format!("{:?}", participant.preference),
+                    snooze_until: participant.snooze_until,
+                })
             }
             ("GET", ["api", "messaging", "spaces", id, "messages"]) => {
                 let ctx = self.ctx(req)?;
@@ -1298,10 +1141,10 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .list_history(&ctx, space_id, cursor)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({
-                    "messages": page.messages.iter().map(message_json).collect::<Vec<_>>(),
-                    "next_cursor": page.next_cursor,
-                }))
+                ok(MessagesPageView {
+                    messages: page.messages.iter().map(MessageView::from).collect(),
+                    next_cursor: page.next_cursor,
+                })
             }
             ("POST", ["api", "messaging", "spaces", id, "messages"]) => {
                 let ctx = self.ctx(req)?;
@@ -1327,7 +1170,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .get_message_view(&ctx, message.id)
                     .map_err(domain_error)?;
-                ok(message_json(&view))
+                ok(MessageView::from(&view))
             }
             ("GET", ["api", "messaging", "messages", id, "thread"]) => {
                 let ctx = self.ctx(req)?;
@@ -1340,19 +1183,10 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .get_message_view(&ctx, thread.root.id)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({
-                    "root": message_json(&root_view),
-                    "replies": thread.replies.iter().map(|r| serde_json::json!({
-                        "id": r.id.to_hex(),
-                        "author_id": r.author_id.to_hex(),
-                        "author_kind": format!("{:?}", r.author_kind),
-                        "text": r.visible_text(),
-                        "position": r.position,
-                        "edited_at": r.edited_at,
-                        "deleted": r.deleted,
-                        "created_at": r.created_at,
-                    })).collect::<Vec<_>>(),
-                }))
+                ok(ThreadView {
+                    root: MessageView::from(&root_view),
+                    replies: thread.replies.iter().map(ThreadReplyView::from).collect(),
+                })
             }
             ("POST", ["api", "messaging", "messages", id, "react"]) => {
                 let ctx = self.ctx(req)?;
@@ -1364,7 +1198,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .toggle_reaction(&ctx, message_id, body["symbol"].as_str().unwrap_or(""))
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "present": present }))
+                ok(PresentResponse { present })
             }
             ("POST", ["api", "messaging", "messages", id, "edit"]) => {
                 let ctx = self.ctx(req)?;
@@ -1380,7 +1214,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .get_message_view(&ctx, message.id)
                     .map_err(domain_error)?;
-                ok(message_json(&view))
+                ok(MessageView::from(&view))
             }
             ("POST", ["api", "messaging", "messages", id, "delete"]) => {
                 let ctx = self.ctx(req)?;
@@ -1389,7 +1223,9 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .delete_message(&ctx, message_id)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "deleted": message.deleted }))
+                ok(DeletedResponse {
+                    deleted: message.deleted,
+                })
             }
             ("POST", ["api", "messaging", "messages", id, "task"]) => {
                 let ctx = self.ctx(req)?;
@@ -1405,15 +1241,15 @@ impl<S: Store + BlobStore> App<S> {
                         body["title"].as_str().unwrap_or("Task from message"),
                     )
                     .map_err(domain_error)?;
-                ok(task_json(&task))
+                ok(TaskView::from(&task))
             }
             // ---- databases (S15, on the runtime-metadata schema model) ----
             ("GET", ["api", "databases"]) => {
                 let ctx = self.ctx(req)?;
                 let objects = self.domain.list_databases(&ctx).map_err(domain_error)?;
-                ok(serde_json::json!({
-                    "databases": objects.iter().map(database_json).collect::<Vec<_>>(),
-                }))
+                ok(DatabasesResponse {
+                    databases: objects.iter().map(DatabaseView::from).collect(),
+                })
             }
             ("POST", ["api", "databases"]) => {
                 let ctx = self.ctx(req)?;
@@ -1430,7 +1266,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .create_database(&ctx, body["name"].as_str().unwrap_or("Database"), specs)
                     .map_err(domain_error)?;
-                ok(database_json(&object))
+                ok(DatabaseView::from(&object))
             }
             ("GET", ["api", "databases", id]) => {
                 let ctx = self.ctx(req)?;
@@ -1446,11 +1282,11 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .evaluate_default_view(&ctx, object_id)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({
-                    "database": database_json(&object),
-                    "fields": fields.iter().map(field_json).collect::<Vec<_>>(),
-                    "rows": result.rows.iter().map(row_view_json).collect::<Vec<_>>(),
-                }))
+                ok(DatabaseDetailView {
+                    database: DatabaseView::from(&object),
+                    fields: fields.iter().map(FieldView::from).collect(),
+                    rows: result.rows.iter().map(RowView::from).collect(),
+                })
             }
             ("POST", ["api", "databases", id, "fields"]) => {
                 let ctx = self.ctx(req)?;
@@ -1462,7 +1298,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .create_field(&ctx, object_id, field_spec_from_json(&body)?)
                     .map_err(domain_error)?;
-                ok(field_json(&field))
+                ok(FieldView::from(&field))
             }
             ("POST", ["api", "databases", id, "rows"]) => {
                 let ctx = self.ctx(req)?;
@@ -1487,7 +1323,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .read_row(&ctx, record.id)
                     .map_err(domain_error)?;
-                ok(row_view_json(&view))
+                ok(RowView::from(&view))
             }
             ("POST", ["api", "databases", "rows", id, "cells"]) => {
                 let ctx = self.ctx(req)?;
@@ -1505,7 +1341,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .read_row(&ctx, record.id)
                     .map_err(domain_error)?;
-                ok(row_view_json(&view))
+                ok(RowView::from(&view))
             }
             ("DELETE", ["api", "databases", "rows", id]) => {
                 let ctx = self.ctx(req)?;
@@ -1513,7 +1349,7 @@ impl<S: Store + BlobStore> App<S> {
                 self.domain
                     .delete_row(&ctx, record_id)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "deleted": true }))
+                ok(DeletedResponse { deleted: true })
             }
             ("POST", ["api", "databases", id, "views"]) => {
                 let ctx = self.ctx(req)?;
@@ -1554,11 +1390,11 @@ impl<S: Store + BlobStore> App<S> {
                         false,
                     )
                     .map_err(domain_error)?;
-                ok(serde_json::json!({
-                    "id": view.id.to_hex(),
-                    "name": view.name,
-                    "kind": format!("{:?}", view.kind),
-                }))
+                ok(ViewCreatedView {
+                    id: view.id.to_hex(),
+                    name: view.name,
+                    kind: format!("{:?}", view.kind),
+                })
             }
             ("GET", ["api", "databases", id, "views", vid]) => {
                 let ctx = self.ctx(req)?;
@@ -1568,14 +1404,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .evaluate_view(&ctx, view_id)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({
-                    "rows": result.rows.iter().map(row_view_json).collect::<Vec<_>>(),
-                    "groups": result.groups.iter().map(|(g, ids)| serde_json::json!({
-                        "group": g,
-                        "row_ids": ids.iter().map(|i| i.to_hex()).collect::<Vec<_>>(),
-                    })).collect::<Vec<_>>(),
-                    "unscheduled": result.unscheduled.iter().map(|i| i.to_hex()).collect::<Vec<_>>(),
-                }))
+                ok(ViewEvaluationView::from(&result))
             }
             ("POST", ["api", "database-queries"]) => {
                 let ctx = self.ctx(req)?;
@@ -1593,7 +1422,10 @@ impl<S: Store + BlobStore> App<S> {
                         sources,
                     )
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "id": query.id.to_hex(), "name": query.name }))
+                ok(NamedIdView {
+                    id: query.id.to_hex(),
+                    name: query.name,
+                })
             }
             ("GET", ["api", "database-queries", id, "run"]) => {
                 let ctx = self.ctx(req)?;
@@ -1602,24 +1434,36 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .run_saved_query(&ctx, query_id)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({
-                    "sources": result.rows_by_source.iter().map(|(source, rows)| serde_json::json!({
-                        "source": source.to_hex(),
-                        "rows": rows.iter().map(row_view_json).collect::<Vec<_>>(),
-                    })).collect::<Vec<_>>(),
-                    "inaccessible_sources": result.inaccessible_sources.iter().map(|i| i.to_hex()).collect::<Vec<_>>(),
-                    "unavailable_sources": result.unavailable_sources.iter().map(|i| i.to_hex()).collect::<Vec<_>>(),
-                }))
+                ok(QueryRunView {
+                    sources: result
+                        .rows_by_source
+                        .iter()
+                        .map(|(source, rows)| QuerySourceRowsView {
+                            source: source.to_hex(),
+                            rows: rows.iter().map(RowView::from).collect(),
+                        })
+                        .collect(),
+                    inaccessible_sources: result
+                        .inaccessible_sources
+                        .iter()
+                        .map(|i| i.to_hex())
+                        .collect(),
+                    unavailable_sources: result
+                        .unavailable_sources
+                        .iter()
+                        .map(|i| i.to_hex())
+                        .collect(),
+                })
             }
             // ---- layout ----
             ("GET", ["api", "layout"]) => {
                 let ctx = self.ctx(req)?;
                 let class = req.query_param("class").unwrap_or("desktop");
                 let layout = self.domain.get_layout(&ctx, class).map_err(domain_error)?;
-                ok(serde_json::json!({
-                    "document": layout.document,
-                    "updated_at": layout.updated_at,
-                }))
+                ok(LayoutView {
+                    document: layout.document,
+                    updated_at: layout.updated_at,
+                })
             }
             ("PUT", ["api", "layout"]) => {
                 let ctx = self.ctx(req)?;
@@ -1631,10 +1475,10 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .save_layout(&ctx, class, body["document"].clone())
                     .map_err(domain_error)?;
-                ok(serde_json::json!({
-                    "document": layout.document,
-                    "updated_at": layout.updated_at,
-                }))
+                ok(LayoutView {
+                    document: layout.document,
+                    updated_at: layout.updated_at,
+                })
             }
             // ---- files ----
             ("GET", ["api", "files"]) => {
@@ -1649,7 +1493,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .list_collection(&ctx, view, None, 0)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "files": files }))
+                ok(FilesResponse { files })
             }
             ("POST", ["api", "files"]) => {
                 let ctx = self.ctx(req)?;
@@ -1670,7 +1514,7 @@ impl<S: Store + BlobStore> App<S> {
                         &bytes,
                     )
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "file": record }))
+                ok(FileResponse { file: record })
             }
             ("GET", ["api", "files", id, "download"]) => {
                 let ctx = self.ctx(req)?;
@@ -1740,34 +1584,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .resolve_deep_link(&ctx, &link)
                     .map_err(domain_error)?;
-                use intendant_core_domain::shell::DeepLinkResolution;
-                let body = match resolution {
-                    DeepLinkResolution::OpenItem {
-                        item_id,
-                        item_type,
-                        title,
-                    } => serde_json::json!({
-                        "resolution": "open_item",
-                        "item_id": item_id.to_hex(),
-                        "item_type": item_type,
-                        "title": title,
-                    }),
-                    DeepLinkResolution::OpenSurface { surface } => {
-                        serde_json::json!({ "resolution": "open_surface", "surface": surface })
-                    }
-                    DeepLinkResolution::SwitchWorkspace { workspace_id } => {
-                        serde_json::json!({
-                            "resolution": "switch_workspace",
-                            "workspace_id": workspace_id.to_hex(),
-                        })
-                    }
-                    DeepLinkResolution::Indistinguishable => {
-                        serde_json::json!({ "resolution": "indistinguishable" })
-                    }
-                    DeepLinkResolution::Malformed { notice } => {
-                        serde_json::json!({ "resolution": "malformed", "notice": notice })
-                    }
-                };
+                let body = ResolutionView::from(&resolution);
                 ok(body)
             }
             // ---- layout restore with the access re-check (WP31).
@@ -1778,7 +1595,9 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .restore_layout(&ctx, &device)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "document": layout.document }))
+                ok(LayoutDocumentView {
+                    document: layout.document,
+                })
             }
             // ---- realtime subscription (WP27): a long-poll over
             // the sync engine's live channel. The client passes
@@ -1803,12 +1622,12 @@ impl<S: Store + BlobStore> App<S> {
                     if !delivery.events.is_empty()
                         || started.elapsed().as_millis() as u64 >= wait_ms
                     {
-                        return ok(serde_json::json!({
-                            "events": delivery.events,
-                            "next": delivery.next.after_seq,
-                            "has_more": delivery.has_more,
-                            "health": format!("{:?}", delivery.health).to_lowercase(),
-                        }));
+                        return ok(SyncPollResponse {
+                            events: delivery.events,
+                            next: delivery.next.after_seq,
+                            has_more: delivery.has_more,
+                            health: format!("{:?}", delivery.health).to_lowercase(),
+                        });
                     }
                     std::thread::sleep(std::time::Duration::from_millis(200));
                 }
@@ -1832,7 +1651,7 @@ impl<S: Store + BlobStore> App<S> {
                         body["detail"].clone(),
                     )
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "roster": roster }))
+                ok(RosterResponse { roster })
             }
             ("GET", ["api", "presence"]) => {
                 let ctx = self.ctx(req)?;
@@ -1844,7 +1663,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .presence_roster(&ctx, item_id)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "roster": roster }))
+                ok(RosterResponse { roster })
             }
             ("POST", ["api", "presence", "leave"]) => {
                 let ctx = self.ctx(req)?;
@@ -1856,7 +1675,7 @@ impl<S: Store + BlobStore> App<S> {
                     .and_then(Id::parse)
                     .ok_or_else(|| Response::error(400, "validation", "malformed item id"))?;
                 self.domain.presence_leave(&ctx, item_id);
-                ok(serde_json::json!({}))
+                ok(EmptyResponse {})
             }
             _ => Err(Response::error(404, "not_found", "no such route")),
         }
@@ -1929,7 +1748,7 @@ impl<S: Store + BlobStore> App<S> {
                         body["credential_ref"].as_str().map(|s| s.to_string()),
                     )
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "connection": connection }))
+                ok(ConnectionResponse { connection })
             }
             ("GET", ["api", "provider-connections"]) => {
                 let ctx = self.ctx(req)?;
@@ -1937,7 +1756,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .list_provider_connections(&ctx)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "connections": connections }))
+                ok(ConnectionsResponse { connections })
             }
             ("POST", ["api", "provider-connections", _id, "disconnect"]) => {
                 let ctx = self.ctx(req)?;
@@ -1945,7 +1764,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .disconnect_provider(&ctx, id_at(2)?, Some(&*self.provider))
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "connection": connection }))
+                ok(ConnectionResponse { connection })
             }
             ("POST", ["api", "provider-connections", _id, "reconnect"]) => {
                 let ctx = self.ctx(req)?;
@@ -1959,7 +1778,7 @@ impl<S: Store + BlobStore> App<S> {
                         body["credential_ref"].as_str().map(|s| s.to_string()),
                     )
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "connection": connection }))
+                ok(ConnectionResponse { connection })
             }
             ("POST", ["api", "provider-connections", _id, "widen"]) => {
                 let ctx = self.ctx(req)?;
@@ -1968,7 +1787,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .widen_connection_scope(&ctx, id_at(2)?, strings(&body["objects"]))
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "connection": connection }))
+                ok(ConnectionResponse { connection })
             }
             ("GET", ["api", "provider-connections", _id, "streams"]) => {
                 let _ctx = self.ctx(req)?;
@@ -1976,7 +1795,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .connection_streams(id_at(2)?)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "streams": streams }))
+                ok(StreamsResponse { streams })
             }
             ("POST", ["api", "streams", _id, "backfill"]) => {
                 let ctx = self.ctx(req)?;
@@ -1984,7 +1803,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .run_backfill(&ctx, id_at(2)?, &*self.provider)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "stream": stream }))
+                ok(StreamResponse { stream })
             }
             ("POST", ["api", "streams", _id, "sync"]) => {
                 let ctx = self.ctx(req)?;
@@ -1992,21 +1811,21 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .sync_stream_once(&ctx, id_at(2)?, &*self.provider)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "stream": stream }))
+                ok(StreamResponse { stream })
             }
             // ---- mail (WP15) ----
 
             // ---- plans, entitlements, export (WP19) ----
             ("GET", ["api", "plans"]) => {
                 let _ctx = self.ctx(req)?;
-                ok(serde_json::json!({
-                    "plans": intendant_core_domain::distribution::plan_catalogue()
-                }))
+                ok(PlansResponse {
+                    plans: intendant_core_domain::distribution::plan_catalogue(),
+                })
             }
             ("GET", ["api", "entitlements"]) => {
                 let ctx = self.ctx(req)?;
                 let status = self.domain.entitlement_status(&ctx).map_err(domain_error)?;
-                ok(serde_json::json!({ "status": status }))
+                ok(EntitlementResponse { status })
             }
             ("POST", ["api", "plans", "assign"]) => {
                 let ctx = self.ctx(req)?;
@@ -2019,43 +1838,26 @@ impl<S: Store + BlobStore> App<S> {
                         body["seats"].as_u64().unwrap_or(1),
                     )
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "assignment": assignment }))
+                ok(AssignmentResponse { assignment })
             }
             ("GET", ["api", "admin", "usage"]) => {
                 let ctx = self.ctx(req)?;
                 let usage = self.domain.workspace_usage(&ctx).map_err(domain_error)?;
-                ok(serde_json::json!({ "usage": usage }))
+                ok(UsageResponse { usage })
             }
             ("GET", ["api", "exports"]) => {
                 let ctx = self.ctx(req)?;
                 let exports = self.domain.list_exports(&ctx).map_err(domain_error)?;
-                let exports: Vec<serde_json::Value> = exports
-                    .iter()
-                    .map(|e| {
-                        serde_json::json!({
-                            "item_id": e.item_id.to_hex(),
-                            "state": e.state,
-                            "as_of": e.as_of,
-                            "manifest": e.manifest,
-                            "failure_reason": e.failure_reason,
-                            "created_at": e.created_at,
-                        })
-                    })
-                    .collect();
-                ok(serde_json::json!({ "exports": exports }))
+                let exports: Vec<ExportRecordView> =
+                    exports.iter().map(ExportRecordView::from).collect();
+                ok(ExportsResponse { exports })
             }
             ("POST", ["api", "exports"]) => {
                 let ctx = self.ctx(req)?;
                 let export = self.domain.create_export(&ctx).map_err(domain_error)?;
-                ok(serde_json::json!({
-                    "export": {
-                        "item_id": export.item_id.to_hex(),
-                        "state": export.state,
-                        "as_of": export.as_of,
-                        "manifest": export.manifest,
-                        "failure_reason": export.failure_reason,
-                    }
-                }))
+                let mut view = ExportRecordView::from(&export);
+                view.created_at = None;
+                ok(ExportResponse { export: view })
             }
             ("GET", ["api", "exports", _id, "download"]) => {
                 let ctx = self.ctx(req)?;
@@ -2068,7 +1870,7 @@ impl<S: Store + BlobStore> App<S> {
                 let artefact = export.artefact.clone().ok_or_else(|| {
                     Response::error(422, "unprocessable", "export has no artefact")
                 })?;
-                ok(serde_json::json!({ "artefact": artefact }))
+                ok(ArtefactResponse { artefact })
             }
             ("POST", ["api", "exports", _id, "verify"]) => {
                 let ctx = self.ctx(req)?;
@@ -2076,14 +1878,14 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .verify_export(&ctx, id_at(2)?)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "verified": verified }))
+                ok(VerifiedResponse { verified })
             }
             ("POST", ["api", "exports", _id, "delete"]) => {
                 let ctx = self.ctx(req)?;
                 self.domain
                     .delete_export(&ctx, id_at(2)?)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "deleted": true }))
+                ok(DeletedResponse { deleted: true })
             }
             // ---- imports (WP18) ----
             ("POST", ["api", "imports", "plans"]) => {
@@ -2169,7 +1971,7 @@ impl<S: Store + BlobStore> App<S> {
                         objects,
                     )
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "plan": plan }))
+                ok(ImportPlanResponse { plan })
             }
             ("GET", ["api", "imports", "plans", _id, "preview"]) => {
                 let ctx = self.ctx(req)?;
@@ -2177,7 +1979,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .preview_import(&ctx, id_at(3)?)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "preview": preview }))
+                ok(ImportPreviewResponse { preview })
             }
             ("POST", ["api", "imports", "plans", _id, "execute"]) => {
                 let ctx = self.ctx(req)?;
@@ -2185,7 +1987,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .execute_import(&ctx, id_at(3)?)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "batch": batch }))
+                ok(ImportBatchResponse { batch })
             }
             ("POST", ["api", "imports", "batches", _id, "undo"]) => {
                 let ctx = self.ctx(req)?;
@@ -2193,7 +1995,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .undo_import(&ctx, id_at(3)?)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "batch": batch }))
+                ok(ImportBatchResponse { batch })
             }
             ("GET", ["api", "imports", "batches", _id, "failure-report"]) => {
                 let ctx = self.ctx(req)?;
@@ -2201,18 +2003,18 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .import_failure_report(&ctx, id_at(3)?)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "report": report }))
+                ok(ImportReportResponse { report })
             }
             // ---- CRM (WP17) ----
             ("POST", ["api", "crm", "setup"]) => {
                 let ctx = self.ctx(req)?;
                 let setup = self.domain.ensure_crm(&ctx).map_err(domain_error)?;
-                ok(serde_json::json!({
-                    "companies_object_id": setup.companies_object_id.to_hex(),
-                    "contacts_object_id": setup.contacts_object_id.to_hex(),
-                    "opportunities_object_id": setup.opportunities_object_id.to_hex(),
-                    "auto_create_enabled": setup.auto_create_enabled,
-                }))
+                ok(CrmSetupView {
+                    companies_object_id: setup.companies_object_id.to_hex(),
+                    contacts_object_id: setup.contacts_object_id.to_hex(),
+                    opportunities_object_id: setup.opportunities_object_id.to_hex(),
+                    auto_create_enabled: setup.auto_create_enabled,
+                })
             }
             ("POST", ["api", "crm", "auto-create"]) => {
                 let ctx = self.ctx(req)?;
@@ -2221,12 +2023,14 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .set_crm_auto_create(&ctx, body["enabled"].as_bool().unwrap_or(false))
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "auto_create_enabled": setup.auto_create_enabled }))
+                ok(AutoCreateResponse {
+                    auto_create_enabled: setup.auto_create_enabled,
+                })
             }
             ("GET", ["api", "crm", "companies"]) => {
                 let ctx = self.ctx(req)?;
                 let companies = self.domain.list_companies(&ctx).map_err(domain_error)?;
-                ok(serde_json::json!({ "companies": companies }))
+                ok(CompaniesResponse { companies })
             }
             ("POST", ["api", "crm", "companies"]) => {
                 let ctx = self.ctx(req)?;
@@ -2239,7 +2043,7 @@ impl<S: Store + BlobStore> App<S> {
                         body["domain"].as_str().unwrap_or(""),
                     )
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "company": company }))
+                ok(CompanyResponse { company })
             }
             ("POST", ["api", "crm", "companies", _id, "stage"]) => {
                 let ctx = self.ctx(req)?;
@@ -2248,7 +2052,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .set_company_stage(&ctx, id_at(3)?, body["stage"].as_str())
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "company": company }))
+                ok(CompanyResponse { company })
             }
             ("GET", ["api", "crm", "companies", _id]) => {
                 let ctx = self.ctx(req)?;
@@ -2256,16 +2060,12 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .company_view(&ctx, id_at(3)?)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({
-                    "record": view.record,
-                    "stage_label": view.stage_label,
-                    "last_interaction": view.last_interaction,
-                }))
+                ok(CompanyDetailView::from(&view))
             }
             ("GET", ["api", "crm", "contacts"]) => {
                 let ctx = self.ctx(req)?;
                 let contacts = self.domain.list_contacts(&ctx).map_err(domain_error)?;
-                ok(serde_json::json!({ "contacts": contacts }))
+                ok(ContactsResponse { contacts })
             }
             ("POST", ["api", "crm", "contacts"]) => {
                 let ctx = self.ctx(req)?;
@@ -2287,7 +2087,7 @@ impl<S: Store + BlobStore> App<S> {
                         body["company_id"].as_str().and_then(Id::parse),
                     )
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "contact": contact }))
+                ok(ContactResponse { contact })
             }
             ("GET", ["api", "crm", "records", _id, "timeline"]) => {
                 let ctx = self.ctx(req)?;
@@ -2295,7 +2095,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .crm_timeline(&ctx, id_at(3)?)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "timeline": timeline }))
+                ok(TimelineResponse { timeline })
             }
             ("POST", ["api", "crm", "associations"]) => {
                 let ctx = self.ctx(req)?;
@@ -2320,7 +2120,7 @@ impl<S: Store + BlobStore> App<S> {
                         body["source"].as_str().unwrap_or("manual"),
                     )
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "association": row }))
+                ok(AssociationResponse { association: row })
             }
             ("POST", ["api", "crm", "associations", _id, "dissociate"]) => {
                 let ctx = self.ctx(req)?;
@@ -2328,7 +2128,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .crm_dissociate(&ctx, id_at(3)?)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "association": row }))
+                ok(AssociationResponse { association: row })
             }
             ("POST", ["api", "crm", "pipelines"]) => {
                 let ctx = self.ctx(req)?;
@@ -2345,7 +2145,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .create_pipeline(&ctx, body["name"].as_str().unwrap_or("Pipeline"), stages)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "pipeline": pipeline }))
+                ok(PipelineResponse { pipeline })
             }
             ("GET", ["api", "crm", "pipelines", _id, "board"]) => {
                 let ctx = self.ctx(req)?;
@@ -2353,13 +2153,11 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .pipeline_board(&ctx, id_at(3)?)
                     .map_err(domain_error)?;
-                let board: Vec<serde_json::Value> = board
+                let board: Vec<BoardStageView> = board
                     .into_iter()
-                    .map(|(stage, records)| {
-                        serde_json::json!({ "stage": stage, "records": records })
-                    })
+                    .map(|(stage, records)| BoardStageView { stage, records })
                     .collect();
-                ok(serde_json::json!({ "board": board }))
+                ok(BoardResponse { board })
             }
             ("POST", ["api", "crm", "opportunities"]) => {
                 let ctx = self.ctx(req)?;
@@ -2381,7 +2179,7 @@ impl<S: Store + BlobStore> App<S> {
                         body["contact_id"].as_str().and_then(Id::parse),
                     )
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "opportunity": opportunity }))
+                ok(OpportunityResponse { opportunity })
             }
             ("POST", ["api", "crm", "opportunities", _id, "move"]) => {
                 let ctx = self.ctx(req)?;
@@ -2390,7 +2188,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .move_opportunity(&ctx, id_at(3)?, body["stage_id"].as_str().unwrap_or(""))
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "opportunity": opportunity }))
+                ok(OpportunityResponse { opportunity })
             }
             ("GET", ["api", "crm", "enrichment-queue"]) => {
                 let ctx = self.ctx(req)?;
@@ -2398,7 +2196,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .enrichment_review_queue(&ctx)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "offers": queue }))
+                ok(OffersResponse { offers: queue })
             }
             ("POST", ["api", "crm", "enrichment", _id, "apply"]) => {
                 let ctx = self.ctx(req)?;
@@ -2406,7 +2204,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .apply_enrichment_offer(&ctx, id_at(3)?)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "offer": offer }))
+                ok(OfferResponse { offer })
             }
             // ---- calendar + booking (WP16) ----
             ("GET", ["api", "calendar", "events"]) => {
@@ -2423,7 +2221,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .member_events(ctx.workspace_id, ctx.user_id, from, to)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "events": events }))
+                ok(EventsResponse { events })
             }
             ("POST", ["api", "calendar", "events"]) => {
                 let ctx = self.ctx(req)?;
@@ -2448,7 +2246,7 @@ impl<S: Store + BlobStore> App<S> {
                         attendees,
                     )
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "event": event }))
+                ok(EventResponse { event })
             }
             ("POST", ["api", "calendar", "events", _id, "respond"]) => {
                 let ctx = self.ctx(req)?;
@@ -2465,7 +2263,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .respond_to_event(&ctx, id_at(3)?, response)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "event": event }))
+                ok(EventResponse { event })
             }
             ("POST", ["api", "calendar", "events", _id, "cancel"]) => {
                 let ctx = self.ctx(req)?;
@@ -2473,7 +2271,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .cancel_event(&ctx, id_at(3)?)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "event": event }))
+                ok(EventResponse { event })
             }
             ("GET", ["api", "calendar", "free-busy"]) => {
                 let ctx = self.ctx(req)?;
@@ -2493,7 +2291,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .free_busy(&ctx, member, from, to)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "intervals": intervals }))
+                ok(IntervalsResponse { intervals })
             }
             ("POST", ["api", "booking", "links"]) => {
                 let ctx = self.ctx(req)?;
@@ -2531,7 +2329,7 @@ impl<S: Store + BlobStore> App<S> {
                         Vec::new(),
                     )
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "link": link }))
+                ok(BookingLinkResponse { link })
             }
             ("GET", ["api", "booking", "links", _id, "slots"]) => {
                 let _ctx = self.ctx(req)?;
@@ -2543,7 +2341,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .public_booking_slots(id_at(3)?, day)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "slots": slots }))
+                ok(SlotsResponse { slots })
             }
             ("POST", ["api", "booking", "links", _id, "book"]) => {
                 let _ctx = self.ctx(req)?;
@@ -2566,7 +2364,7 @@ impl<S: Store + BlobStore> App<S> {
                         answers,
                     )
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "booking": outcome }))
+                ok(BookingResponse { booking: outcome })
             }
             ("POST", ["api", "booking", "links", _id, "pause"]) => {
                 let ctx = self.ctx(req)?;
@@ -2579,7 +2377,7 @@ impl<S: Store + BlobStore> App<S> {
                         body["paused"].as_bool().unwrap_or(true),
                     )
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "link": link }))
+                ok(BookingLinkResponse { link })
             }
             ("GET", ["api", "mail", "threads"]) => {
                 let ctx = self.ctx(req)?;
@@ -2588,7 +2386,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .list_mail_threads(&ctx, connection)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "threads": threads }))
+                ok(MailThreadsResponse { threads })
             }
             ("GET", ["api", "mail", "threads", _id]) => {
                 let ctx = self.ctx(req)?;
@@ -2596,7 +2394,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .read_mail_thread(&ctx, id_at(3)?)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "thread": thread, "messages": messages }))
+                ok(MailThreadReadResponse { thread, messages })
             }
             ("POST", ["api", "mail", "threads", _id, "share"]) => {
                 let ctx = self.ctx(req)?;
@@ -2608,7 +2406,7 @@ impl<S: Store + BlobStore> App<S> {
                 self.domain
                     .share_thread_to_space(&ctx, id_at(3)?, space)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "shared": true }))
+                ok(SharedResponse { shared: true })
             }
             ("POST", ["api", "mail", "threads", _id, "task"]) => {
                 let ctx = self.ctx(req)?;
@@ -2621,7 +2419,9 @@ impl<S: Store + BlobStore> App<S> {
                         body["title"].as_str().unwrap_or("Follow up"),
                     )
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "task_id": task.id.to_hex() }))
+                ok(TaskIdResponse {
+                    task_id: task.id.to_hex(),
+                })
             }
             ("POST", ["api", "mail", "threads", _id, "shared-done"]) => {
                 let ctx = self.ctx(req)?;
@@ -2629,7 +2429,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .shared_mark_done(&ctx, id_at(3)?)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "state": state }))
+                ok(SharedStateResponse { state })
             }
             ("POST", ["api", "mail", "threads", _id, "shared-open"]) => {
                 let ctx = self.ctx(req)?;
@@ -2637,12 +2437,12 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .shared_open_thread(&ctx, id_at(3)?)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "messages": messages, "state": state }))
+                ok(SharedOpenResponse { messages, state })
             }
             ("GET", ["api", "mail", "drafts"]) => {
                 let ctx = self.ctx(req)?;
                 let drafts = self.domain.list_drafts(&ctx).map_err(domain_error)?;
-                ok(serde_json::json!({ "drafts": drafts }))
+                ok(DraftsResponse { drafts })
             }
             ("POST", ["api", "mail", "drafts"]) => {
                 let ctx = self.ctx(req)?;
@@ -2676,7 +2476,7 @@ impl<S: Store + BlobStore> App<S> {
                     )
                 }
                 .map_err(domain_error)?;
-                ok(serde_json::json!({ "draft": draft }))
+                ok(DraftResponse { draft })
             }
             ("POST", ["api", "mail", "drafts", _id, "approve"]) => {
                 let ctx = self.ctx(req)?;
@@ -2684,7 +2484,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .approve_draft(&ctx, id_at(3)?)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "draft": draft }))
+                ok(DraftResponse { draft })
             }
             ("POST", ["api", "mail", "drafts", _id, "send"]) => {
                 let ctx = self.ctx(req)?;
@@ -2692,7 +2492,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .send_draft(&ctx, id_at(3)?, &*self.provider)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "message": message }))
+                ok(MailMessageResponse { message })
             }
             ("POST", ["api", "mail", "drafts", _id, "attachments"]) => {
                 let ctx = self.ctx(req)?;
@@ -2707,7 +2507,7 @@ impl<S: Store + BlobStore> App<S> {
                         body["fingerprint"].as_str().unwrap_or(""),
                     )
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "draft": draft }))
+                ok(DraftResponse { draft })
             }
             ("POST", ["api", "mail", "shared-inboxes"]) => {
                 let ctx = self.ctx(req)?;
@@ -2730,7 +2530,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .register_shared_inbox(&ctx, connection_id, handlers)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "inbox": inbox }))
+                ok(SharedInboxResponse { inbox })
             }
             ("GET", ["api", "mail", "classification-sensitivity"]) => {
                 let ctx = self.ctx(req)?;
@@ -2738,7 +2538,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .mail_classification_sensitivity(&ctx)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "sensitivity": sensitivity }))
+                ok(SensitivityResponse { sensitivity })
             }
             ("PUT", ["api", "mail", "classification-sensitivity"]) => {
                 let ctx = self.ctx(req)?;
@@ -2754,7 +2554,7 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .set_mail_classification_sensitivity(&ctx, sensitivity)
                     .map_err(domain_error)?;
-                ok(serde_json::json!({ "sensitivity": sensitivity }))
+                ok(SensitivityResponse { sensitivity })
             }
             _ => Err(Response::error(404, "not_found", "no such route")),
         };

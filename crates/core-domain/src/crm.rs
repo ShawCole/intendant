@@ -59,18 +59,32 @@ pub struct CrmSetup {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
 pub struct PipelineStage {
     pub id: String,
     pub label: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
 pub struct CrmPipeline {
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub id: crate::Id,
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub workspace_id: crate::Id,
     pub name: String,
     pub stages: Vec<PipelineStage>,
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub created_by: crate::Id,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub created_at: i64,
 }
 
@@ -91,26 +105,45 @@ pub struct StageHistoryEntry {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
 pub struct EnrichmentOffer {
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub id: crate::Id,
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub workspace_id: crate::Id,
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub record_id: crate::Id,
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub field_id: crate::Id,
     pub field_name: String,
+    #[cfg_attr(feature = "ts", ts(type = "unknown"))]
     pub value: CellValue,
     pub source: String,
     /// "applied" (filled an empty property, provenance recorded),
     /// "pending" (a disagreement waiting in the review queue).
     pub status: String,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub created_at: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
 pub struct TimelineEntry {
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub association_id: crate::Id,
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub target_item_id: crate::Id,
     pub target_kind: String,
     pub source: String,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub at: i64,
     pub target_title: String,
 }

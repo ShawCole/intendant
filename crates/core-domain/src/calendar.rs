@@ -26,6 +26,15 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(
+        export,
+        export_to = "../../../apps/ui/src/api-types.ts",
+        rename_all = "snake_case"
+    )
+)]
 pub enum AttendeeResponse {
     Pending,
     Accepted,
@@ -34,42 +43,71 @@ pub enum AttendeeResponse {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
 pub struct EventAttendee {
     pub email: String,
+    #[cfg_attr(feature = "ts", ts(type = "string | null"))]
     pub user_id: Option<crate::Id>,
     pub response: AttendeeResponse,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(
+        export,
+        export_to = "../../../apps/ui/src/api-types.ts",
+        rename_all = "snake_case"
+    )
+)]
 pub enum CalendarEventState {
     Active,
     Cancelled,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
 pub struct CalendarEventRec {
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub item_id: crate::Id,
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub workspace_id: crate::Id,
+    #[cfg_attr(feature = "ts", ts(type = "string | null"))]
     pub connection_id: Option<crate::Id>,
     pub provider_event_id: Option<String>,
     pub calendar_external_id: String,
     pub title: String,
     pub description: String,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub start_ms: i64,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub end_ms: i64,
     pub all_day: bool,
     /// False when the event is marked free: it does not block
     /// availability (unless it is all-day).
     pub busy: bool,
+    #[cfg_attr(feature = "ts", ts(type = "string | null"))]
     pub organizer_user_id: Option<crate::Id>,
     pub organizer_email: String,
     pub attendees: Vec<EventAttendee>,
     pub state: CalendarEventState,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub version: u64,
     /// Set on a moved occurrence: the series it belongs to and the
     /// occurrence's original start.
+    #[cfg_attr(feature = "ts", ts(type = "string | null"))]
     pub series_item_id: Option<crate::Id>,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub occurrence_start_ms: Option<i64>,
     /// A booking side effect that failed (CRM association) is
     /// flagged here for manual repair; the booking itself stands.
@@ -77,6 +115,11 @@ pub struct CalendarEventRec {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
 pub struct BookingQuestion {
     pub id: String,
     pub label: String,
@@ -85,40 +128,69 @@ pub struct BookingQuestion {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(
+        export,
+        export_to = "../../../apps/ui/src/api-types.ts",
+        rename_all = "snake_case"
+    )
+)]
 pub enum BookingLinkKind {
     Personal,
     Team,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
 pub struct BookingLinkRec {
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub item_id: crate::Id,
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub workspace_id: crate::Id,
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub owner_user_id: crate::Id,
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub connection_id: crate::Id,
     pub kind: BookingLinkKind,
     /// For a Team link, the member the booking is assigned to
     /// (who becomes the event's organiser).
+    #[cfg_attr(feature = "ts", ts(type = "string | null"))]
     pub assigned_member_id: Option<crate::Id>,
     pub title: String,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub duration_minutes: i64,
     /// Bookable window within a day, minutes from midnight UTC of
     /// the host's day as published (see the module note in the
     /// brief on zones).
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub window_start_minute: i64,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub window_end_minute: i64,
     /// Weekdays the link books on, 0 = Sunday .. 6 = Saturday.
     pub weekdays: Vec<u8>,
     pub paused: bool,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub expires_at: Option<i64>,
     pub questions: Vec<BookingQuestion>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
 pub struct BookingOutcome {
     pub event: CalendarEventRec,
     /// The CRM contact the guest was matched or created as, when
     /// association succeeded.
+    #[cfg_attr(feature = "ts", ts(type = "string | null"))]
     pub contact_item_id: Option<crate::Id>,
     /// Set when association failed and was flagged for manual
     /// repair instead of blocking the booking.

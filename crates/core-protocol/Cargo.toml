@@ -9,3 +9,7 @@ description = "Protocol wire types and client for the intendant public agent pro
 intendant-core-domain = { path = "../core-domain" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+ts-rs = { version = "11", optional = true }
+
+[features]
+ts = ["dep:ts-rs", "intendant-core-domain/ts"]

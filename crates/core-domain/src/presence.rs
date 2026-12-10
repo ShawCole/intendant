@@ -29,16 +29,26 @@ pub const PRESENCE_EXPIRY_MILLIS: i64 = 30_000;
 
 /// One actor's presence at one context Item.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
 pub struct SharedPresence {
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub context_id: crate::Id,
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub workspace_id: crate::Id,
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub user_id: crate::Id,
     /// The surface the actor is present on ("document", "canvas",
     /// "call", or a shell surface name).
     pub surface: String,
     /// Surface-specific detail (for Documents: editing state and
     /// selection), carried opaquely.
+    #[cfg_attr(feature = "ts", ts(type = "unknown"))]
     pub detail: serde_json::Value,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub last_seen_at: i64,
 }
 
