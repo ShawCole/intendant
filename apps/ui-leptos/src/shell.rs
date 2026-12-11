@@ -27,6 +27,8 @@ pub fn IconRail(
     items: Vec<RailItem>,
     #[prop(optional)] foot_items: Vec<RailItem>,
     #[prop(optional)] active_id: Option<String>,
+    #[prop(optional)] on_select: Option<Callback<(String, leptos::ev::MouseEvent)>>,
+    #[prop(optional)] on_context_menu_item: Option<Callback<(String, leptos::ev::MouseEvent)>>,
 ) -> impl IntoView {
     let render_item = move |item: &RailItem, active_id: &Option<String>| {
         let active = active_id.as_deref() == Some(item.id.as_str());
@@ -38,12 +40,24 @@ pub fn IconRail(
             _ if item.dot => view! { <span class="cmp-rail-dot"></span> }.into_any(),
             _ => view! { <></> }.into_any(),
         };
+        let select_id = item.id.clone();
+        let context_id = item.id.clone();
         view! {
             <button
                 type="button"
                 class=if active { "cmp-rail-item cmp-rail-active" } else { "cmp-rail-item" }
                 aria-label=item.label.clone()
                 aria-current=active.then_some("page")
+                on:click=move |ev| {
+                    if let Some(cb) = on_select {
+                        cb.run((select_id.clone(), ev));
+                    }
+                }
+                on:contextmenu=move |ev| {
+                    if let Some(cb) = on_context_menu_item {
+                        cb.run((context_id.clone(), ev));
+                    }
+                }
             >
                 <Icon name=item.icon size=20 />
                 {badge}
@@ -248,6 +262,11 @@ impl SidebarGroup {
 pub fn SidebarGroups(
     groups: Vec<SidebarGroup>,
     #[prop(default = String::new())] active_id: String,
+    #[prop(optional)] on_select: Option<Callback<(String, leptos::ev::MouseEvent)>>,
+    #[prop(optional)] on_context_menu_item: Option<Callback<(String, leptos::ev::MouseEvent)>>,
+    #[prop(optional)] on_pointer_down_item: Option<
+        Callback<(String, String, leptos::ev::PointerEvent)>,
+    >,
 ) -> impl IntoView {
     view! {
         <>
@@ -271,6 +290,10 @@ pub fn SidebarGroups(
                                         .map(|item| {
                                             let active = !active_id.is_empty()
                                                 && active_id == item.id;
+                                            let select_id = item.id.clone();
+                                            let context_id = item.id.clone();
+                                            let drag_id = item.id.clone();
+                                            let drag_label = item.label.clone();
                                             view! {
                                                 <button
                                                     type="button"
@@ -280,6 +303,25 @@ pub fn SidebarGroups(
                                                         "cmp-side-row"
                                                     }
                                                     aria-current=active.then_some("page")
+                                                    on:click=move |ev| {
+                                                        if let Some(cb) = on_select {
+                                                            cb.run((select_id.clone(), ev));
+                                                        }
+                                                    }
+                                                    on:contextmenu=move |ev| {
+                                                        if let Some(cb) = on_context_menu_item {
+                                                            cb.run((context_id.clone(), ev));
+                                                        }
+                                                    }
+                                                    on:pointerdown=move |ev| {
+                                                        if let Some(cb) = on_pointer_down_item {
+                                                            cb.run((
+                                                                drag_id.clone(),
+                                                                drag_label.clone(),
+                                                                ev,
+                                                            ));
+                                                        }
+                                                    }
                                                 >
                                                     {item
                                                         .icon

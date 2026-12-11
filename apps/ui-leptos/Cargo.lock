@@ -645,14 +645,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "intendant-core-domain"
+version = "0.1.0"
+dependencies = [
+ "intendant-core-store",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "intendant-core-protocol"
+version = "0.1.0"
+dependencies = [
+ "intendant-core-domain",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "intendant-core-store"
+version = "0.1.0"
+
+[[package]]
 name = "intendant-ui-leptos"
 version = "0.1.0"
 dependencies = [
  "console_error_panic_hook",
+ "intendant-core-domain",
+ "intendant-core-protocol",
+ "js-sys",
  "leptos",
  "serde",
  "serde_json",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
  "web-sys",
 ]
 

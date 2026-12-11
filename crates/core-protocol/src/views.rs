@@ -24,7 +24,7 @@
 //! sync poll's events belong to the sync crate, which this
 //! crate may not depend on.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::ProtocolError;
 use intendant_core_domain::databases::{
@@ -42,7 +42,7 @@ use intendant_core_domain::tasks::{Project, Task};
 
 /// The error body: `{ "error": { "class", "message" } }` —
 /// the protocol's error shape, reused by the HTTP transport.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -53,7 +53,7 @@ pub struct ErrorResponse {
 }
 
 /// `{ "deleted": true }` and its kin: a single named boolean.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -63,7 +63,7 @@ pub struct DeletedResponse {
     pub deleted: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -76,7 +76,7 @@ pub struct OutcomeResponse {
 // ----------------------------------------------------------------
 // Auth and session
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -86,7 +86,7 @@ pub struct CodeResponse {
     pub code: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -100,7 +100,7 @@ pub struct RedeemResponse {
     pub access_expires_at: i64,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -111,7 +111,7 @@ pub struct WorkspaceCreatedView {
     pub name: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -127,7 +127,7 @@ pub struct SessionView {
 // ----------------------------------------------------------------
 // Databases (S15)
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -149,7 +149,7 @@ impl From<&SelectOption> for SelectOptionView {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -184,7 +184,7 @@ impl From<&FieldDefinition> for FieldView {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -214,7 +214,7 @@ impl From<&ObjectDefinition> for DatabaseView {
 /// is the domain's relation-render map serialised as-is —
 /// both are typed at the domain layer, and this view carries
 /// their serialised form unchanged.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -260,7 +260,7 @@ impl From<&DomainRowView> for RowView {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -270,7 +270,7 @@ pub struct DatabasesResponse {
     pub databases: Vec<DatabaseView>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -282,7 +282,7 @@ pub struct DatabaseDetailView {
     pub rows: Vec<RowView>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -294,7 +294,7 @@ pub struct ViewCreatedView {
     pub kind: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -305,7 +305,7 @@ pub struct ViewGroupView {
     pub row_ids: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -334,7 +334,7 @@ impl From<&ViewResult> for ViewEvaluationView {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -345,7 +345,7 @@ pub struct QuerySourceRowsView {
     pub rows: Vec<RowView>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -357,7 +357,7 @@ pub struct QueryRunView {
     pub unavailable_sources: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -371,7 +371,7 @@ pub struct NamedIdView {
 // ----------------------------------------------------------------
 // Tasks and projects (S12)
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -382,7 +382,7 @@ pub struct TaskAssigneeView {
     pub kind: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -432,7 +432,7 @@ impl From<&Task> for TaskView {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -443,7 +443,7 @@ pub struct TaskGroupView {
     pub tasks: Vec<TaskView>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -455,7 +455,7 @@ pub struct TaskPageView {
     pub groups: Vec<TaskGroupView>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -491,7 +491,7 @@ impl From<&Project> for ProjectView {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -502,7 +502,7 @@ pub struct ProjectsResponse {
 }
 
 /// A discussion comment as the tasks surface renders it.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -519,7 +519,7 @@ pub struct DiscussionCommentView {
     pub edited_at: Option<i64>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -530,7 +530,7 @@ pub struct CommentsResponse {
 }
 
 /// The short shape returned when a comment is created.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -543,7 +543,7 @@ pub struct CreatedCommentView {
     pub created_at: i64,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -557,7 +557,7 @@ pub struct SkippedItemView {
 
 /// The outcome of turning a checklist into tasks (bulk task
 /// creation and document checklist conversion share the shape).
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -571,7 +571,7 @@ pub struct ChecklistOutcomeView {
 // ----------------------------------------------------------------
 // Documents (S13)
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -583,7 +583,7 @@ pub struct ForkedFromView {
     pub version: u64,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -620,7 +620,7 @@ impl From<&DocumentRecord> for DocumentView {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -635,7 +635,7 @@ pub struct DocumentsResponse {
 /// tag, and only the live state carries a summary
 /// (non-disclosure: an inaccessible target shows no more
 /// than its kind).
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -688,7 +688,7 @@ impl From<&EmbeddedResolution> for EmbeddedResolutionView {
 
 /// A comment in a document's discussion (the read shape —
 /// no resolution or anchor, unlike the comments surface).
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -702,7 +702,7 @@ pub struct DocDiscussionView {
     pub created_at: i64,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -714,7 +714,7 @@ pub struct DocumentReadView {
     pub discussion: Vec<DocDiscussionView>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -750,7 +750,7 @@ impl From<&CommentAnchor> for CommentAnchorView {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -779,7 +779,7 @@ impl From<&DocumentComment> for DocumentCommentView {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -789,7 +789,7 @@ pub struct DocumentCommentsResponse {
     pub comments: Vec<DocumentCommentView>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -820,7 +820,7 @@ impl From<&DocumentVersion> for VersionView {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -830,7 +830,7 @@ pub struct VersionsResponse {
     pub versions: Vec<VersionView>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -845,7 +845,7 @@ pub struct RestoreResponse {
     pub already_current: Option<bool>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -858,7 +858,7 @@ pub struct MarkdownResponse {
 // ----------------------------------------------------------------
 // Messaging (S11)
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -897,7 +897,7 @@ impl From<&MessagingSpace> for SpaceView {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -907,7 +907,7 @@ pub struct SpacesResponse {
     pub spaces: Vec<SpaceView>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -935,7 +935,7 @@ impl From<&Message> for InlineReplyView {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -948,7 +948,7 @@ pub struct ReactionView {
     pub mine: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1010,7 +1010,7 @@ impl From<&DomainMessageView> for MessageView {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1024,7 +1024,7 @@ pub struct MessagesPageView {
 
 /// A thread reply: the message fields the thread surface
 /// carries (no reply/reaction aggregates).
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1059,7 +1059,7 @@ impl From<&Message> for ThreadReplyView {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1070,7 +1070,7 @@ pub struct ThreadView {
     pub replies: Vec<ThreadReplyView>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1080,7 +1080,7 @@ pub struct LeftResponse {
     pub left: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1090,7 +1090,7 @@ pub struct AddedResponse {
     pub added: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1101,7 +1101,7 @@ pub struct ReadPositionResponse {
     pub read_position: u64,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1113,7 +1113,7 @@ pub struct PreferenceResponse {
     pub snooze_until: Option<i64>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1126,7 +1126,7 @@ pub struct PresentResponse {
 // ----------------------------------------------------------------
 // Inbox (S05)
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1175,7 +1175,7 @@ impl InboxEntryView {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1187,7 +1187,7 @@ pub struct InboxEntriesResponse {
 
 /// The inbox counts object: one key per triage view, built
 /// from the domain's (view, count) pairs.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1206,7 +1206,7 @@ pub struct InboxCountsView {
     pub done: usize,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1220,7 +1220,7 @@ pub struct ProcessedResponse {
 // ----------------------------------------------------------------
 // Search and commands (S04)
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1248,7 +1248,7 @@ impl From<&intendant_core_domain::search::SearchResult> for SearchResultView {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1258,7 +1258,7 @@ pub struct SearchResponse {
     pub results: Vec<SearchResultView>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1270,7 +1270,7 @@ pub struct CommandEntryView {
     pub enabled: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1282,7 +1282,7 @@ pub struct RecentItemView {
     pub item_type: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1294,7 +1294,7 @@ pub struct CommandPersonView {
     pub email: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1341,7 +1341,7 @@ impl From<&intendant_core_domain::search::CommandMenu> for CommandMenuView {
 }
 
 /// The short item reference returned when an item is created.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1366,7 +1366,7 @@ impl From<&intendant_core_domain::Item> for ItemRefView {
 // ----------------------------------------------------------------
 // Layout and files
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1379,7 +1379,7 @@ pub struct LayoutView {
     pub updated_at: i64,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1390,7 +1390,7 @@ pub struct LayoutDocumentView {
     pub document: serde_json::Value,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1400,7 +1400,7 @@ pub struct FilesResponse {
     pub files: Vec<intendant_core_domain::FileRecord>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1416,7 +1416,7 @@ pub struct FileResponse {
 /// A resolved deep link. The wire carries a `resolution`
 /// tag; the indistinguishable shape deliberately carries
 /// nothing else (non-disclosure).
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1470,7 +1470,7 @@ impl From<&intendant_core_domain::shell::DeepLinkResolution> for ResolutionView 
 
 /// One sync long-poll delivery. The events are the domain's
 /// event records, serialised by their own definitions.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1484,7 +1484,7 @@ pub struct SyncPollResponse {
     pub health: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1495,7 +1495,7 @@ pub struct RosterResponse {
 }
 
 /// The empty object returned by presence leave.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1506,7 +1506,7 @@ pub struct EmptyResponse {}
 // ----------------------------------------------------------------
 // M3: provider connections and streams (WP14)
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1516,7 +1516,7 @@ pub struct ConnectionResponse {
     pub connection: intendant_core_domain::syncprov::ProviderConnection,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1526,7 +1526,7 @@ pub struct ConnectionsResponse {
     pub connections: Vec<intendant_core_domain::syncprov::ProviderConnection>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1536,7 +1536,7 @@ pub struct StreamResponse {
     pub stream: intendant_core_domain::syncprov::SyncStream,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1549,7 +1549,7 @@ pub struct StreamsResponse {
 // ----------------------------------------------------------------
 // M3: plans, entitlements, exports (WP19)
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1559,7 +1559,7 @@ pub struct PlansResponse {
     pub plans: Vec<intendant_core_domain::distribution::PlanDefinition>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1569,7 +1569,7 @@ pub struct EntitlementResponse {
     pub status: intendant_core_domain::distribution::EntitlementStatus,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1579,7 +1579,7 @@ pub struct AssignmentResponse {
     pub assignment: intendant_core_domain::distribution::PlanAssignment,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1592,7 +1592,7 @@ pub struct UsageResponse {
 /// An export record as the exports surface renders it. The
 /// create response omits `created_at`; the list carries it —
 /// the field is absent rather than null when omitted.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1623,7 +1623,7 @@ impl From<&intendant_core_domain::distribution::ExportRecord> for ExportRecordVi
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1633,7 +1633,7 @@ pub struct ExportsResponse {
     pub exports: Vec<ExportRecordView>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1643,7 +1643,7 @@ pub struct ExportResponse {
     pub export: ExportRecordView,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1653,7 +1653,7 @@ pub struct ArtefactResponse {
     pub artefact: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1666,7 +1666,7 @@ pub struct VerifiedResponse {
 // ----------------------------------------------------------------
 // M3: imports (WP18)
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1676,7 +1676,7 @@ pub struct ImportPlanResponse {
     pub plan: intendant_core_domain::imports::ImportPlan,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1686,7 +1686,7 @@ pub struct ImportPreviewResponse {
     pub preview: Vec<intendant_core_domain::imports::PreviewEntry>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1696,7 +1696,7 @@ pub struct ImportBatchResponse {
     pub batch: intendant_core_domain::imports::ImportBatch,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1709,7 +1709,7 @@ pub struct ImportReportResponse {
 // ----------------------------------------------------------------
 // M3: CRM (WP17)
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1722,7 +1722,7 @@ pub struct CrmSetupView {
     pub auto_create_enabled: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1732,7 +1732,7 @@ pub struct AutoCreateResponse {
     pub auto_create_enabled: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1742,7 +1742,7 @@ pub struct CompaniesResponse {
     pub companies: Vec<intendant_core_domain::databases::DbRecord>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1752,7 +1752,7 @@ pub struct CompanyResponse {
     pub company: intendant_core_domain::databases::DbRecord,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1775,7 +1775,7 @@ impl From<&intendant_core_domain::crm::CompanyView> for CompanyDetailView {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1785,7 +1785,7 @@ pub struct ContactsResponse {
     pub contacts: Vec<intendant_core_domain::databases::DbRecord>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1795,7 +1795,7 @@ pub struct ContactResponse {
     pub contact: intendant_core_domain::databases::DbRecord,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1805,7 +1805,7 @@ pub struct TimelineResponse {
     pub timeline: Vec<intendant_core_domain::crm::TimelineEntry>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1815,7 +1815,7 @@ pub struct AssociationResponse {
     pub association: intendant_core_domain::databases::DbRecord,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1825,7 +1825,7 @@ pub struct PipelineResponse {
     pub pipeline: intendant_core_domain::crm::CrmPipeline,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1836,7 +1836,7 @@ pub struct BoardStageView {
     pub records: Vec<intendant_core_domain::databases::DbRecord>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1846,7 +1846,7 @@ pub struct BoardResponse {
     pub board: Vec<BoardStageView>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1856,7 +1856,7 @@ pub struct OpportunityResponse {
     pub opportunity: intendant_core_domain::databases::DbRecord,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1866,7 +1866,7 @@ pub struct OffersResponse {
     pub offers: Vec<intendant_core_domain::crm::EnrichmentOffer>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1879,7 +1879,7 @@ pub struct OfferResponse {
 // ----------------------------------------------------------------
 // M3: calendar and booking (WP16)
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1889,7 +1889,7 @@ pub struct EventsResponse {
     pub events: Vec<intendant_core_domain::calendar::CalendarEventRec>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1899,7 +1899,7 @@ pub struct EventResponse {
     pub event: intendant_core_domain::calendar::CalendarEventRec,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1910,7 +1910,7 @@ pub struct IntervalsResponse {
     pub intervals: Vec<(i64, i64)>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1920,7 +1920,7 @@ pub struct BookingLinkResponse {
     pub link: intendant_core_domain::calendar::BookingLinkRec,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1931,7 +1931,7 @@ pub struct SlotsResponse {
     pub slots: Vec<(i64, i64)>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1944,7 +1944,7 @@ pub struct BookingResponse {
 // ----------------------------------------------------------------
 // M3: mail (WP15)
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1954,7 +1954,7 @@ pub struct MailThreadsResponse {
     pub threads: Vec<intendant_core_domain::mail::MailThreadView>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1965,7 +1965,7 @@ pub struct MailThreadReadResponse {
     pub messages: Vec<intendant_core_domain::mail::MailMessageRec>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1975,7 +1975,7 @@ pub struct SharedResponse {
     pub shared: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1985,7 +1985,7 @@ pub struct TaskIdResponse {
     pub task_id: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -1995,7 +1995,7 @@ pub struct SharedStateResponse {
     pub state: intendant_core_domain::mail::SharedThreadState,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -2006,7 +2006,7 @@ pub struct SharedOpenResponse {
     pub state: intendant_core_domain::mail::SharedThreadState,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -2016,7 +2016,7 @@ pub struct DraftsResponse {
     pub drafts: Vec<intendant_core_domain::mail::MailDraft>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -2026,7 +2026,7 @@ pub struct DraftResponse {
     pub draft: intendant_core_domain::mail::MailDraft,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -2036,7 +2036,7 @@ pub struct MailMessageResponse {
     pub message: intendant_core_domain::mail::MailMessageRec,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
@@ -2046,7 +2046,7 @@ pub struct SharedInboxResponse {
     pub inbox: intendant_core_domain::mail::SharedInbox,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),

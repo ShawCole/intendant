@@ -2230,3 +2230,41 @@ code lands, not retrospectively.
      the cutover bundle, which excludes the harness; how much
      of the gap is scaffolding versus library is a Phase 4
      measurement, and closing it is Phase 4 work.
+231. **Leptos port Phase 3, first slice: the application
+     shell.** The protocol views in core-protocol now derive
+     Deserialize alongside Serialize (and the three domain
+     types the views embed — the CRM timeline entry, the
+     calendar booking outcome, the mail thread view — carry
+     the same derive), so the Leptos UI deserializes API
+     responses into the very structs the server serializes:
+     the compiler-checked contract now holds on the client
+     side too, and the generated-TypeScript drift gate passes
+     unchanged, proving the wire format did not move. On top
+     of that, apps/ui-leptos gains a typed API client (every
+     endpoint the React api.ts carried) and the application
+     itself: sign-in with the development code flow, workspace
+     creation, the shell with swap-by-default navigation,
+     drag-to-split, the pane-beside-the-rail composed per
+     surface, the full keyboard contract (command menu,
+     go-to sequences, keymap overlay), the Inbox, Files and
+     Search panes working against the live API, and the
+     remaining panes present as stubs behind their final
+     signatures for the slices that follow. The app mounts at
+     ?app until the Phase 4 cutover; the harness stays the
+     default route. Verified live against a second server
+     instance serving the Leptos bundle (the production
+     instance untouched): the complete sign-in-to-shell flow,
+     rail and sidebar composition, swap navigation, search
+     collapse, command menu, keymap overlay and create menu,
+     with zero page errors, and both harness assertion suites
+     still green on the same build. Port facts recorded:
+     (a) Leptos context values and stored view closures must
+     be Send + Sync even in a single-threaded CSR build, so
+     the shell's navigation handlers are Send + Sync Arcs and
+     travel to the panes as props rather than context, and
+     the layout-save debounce state (a browser timer and its
+     closure) is kept in thread-locals the handler consults;
+     (b) bare text in the view macro is tokenized at
+     punctuation — a hyphenated label renders with spaces
+     around the hyphen — so any label whose punctuation
+     matters is written as a string literal.

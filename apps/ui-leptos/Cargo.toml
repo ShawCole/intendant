@@ -13,9 +13,19 @@ edition = "2021"
 leptos = { version = "0.8", features = ["csr"] }
 console_error_panic_hook = "0.1"
 wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-web-sys = { version = "0.3", features = ["Window", "Document", "MouseEvent", "Node", "HtmlElement", "HtmlInputElement", "HtmlTextAreaElement", "NodeList"] }
+# The wire contract is the server's own protocol crate: the UI
+# deserialises the very structs the server serialises (the views
+# gained Deserialize derives for this port — ledger 231), so a
+# shape change on either side is a compile error, not a drift
+# discovered by probing.
+intendant-core-protocol = { path = "../../crates/core-protocol" }
+intendant-core-domain = { path = "../../crates/core-domain" }
+web-sys = { version = "0.3", features = ["Window", "Document", "MouseEvent", "Node", "Element",
+    "DomRect", "HtmlElement", "HtmlInputElement", "HtmlTextAreaElement", "HtmlSelectElement", "NodeList", "Storage", "Request", "RequestInit", "Headers", "Response", "MediaQueryList", "PointerEvent", "KeyboardEvent", "Location", "UrlSearchParams", "File", "Blob", "FileList"] }
 
 [profile.release]
 opt-level = "z"

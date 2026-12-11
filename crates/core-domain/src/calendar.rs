@@ -180,7 +180,7 @@ pub struct BookingLinkRec {
     pub questions: Vec<BookingQuestion>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
     derive(ts_rs::TS),
