@@ -2264,7 +2264,7 @@ code lands, not retrospectively.
      travel to the panes as props rather than context, and
      the layout-save debounce state (a browser timer and its
      closure) is kept in thread-locals the handler consults;
-     (b) bare text in the view macro is tokenized at
+     (b) bare text in view markup is tokenized at
      punctuation — a hyphenated label renders with spaces
      around the hyphen — so any label whose punctuation
      matters is written as a string literal.
