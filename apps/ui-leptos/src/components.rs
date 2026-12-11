@@ -74,6 +74,7 @@ pub fn PrimaryButton(
     #[prop(optional)] icon: Option<&'static str>,
     #[prop(default = false)] disabled: bool,
     #[prop(default = false)] full_width: bool,
+    #[prop(optional)] on_click: Option<Callback<()>>,
     children: Children,
 ) -> impl IntoView {
     let cls = if full_width {
@@ -82,7 +83,16 @@ pub fn PrimaryButton(
         "cmp-btn-primary"
     };
     view! {
-        <button type="button" class=cls disabled=disabled>
+        <button
+            type="button"
+            class=cls
+            disabled=disabled
+            on:click=move |_| {
+                if let Some(cb) = on_click {
+                    cb.run(());
+                }
+            }
+        >
             {icon.map(|name| view! { <Icon name=name size=15 /> })}
             {children()}
         </button>
@@ -94,6 +104,7 @@ pub fn SecondaryButton(
     #[prop(optional)] icon: Option<&'static str>,
     #[prop(default = false)] disabled: bool,
     #[prop(default = false)] full_width: bool,
+    #[prop(optional)] on_click: Option<Callback<()>>,
     children: Children,
 ) -> impl IntoView {
     let cls = if full_width {
@@ -102,7 +113,16 @@ pub fn SecondaryButton(
         "cmp-btn-secondary"
     };
     view! {
-        <button type="button" class=cls disabled=disabled>
+        <button
+            type="button"
+            class=cls
+            disabled=disabled
+            on:click=move |_| {
+                if let Some(cb) = on_click {
+                    cb.run(());
+                }
+            }
+        >
             {icon.map(|name| view! { <Icon name=name size=15 /> })}
             {children()}
         </button>
@@ -189,8 +209,9 @@ pub fn KebabButton(
 #[component]
 pub fn CreateAffordance(
     variant: &'static str,
-    #[prop(default = "New")] label: &'static str,
+    #[prop(optional, into)] label: Option<String>,
 ) -> impl IntoView {
+    let label = label.unwrap_or_else(|| "New".to_string());
     if variant == "row" {
         return view! {
             <button type="button" class="cmp-add-row">
@@ -204,7 +225,7 @@ pub fn CreateAffordance(
         <span class="cmp-split">
             <button type="button" class="cmp-split-main">
                 <Icon name="plus" size=14 />
-                {label}
+                {label.clone()}
             </button>
             <button
                 type="button"

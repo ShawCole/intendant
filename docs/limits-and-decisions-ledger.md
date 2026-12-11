@@ -2147,3 +2147,21 @@ code lands, not retrospectively.
      HTML (identical rendered DOM), and a Leptos mount handle
      must be kept alive for the page's lifetime — dropping it
      disposes the app.
+
+229. **Leptos port Phase 2, first half: the Stage 1 shell
+     compositions are ported (cards 1–8)** — icon rail,
+     workspace switcher, sidebar groups, pane sidebar, settings
+     sidebar, top bar, breadcrumb trail, record tab bar, and
+     the create menu modal, in apps/ui-leptos/src/shell.rs. The
+     harness now renders all 17 Stage 1 cards with no
+     not-yet-ported states. Verified in a real browser: tab
+     switching, the switcher menu opening and closing on
+     outside mousedown, and the modal's full behaviour — search
+     filtering with the confirm button renaming to the filtered
+     selection, the Enter/confirm pick path, and the
+     click pick path. Port facts: Leptos 0.8 callbacks require
+     Send + Sync closures, so the modal's shared helpers live
+     behind Arcs; a Leptos harness Card renders its body once
+     per theme panel, and the panel's theme reaches card bodies
+     through context (card 7's button opens the modal under its
+     own panel's theme, as the original harness does).

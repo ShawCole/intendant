@@ -1,6 +1,7 @@
 mod components;
 mod harness;
 mod icons;
+mod shell;
 
 use harness::HarnessApp;
 use leptos::prelude::*;
