@@ -1,0 +1,165 @@
+/* Design token layer — the single source of colour, type,
+   spacing, shape, and motion values for the product UI.
+   Components consume these variables only; a component that
+   hard-codes a value fails review.
+
+   Values were sampled at build time from the reference capture
+   sets held outside this repository (per-crop sources named per
+   group below). Relationships between values (which surface
+   sits on which, which text role is quieter) are evidenced by
+   those captures; values marked PROVISIONAL could not be
+   sampled confidently and are locked as deliberate choices
+   until a capture evidences them.
+
+   Tokens are scoped to any [data-theme] subtree, so the app
+   root, harness panels, and overlay portals all resolve the
+   same values.
+
+   Naming: the design language names tokens color/<role>,
+   text/<size>, weight/<name>, space/<n>, radius/<size>,
+   shadow/<size>, motion/<name>. CSS custom properties cannot
+   contain "/", so each token maps to the dashed form
+   (--color-surface-base for color/surface-base). */
+
+[data-theme="light"] {
+  color-scheme: light;
+  /* Colour roles — light.
+     surface-base: content ground, sampled from the reference
+     content areas (#fcfcfc in both capture sets).
+     surface-raised: sidebar/panel ground (#f9f9f9 sidebar
+     captures). surface-rail: the far-left icon strip, a step
+     deeper than the sidebar in both themes (#f5f5f5 / #0e0e0e
+     rail captures).
+     surface-overlay: modal ground (#ffffff menu captures). */
+  --color-surface-base: #fcfcfc;
+  --color-surface-raised: #f9f9f9;
+  --color-surface-rail: #f5f5f5;
+  --color-surface-overlay: #ffffff;
+  /* border-default: #ebebeb (sidebar/top-bar captures);
+     border-strong: #d9d9d9 (outline-button captures). */
+  --color-border-default: #ebebeb;
+  --color-border-strong: #d9d9d9;
+  /* text-primary #232323, text-secondary #666666 (both
+     sampled from sidebar and tab-bar captures);
+     text-tertiary PROVISIONAL #9d9d9d. */
+  --color-text-primary: #232323;
+  --color-text-secondary: #666666;
+  --color-text-tertiary: #9d9d9d;
+  /* Accent: the product's primary-action blue, sampled from
+     the reference primary button (#3e63dd, both themes).
+     focus-ring is the accent at working strength. */
+  --color-accent-primary: #3e63dd;
+  --color-accent-on-primary: #ffffff;
+  --color-focus-ring: #3e63dd;
+  /* Status colours. danger and info are sampled from the
+     reference stage/status pills (#d4464a on #feebec;
+     #1e8cc9 on #e1f6fd); success and warning are PROVISIONAL. */
+  --color-status-success: #2f9e5f;
+  --color-status-warning: #c77400;
+  --color-status-danger: #d4464a;
+  --color-status-info: #1e8cc9;
+  /* Stage colours, assigned per stage value, never per
+     position. stage-1 sampled (reference "New" pill);
+     stage-3 is the accent blue; stages 2/4/5 PROVISIONAL
+     hues in the evidenced families (purple, teal, yellow). */
+  --color-stage-1: #d4464a;
+  --color-stage-2: #7c5cd6;
+  --color-stage-3: #3e63dd;
+  --color-stage-4: #0e7c86;
+  --color-stage-5: #a16207;
+  /* State washes (hover/selected), per theme as required. */
+  --color-hover-wash: #efefef;
+  --color-selected-wash: #efefef;
+  --color-scrim: rgba(20, 20, 20, 0.42);
+
+  --shadow-sm: 0 1px 2px rgba(20, 20, 20, 0.06);
+  --shadow-md: 0 4px 16px rgba(20, 20, 20, 0.1);
+  --shadow-lg: 0 12px 40px rgba(20, 20, 20, 0.18);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  /* Colour roles — dark.
+     surface-base #171717 (content ground in both capture
+     sets); surface-raised #191919 (sidebar captures);
+     surface-overlay #262626 (menu captures read #171717
+     against a #101010 surround; the overlay sits one step
+     above the base here so the modal separates). */
+  --color-surface-base: #171717;
+  --color-surface-raised: #191919;
+  --color-surface-rail: #0e0e0e;
+  --color-surface-overlay: #262626;
+  /* border-default #2e2e2e; border-strong #3f3f3f (switcher
+     and menu captures). */
+  --color-border-default: #2e2e2e;
+  --color-border-strong: #3f3f3f;
+  /* text-primary #ebebeb, text-secondary #b3b3b3 (tab-bar
+     and sidebar captures); text-tertiary PROVISIONAL #707070. */
+  --color-text-primary: #ebebeb;
+  --color-text-secondary: #b3b3b3;
+  --color-text-tertiary: #707070;
+  --color-accent-primary: #3e63dd;
+  --color-accent-on-primary: #ffffff;
+  --color-focus-ring: #496cdf;
+  /* Status colours, dark: danger #e67b7a and info #2072c9
+     sampled from the dark status pills; success/warning
+     PROVISIONAL. */
+  --color-status-success: #3fb56c;
+  --color-status-warning: #e3a008;
+  --color-status-danger: #e67b7a;
+  --color-status-info: #2072c9;
+  /* Stage colours, dark: stage-1 sampled (#e67b7a);
+     stages 2–5 PROVISIONAL lightened counterparts. */
+  --color-stage-1: #e67b7a;
+  --color-stage-2: #a58ae0;
+  --color-stage-3: #6b87e8;
+  --color-stage-4: #57b8ad;
+  --color-stage-5: #e3b341;
+  --color-hover-wash: #222222;
+  --color-selected-wash: #272727;
+  --color-scrim: rgba(0, 0, 0, 0.55);
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 4px 16px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 12px 40px rgba(0, 0, 0, 0.6);
+}
+
+/* Theme-independent tokens: type, spacing, shape, motion.
+   Type sizes are PROVISIONAL as a scale (the captures evidence
+   the relationships — sidebar text one step below body, pills
+   one step below that — not exact pixel values). Spacing is a
+   4px base scale, per the design language. */
+:root {
+  --font-ui:
+    system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue",
+    sans-serif;
+  --font-display-serif: Georgia, "Times New Roman", serif;
+  --text-xs: 11px;
+  --text-sm: 13px;
+  --text-base: 14px;
+  --text-lg: 16px;
+  --text-xl: 20px;
+  --text-2xl: 28px;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 28px;
+  --space-8: 32px;
+  --space-9: 36px;
+  --space-10: 40px;
+  --space-11: 44px;
+  --space-12: 48px;
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-full: 999px;
+  --motion-fast: 120ms;
+  --motion-base: 200ms;
+}

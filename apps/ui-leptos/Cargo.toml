@@ -1,0 +1,22 @@
+[package]
+name = "intendant-ui-leptos"
+version = "0.1.0"
+edition = "2021"
+
+# Standalone until the cutover (spec D4): the port develops beside
+# the frozen React UI and replaces it in one move. Its own
+# workspace table keeps it out of the server workspace's gates
+# while it is not yet the product.
+[workspace]
+
+[dependencies]
+leptos = { version = "0.8", features = ["csr"] }
+console_error_panic_hook = "0.1"
+wasm-bindgen = "0.2"
+web-sys = { version = "0.3", features = ["Window", "Document", "MouseEvent", "Node", "HtmlElement"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"

@@ -2120,3 +2120,30 @@ code lands, not retrospectively.
      and the shell narrows them at its own boundary; the
      export/import manifest shapes ride on the domain
      records, which received the same generated treatment.
+
+228. **The frontend framework decision is reversed by the
+     product owner: the UI is being ported from React/TypeScript
+     to Leptos (Rust, client-side rendering), spec decisions
+     D0–D7.** The port proceeds under the swap spec's defaults:
+     CSR only; Leptos pinned to the 0.8 line; Trunk as the build
+     tool; a branch-and-port with the React UI feature-frozen
+     and a single cutover at full acceptance (no graded card
+     below its current grade; total bundle budget 180 KB
+     gzipped). Stages 3–6 and the witness cards are built once,
+     in Leptos, after cutover. Phase 0 (feasibility spike)
+     verified the toolchain end to end on the build host
+     (wasm32 target, Trunk), the production CSS carried over
+     unchanged, and a 200-row table with one signal-bound cell
+     updated exactly that cell per tick in a real browser.
+     Phase 1 rebuilt the grading harness in Leptos at
+     apps/ui-leptos (a standalone crate until cutover) with the
+     same DOM contract as the React harness, and ported the
+     Stage 1 primitives (cards 9–17: buttons, create
+     affordance, kebab, avatar, pills, chips, empty states);
+     cards 1–8 render an explicit not-yet-ported state until
+     their port lands. Harness bundle at Phase 1: ~81 KB
+     gzipped total. Two port facts worth keeping: the icon set
+     is carried as a static path table injected as svg inner
+     HTML (identical rendered DOM), and a Leptos mount handle
+     must be kept alive for the page's lifetime — dropping it
+     disposes the app.
