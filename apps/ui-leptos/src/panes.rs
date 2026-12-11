@@ -3,10 +3,10 @@
 //! shell provides both); each pane owns its local state and
 //! loads through the API client, exactly as the React panes do.
 //!
-//! Landed in this slice: Inbox, Files, Search, the command
-//! menu and the keymap overlay. The remaining panes render a
-//! porting placeholder with their final prop shapes and land
-//! in the following slices.
+//! Landed so far: Inbox, Files, Search, Documents, Tasks,
+//! Databases, the command menu and the keymap overlay. The
+//! remaining panes render a porting placeholder with their
+//! final prop shapes and land in the following slices.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -765,22 +765,1001 @@ fn PortingPane(title: &'static str) -> impl IntoView {
     }
 }
 
+/* ------------------------------------------------ documents */
+
 #[component]
 pub fn DocumentsPane(initial_document_id: Option<String>) -> impl IntoView {
-    let _ = initial_document_id;
-    view! { <PortingPane title="Documents" /> }
+    let session = session();
+    let (documents, set_documents) = signal(Vec::<DocumentView>::new());
+    let (open_id, set_open_id) = signal(Option::<String>::None);
+    let (draft, set_draft) = signal(String::new());
+    let (comment, set_comment) = signal(String::new());
+    let (comments, set_comments) = signal(Vec::<DocumentCommentView>::new());
+    let (notice, set_notice) = signal(Option::<String>::None);
+    let (opened_from_pane, set_opened_from_pane) = signal(Option::<String>::None);
+
+    let load: Arc<dyn Fn() + Send + Sync> = {
+        let session = session.clone();
+        Arc::new(move || {
+            let session = session.clone();
+            spawn_local(async move {
+                match api::documents(&session).await {
+                    Ok(result) => set_documents.set(result.documents),
+                    Err(_) => set_notice.set(Some("Could not load documents.".to_string())),
+                }
+            });
+        })
+    };
+
+    let open: Arc<dyn Fn(String) + Send + Sync> = {
+        let session = session.clone();
+        Arc::new(move |id: String| {
+            let session = session.clone();
+            spawn_local(async move {
+                if let Ok(read) = api::get_document(&session, &id).await {
+                    set_open_id.set(Some(id.clone()));
+                    set_draft.set(read.document.body_text);
+                    if let Ok(list) = api::document_comments(&session, &id).await {
+                        set_comments.set(list.comments);
+                    }
+                }
+            });
+        })
+    };
+
+    {
+        let load = load.clone();
+        Effect::new(move |_| {
+            load();
+        });
+    }
+
+    // The pane beside the rail names the document to open
+    // (Stage 1.1); open it once the list has loaded.
+    {
+        let open = open.clone();
+        let initial = initial_document_id.clone();
+        Effect::new(move |_| {
+            let docs = documents.get();
+            if let Some(want) = &initial {
+                if opened_from_pane.get_untracked().as_ref() != Some(want)
+                    && docs.iter().any(|d| &d.id == want)
+                {
+                    set_opened_from_pane.set(Some(want.clone()));
+                    open(want.clone());
+                }
+            }
+        });
+    }
+
+    let create: Arc<dyn Fn() + Send + Sync> = {
+        let session = session.clone();
+        let load = load.clone();
+        let open = open.clone();
+        Arc::new(move || {
+            let session = session.clone();
+            let load = load.clone();
+            let open = open.clone();
+            spawn_local(async move {
+                if let Ok(created) = api::create_document(&session, "", "Untitled body").await {
+                    load();
+                    open(created.id);
+                }
+            });
+        })
+    };
+
+    let save: Arc<dyn Fn() + Send + Sync> = {
+        let session = session.clone();
+        let load = load.clone();
+        Arc::new(move || {
+            let Some(id) = open_id.get_untracked() else { return };
+            let session = session.clone();
+            let load = load.clone();
+            let body = draft.get_untracked();
+            spawn_local(async move {
+                if api::edit_document(&session, &id, &body).await.is_ok() {
+                    load();
+                }
+            });
+        })
+    };
+
+    let add_comment: Arc<dyn Fn() + Send + Sync> = {
+        let session = session.clone();
+        Arc::new(move || {
+            let Some(id) = open_id.get_untracked() else { return };
+            let text = comment.get_untracked().trim().to_string();
+            if text.is_empty() {
+                return;
+            }
+            let session = session.clone();
+            spawn_local(async move {
+                if api::add_document_comment(&session, &id, &text).await.is_ok() {
+                    set_comment.set(String::new());
+                    if let Ok(list) = api::document_comments(&session, &id).await {
+                        set_comments.set(list.comments);
+                    }
+                }
+            });
+        })
+    };
+
+    view! {
+        <div class="surface">
+            <h2>Documents</h2>
+            {move || notice.get().map(|n| view! { <p class="notice">{n}</p> })}
+            <button
+                class="nav"
+                on:click={
+                    let create = create.clone();
+                    move |_| create()
+                }
+            >
+                New document
+            </button>
+            <ul class="entries">
+                {move || {
+                    let open = open.clone();
+                    documents
+                        .get()
+                        .into_iter()
+                        .map(|entry| {
+                            let open = open.clone();
+                            let id = entry.id.clone();
+                            view! {
+                                <li class="entry">
+                                    <button
+                                        class="nav"
+                                        on:click=move |_| open(id.clone())
+                                    >
+                                        <span>
+                                            {if entry.name.is_empty() {
+                                                "(untitled)".to_string()
+                                            } else {
+                                                entry.name.clone()
+                                            }}
+                                        </span>
+                                    </button>
+                                </li>
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                }}
+            </ul>
+            {move || {
+                open_id.get().map(|_| {
+                    let save = save.clone();
+                    let add_comment = add_comment.clone();
+                    view! {
+                        <div>
+                            <textarea
+                                rows="12"
+                                cols="60"
+                                prop:value=move || draft.get()
+                                on:input=move |ev| set_draft.set(event_target_value(&ev))
+                            ></textarea>
+                            <button class="nav" on:click=move |_| save()>
+                                Save body
+                            </button>
+                            <h3>Discussion</h3>
+                            <ul class="entries">
+                                {move || {
+                                    comments
+                                        .get()
+                                        .into_iter()
+                                        .map(|c| {
+                                            view! {
+                                                <li class="entry">
+                                                    <span>{c.text.clone()}</span>
+                                                </li>
+                                            }
+                                        })
+                                        .collect::<Vec<_>>()
+                                }}
+                            </ul>
+                            <input
+                                prop:value=move || comment.get()
+                                on:input=move |ev| set_comment.set(event_target_value(&ev))
+                                placeholder="Add a document-level comment"
+                            />
+                            <button class="nav" on:click=move |_| add_comment()>
+                                Comment
+                            </button>
+                        </div>
+                    }
+                })
+            }}
+        </div>
+    }
+}
+
+/* ------------------------------------------- Stage 2 adapters
+   The database engine's views are the metadata registry the
+   Stage 2 components consume: field definitions carrying the
+   registry's type names, rows whose cells are typed values.
+   These adapters translate the wire shape into the component
+   library's FieldDef / RecordData model. Wire value types:
+   Text, TextArray, Phone, Select (values arrive typed
+   "Choice"), Relation, Currency, DateTime, Number, Boolean. */
+
+fn server_type_name(wire: &str) -> &'static str {
+    match wire {
+        "Text" => "Text",
+        "TextArray" => "Array",
+        "Phone" => "Phones",
+        "Select" => "Select",
+        "Relation" => "Relation",
+        "Currency" => "Currency",
+        "DateTime" => "DateTime",
+        "Date" => "Date",
+        "Number" => "Number",
+        "Boolean" => "Boolean",
+        "RichText" => "RichText",
+        "Actor" => "Actor",
+        "Json" => "Json",
+        "UniqueId" => "UniqueId",
+        _ => "Text",
+    }
+}
+
+pub fn db_field_defs(view: &DatabaseDetailView) -> Vec<crate::crm::FieldDef> {
+    view.fields
+        .iter()
+        .filter(|f| !f.system)
+        .map(|f| {
+            let mut ty = server_type_name(&f.field_type);
+            // The contacts object's emails field is a text array
+            // on the wire; its rendered form is the Emails
+            // type's.
+            if f.name == "emails" {
+                ty = "Emails";
+            }
+            // A domain is the Links type's domain kind, however
+            // the wire stores it.
+            let is_domain = f.name == "domain";
+            crate::crm::FieldDef {
+                id: f.id.clone(),
+                label: f.label.clone(),
+                ty: if is_domain { "Links" } else { ty },
+                options: f
+                    .options
+                    .iter()
+                    .filter(|o| o.active)
+                    .enumerate()
+                    .map(|(j, o)| crate::crm::FieldOption {
+                        value: o.value.clone(),
+                        label: o.label.clone(),
+                        stage: Some(((j % 5) + 1) as u8),
+                    })
+                    .collect(),
+                group: None,
+                link_domain: is_domain,
+            }
+        })
+        .collect()
+}
+
+pub fn db_records(
+    view: &DatabaseDetailView,
+    names: &std::collections::HashMap<String, String>,
+) -> Vec<crate::crm::RecordData> {
+    use serde_json::Value;
+    let rel_fields: std::collections::HashSet<&str> = view
+        .fields
+        .iter()
+        .filter(|f| f.field_type == "Relation")
+        .map(|f| f.id.as_str())
+        .collect();
+    view.rows
+        .iter()
+        .map(|row| {
+            let mut values = serde_json::Map::new();
+            for f in &view.fields {
+                let cell = row.values.get(&f.id);
+                let mut v: Value = cell
+                    .and_then(|c| c.get("value"))
+                    .cloned()
+                    .unwrap_or(Value::Null);
+                if rel_fields.contains(f.id.as_str()) {
+                    // Two sources, one result: the cell itself
+                    // carries the linked ids; the row's relations
+                    // map (the server's bidirectional view)
+                    // carries ids with labels. Prefer the cell's
+                    // ids, resolve names from the caller's name
+                    // map and the relations map.
+                    let mut rel_names: Vec<(String, String)> = Vec::new();
+                    if let Some(entries) = row
+                        .relations
+                        .get(&f.id)
+                        .and_then(|r| r.as_array())
+                    {
+                        for entry in entries {
+                            if let Some(s) = entry.as_str() {
+                                rel_names.push((
+                                    s.to_string(),
+                                    names.get(s).cloned().unwrap_or_else(|| s.to_string()),
+                                ));
+                            } else if let Some(obj) = entry.as_object() {
+                                if let Some(variant) = obj.values().next() {
+                                    if let Some(target) =
+                                        variant.get("target_id").and_then(|t| t.as_str())
+                                    {
+                                        let label = variant
+                                            .get("label")
+                                            .and_then(|l| l.as_str())
+                                            .map(|l| l.to_string())
+                                            .or_else(|| names.get(target).cloned())
+                                            .unwrap_or_else(|| target.to_string());
+                                        rel_names.push((target.to_string(), label));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    let cell_ids: Vec<String> = match &v {
+                        Value::Array(items) => items
+                            .iter()
+                            .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                            .collect(),
+                        _ => Vec::new(),
+                    };
+                    let ids: Vec<String> = if !cell_ids.is_empty() {
+                        cell_ids
+                    } else {
+                        rel_names.iter().map(|(id, _)| id.clone()).collect()
+                    };
+                    v = Value::Array(
+                        ids.iter()
+                            .map(|id| {
+                                let name = rel_names
+                                    .iter()
+                                    .find(|(rid, _)| rid == id)
+                                    .map(|(_, n)| n.clone())
+                                    .or_else(|| names.get(id).cloned())
+                                    .unwrap_or_else(|| id.clone());
+                                serde_json::json!({ "id": id, "name": name })
+                            })
+                            .collect(),
+                    );
+                } else if f.name == "domain" {
+                    if let Some(s) = v.as_str() {
+                        if !s.is_empty() {
+                            v = serde_json::json!({ "domain": s });
+                        }
+                    }
+                } else if f.field_type == "Currency" {
+                    if let Some(o) = v.as_object() {
+                        let micros = o
+                            .get("micros")
+                            .or_else(|| o.get("amount"))
+                            .cloned()
+                            .unwrap_or(serde_json::json!(0));
+                        let code = o
+                            .get("code")
+                            .or_else(|| o.get("currency"))
+                            .and_then(|c| c.as_str())
+                            .unwrap_or("USD")
+                            .to_string();
+                        v = serde_json::json!({ "micros": micros, "code": code });
+                    }
+                }
+                values.insert(f.id.clone(), v);
+            }
+            crate::crm::RecordData {
+                id: row.id.clone(),
+                values,
+            }
+        })
+        .collect()
+}
+
+pub fn field_id_by_name(view: &DatabaseDetailView, name: &str) -> Option<String> {
+    view.fields
+        .iter()
+        .find(|f| f.name == name)
+        .map(|f| f.id.clone())
+}
+
+fn err_string(e: &api::ApiError) -> String {
+    // The React panes surface String(error) — "Error: " plus
+    // the message.
+    format!("Error: {}", e.message)
+}
+
+/* ------------------------------------------------ databases */
+
+#[component]
+pub fn DatabasesPane(initial_database_id: Option<String>) -> impl IntoView {
+    let session = session();
+    let (database_id, set_database_id) = signal(Option::<String>::None);
+    let (data, set_data) = signal(Option::<DatabaseDetailView>::None);
+    let (name, set_name) = signal(String::new());
+    let (row_label, set_row_label) = signal(String::new());
+    let (error, set_error) = signal(Option::<String>::None);
+    let (notice, set_notice) = signal(Option::<String>::None);
+    let view_state = RwSignal::new(crate::crm::ViewState {
+        filters: Vec::new(),
+        sort: None,
+        hidden_field_ids: Vec::new(),
+    });
+    let (selected, set_selected) = signal(Vec::<String>::new());
+
+    let load: Arc<dyn Fn(String) + Send + Sync> = {
+        let session = session.clone();
+        Arc::new(move |id: String| {
+            let session = session.clone();
+            spawn_local(async move {
+                match api::get_database(&session, &id).await {
+                    Ok(detail) => {
+                        set_data.set(Some(detail));
+                        set_error.set(None);
+                    }
+                    Err(e) => set_error.set(Some(err_string(&e))),
+                }
+            });
+        })
+    };
+
+    {
+        let load = load.clone();
+        Effect::new(move |_| {
+            if let Some(id) = &initial_database_id {
+                set_database_id.set(Some(id.clone()));
+                load(id.clone());
+            }
+        });
+    }
+
+    let create: Arc<dyn Fn() + Send + Sync> = {
+        let session = session.clone();
+        let load = load.clone();
+        Arc::new(move || {
+            let trimmed = name.get_untracked().trim().to_string();
+            if trimmed.is_empty() {
+                return;
+            }
+            let session = session.clone();
+            let load = load.clone();
+            spawn_local(async move {
+                match api::create_database(&session, &trimmed).await {
+                    Ok(created) => {
+                        set_database_id.set(Some(created.id.clone()));
+                        load(created.id);
+                    }
+                    Err(e) => set_error.set(Some(err_string(&e))),
+                }
+            });
+        })
+    };
+
+    let add_row: Arc<dyn Fn() + Send + Sync> = {
+        let session = session.clone();
+        let load = load.clone();
+        Arc::new(move || {
+            let (Some(db_id), Some(detail)) =
+                (database_id.get_untracked(), data.get_untracked())
+            else {
+                return;
+            };
+            let label = row_label.get_untracked().trim().to_string();
+            if label.is_empty() {
+                return;
+            }
+            let Some(label_field) = detail
+                .fields
+                .iter()
+                .find(|f| f.id == detail.database.label_field_id)
+            else {
+                return;
+            };
+            let field_id = label_field.id.clone();
+            let session = session.clone();
+            let load = load.clone();
+            spawn_local(async move {
+                let values = vec![serde_json::json!({
+                    "field_id": field_id,
+                    "value": { "type": "Text", "value": label },
+                })];
+                match api::add_database_row(&session, &db_id, values).await {
+                    Ok(_) => {
+                        set_row_label.set(String::new());
+                        load(db_id);
+                    }
+                    Err(e) => set_error.set(Some(err_string(&e))),
+                }
+            });
+        })
+    };
+
+    let view_sig: Signal<crate::crm::ViewState> = view_state.into();
+    let selected_sig: Signal<Vec<String>> = selected.into();
+
+    view! {
+        <div class="surface">
+            <h2>Databases</h2>
+            {move || error.get().map(|e| view! { <p class="error">{e}</p> })}
+            {move || notice.get().map(|n| view! { <p class="muted">{n}</p> })}
+            {move || {
+                if data.get().is_some() {
+                    return view! { <></> }.into_any();
+                }
+                let create = create.clone();
+                let create_enter = create.clone();
+                view! {
+                    <div class="row">
+                        <crate::crm::TextInput
+                            value=name.into()
+                            on_change=Callback::new(move |v: String| set_name.set(v))
+                            placeholder="New database name".to_string()
+                            on_enter=Callback::new(move |_| create_enter())
+                        />
+                        <crate::components::PrimaryButton on_click=Callback::new(
+                            move |_| create(),
+                        )>
+                            Create database
+                        </crate::components::PrimaryButton>
+                    </div>
+                }
+                    .into_any()
+            }}
+            {move || {
+                data.get().map(|detail| {
+                    let fields = db_field_defs(&detail);
+                    let names: std::collections::HashMap<String, String> = detail
+                        .rows
+                        .iter()
+                        .map(|r| (r.id.clone(), r.label.clone()))
+                        .collect();
+                    let records = db_records(&detail, &names);
+                    let title_field_id = if fields
+                        .iter()
+                        .any(|f| f.id == detail.database.label_field_id)
+                    {
+                        detail.database.label_field_id.clone()
+                    } else {
+                        fields.first().map(|f| f.id.clone()).unwrap_or_default()
+                    };
+                    let visible_sig: Signal<Vec<crate::crm::RecordData>> = {
+                        let records = records.clone();
+                        let fields = fields.clone();
+                        Signal::derive(move || {
+                            crate::crm::apply_view(&records, &fields, &view_state.get())
+                        })
+                    };
+                    let count_sig: Signal<usize> = {
+                        let visible_sig = visible_sig;
+                        Signal::derive(move || visible_sig.get().len())
+                    };
+                    let sort_sig: Signal<Option<crate::crm::ViewSort>> =
+                        Signal::derive(move || view_state.get().sort);
+                    let hidden_key: Signal<String> = Signal::derive(move || {
+                        view_state.get().hidden_field_ids.join(",")
+                    });
+                    let fields_frame = fields.clone();
+                    let add_row = add_row.clone();
+                    let add_row_enter = add_row.clone();
+                    view! {
+                        <>
+                            <h3>{detail.database.name.clone()}</h3>
+                            <div class="stage2-frame">
+                                <crate::crm::ViewBar
+                                    view_name="All records".to_string()
+                                    count=count_sig
+                                    fields=fields_frame
+                                    view=view_sig
+                                    on_view_change=Callback::new(move |v| {
+                                        view_state.set(v)
+                                    })
+                                />
+                                {move || {
+                                    let _ = hidden_key.get();
+                                    let shown: Vec<crate::crm::FieldDef> = fields
+                                        .iter()
+                                        .filter(|f| {
+                                            !view_state
+                                                .get_untracked()
+                                                .hidden_field_ids
+                                                .contains(&f.id)
+                                        })
+                                        .cloned()
+                                        .collect();
+                                    view! {
+                                        <>
+                                            <crate::crm2::DataTable
+                                                fields=shown.clone()
+                                                records=visible_sig
+                                                title_field_id=title_field_id.clone()
+                                                sort=sort_sig
+                                                on_sort_change=Callback::new(move |s| {
+                                                    view_state.update(|v| v.sort = s)
+                                                })
+                                                selected_ids=selected_sig
+                                                on_selection_change=Callback::new(
+                                                    move |ids: Vec<String>| set_selected.set(ids),
+                                                )
+                                                on_add_column=Callback::new(move |_| {
+                                                    set_notice.set(Some(
+                                                        "Adding a field lands with the data-model surfaces (Stage 5); this database's fields are fixed at creation today."
+                                                            .to_string(),
+                                                    ))
+                                                })
+                                            />
+                                            <crate::crm::AggregateFooter
+                                                fields=shown
+                                                records=visible_sig
+                                            />
+                                        </>
+                                    }
+                                }}
+                            </div>
+                            <div class="row">
+                                <crate::crm::TextInput
+                                    value=row_label.into()
+                                    on_change=Callback::new(move |v: String| {
+                                        set_row_label.set(v)
+                                    })
+                                    placeholder="New row label".to_string()
+                                    on_enter=Callback::new(move |_| add_row_enter())
+                                />
+                                <crate::components::PrimaryButton on_click=Callback::new(
+                                    move |_| add_row(),
+                                )>
+                                    Add row
+                                </crate::components::PrimaryButton>
+                            </div>
+                        </>
+                    }
+                })
+            }}
+        </div>
+    }
+}
+
+/* ------------------------------------------------ tasks */
+
+fn task_status_field() -> crate::crm::FieldDef {
+    let opt = |value: &str, stage: u8| crate::crm::FieldOption {
+        value: value.to_string(),
+        label: value.to_string(),
+        stage: Some(stage),
+    };
+    crate::crm::FieldDef {
+        id: "status".to_string(),
+        label: "Status".to_string(),
+        ty: "Select",
+        options: vec![
+            opt("Not Started", 2),
+            opt("In Progress", 3),
+            opt("In Review", 4),
+            opt("Completed", 5),
+            opt("Canceled", 1),
+        ],
+        group: None,
+        link_domain: false,
+    }
+}
+
+fn task_priority_field() -> crate::crm::FieldDef {
+    let opt = |value: &str, stage: u8| crate::crm::FieldOption {
+        value: value.to_string(),
+        label: value.to_string(),
+        stage: Some(stage),
+    };
+    crate::crm::FieldDef {
+        id: "priority".to_string(),
+        label: "Priority".to_string(),
+        ty: "Select",
+        options: vec![
+            opt("Low", 2),
+            opt("Medium", 3),
+            opt("High", 1),
+            opt("Urgent", 1),
+        ],
+        group: None,
+        link_domain: false,
+    }
 }
 
 #[component]
 pub fn TasksPane(initial_arg: Option<String>) -> impl IntoView {
-    let _ = initial_arg;
-    view! { <PortingPane title="Tasks" /> }
-}
+    let session = session();
+    let (groups, set_groups) = signal(Vec::<TaskGroupView>::new());
+    let (projects, set_projects) = signal(Vec::<ProjectView>::new());
+    // The pane beside the rail steers this surface (Stage 1.1):
+    // a view name picks the form, "project:<id>" filters to one
+    // project, anything else is the plain all-tasks list.
+    let initial_form = match initial_arg.as_deref() {
+        Some("board") => "board",
+        Some("timeline") => "timeline",
+        _ => "list",
+    };
+    let (form, set_form) = signal(initial_form);
+    let project_id: Option<String> = initial_arg
+        .as_deref()
+        .and_then(|a| a.strip_prefix("project:"))
+        .map(|s| s.to_string());
+    let (title, set_title) = signal(String::new());
+    let (error, set_error) = signal(Option::<String>::None);
+    let project_id_banner = project_id.clone();
+    let project_id_filter = project_id;
 
-#[component]
-pub fn DatabasesPane(initial_database_id: Option<String>) -> impl IntoView {
-    let _ = initial_database_id;
-    view! { <PortingPane title="Databases" /> }
+    let load: Arc<dyn Fn() + Send + Sync> = {
+        let session = session.clone();
+        Arc::new(move || {
+            let session = session.clone();
+            let group_by = match form.get_untracked() {
+                "board" => "status",
+                "timeline" => "priority",
+                _ => "none",
+            };
+            spawn_local(async move {
+                let outcome: Result<(), api::ApiError> = async {
+                    let result = api::tasks(&session, "all", group_by).await?;
+                    set_groups.set(result.groups);
+                    let proj = api::projects(&session).await?;
+                    set_projects.set(proj.projects);
+                    Ok(())
+                }
+                .await;
+                if let Err(e) = outcome {
+                    set_error.set(Some(e.message));
+                }
+            });
+        })
+    };
+
+    {
+        let load = load.clone();
+        Effect::new(move |_| {
+            let _ = form.get();
+            load();
+        });
+    }
+
+    let create: Arc<dyn Fn() + Send + Sync> = {
+        let session = session.clone();
+        let load = load.clone();
+        Arc::new(move || {
+            let trimmed = title.get_untracked().trim().to_string();
+            if trimmed.is_empty() {
+                return;
+            }
+            let session = session.clone();
+            let load = load.clone();
+            spawn_local(async move {
+                match api::create_task(&session, &trimmed).await {
+                    Ok(_) => {
+                        set_title.set(String::new());
+                        load();
+                    }
+                    Err(e) => set_error.set(Some(e.message)),
+                }
+            });
+        })
+    };
+
+    let cycle: Arc<dyn Fn(String, String) + Send + Sync> = {
+        let session = session.clone();
+        let load = load.clone();
+        Arc::new(move |task_id: String, status: String| {
+            const ORDER: [&str; 5] = [
+                "Not Started",
+                "In Progress",
+                "In Review",
+                "Completed",
+                "Canceled",
+            ];
+            let next = ORDER[ORDER
+                .iter()
+                .position(|s| *s == status)
+                .map(|i| (i + 1) % ORDER.len())
+                .unwrap_or(0)];
+            let session = session.clone();
+            let load = load.clone();
+            spawn_local(async move {
+                match api::set_task_status(&session, &task_id, next).await {
+                    Ok(_) => load(),
+                    Err(e) => set_error.set(Some(e.message)),
+                }
+            });
+        })
+    };
+
+    view! {
+        <div class="surface">
+            {move || error.get().map(|e| view! { <p class="error">{e}</p> })}
+            <div class="row">
+                {["list", "board", "timeline"]
+                    .into_iter()
+                    .map(|f| {
+                        view! {
+                            <button class="nav" on:click=move |_| set_form.set(f)>
+                                {f}
+                            </button>
+                        }
+                    })
+                    .collect::<Vec<_>>()}
+            </div>
+            <div class="row">
+                <input
+                    prop:value=move || title.get()
+                    on:input=move |ev| set_title.set(event_target_value(&ev))
+                    on:keydown={
+                        let create = create.clone();
+                        move |ev: leptos::ev::KeyboardEvent| {
+                            if ev.key() == "Enter" {
+                                create();
+                            }
+                        }
+                    }
+                    placeholder="New task title"
+                />
+                <button
+                    class="nav"
+                    on:click={
+                        let create = create.clone();
+                        move |_| create()
+                    }
+                >
+                    Create task
+                </button>
+            </div>
+            {move || {
+                let pid = project_id_banner.clone()?;
+                let name = projects
+                    .get()
+                    .iter()
+                    .find(|p| &p.id == &pid)
+                    .map(|p| p.name.clone())
+                    .unwrap_or_else(|| "the selected project".to_string());
+                Some(view! { <p class="muted">Showing tasks in {name}.</p> })
+            }}
+            {move || {
+                let visible_groups: Vec<TaskGroupView> = match &project_id_filter {
+                    Some(pid) => groups
+                        .get()
+                        .into_iter()
+                        .map(|mut g| {
+                            g.tasks.retain(|t| t.project_id.as_ref() == Some(pid));
+                            g
+                        })
+                        .filter(|g| !g.tasks.is_empty())
+                        .collect(),
+                    None => groups.get(),
+                };
+                if form.get() == "board" {
+                    let records: Vec<crate::crm::RecordData> = visible_groups
+                        .iter()
+                        .flat_map(|g| g.tasks.iter())
+                        .map(|t| crate::crm::RecordData {
+                            id: t.id.clone(),
+                            values: serde_json::json!({
+                                "title": t.title,
+                                "status": t.status,
+                                "priority": t.priority,
+                            })
+                                .as_object()
+                                .cloned()
+                                .unwrap_or_default(),
+                        })
+                        .collect();
+                    let records_sig: Signal<Vec<crate::crm::RecordData>> =
+                        Signal::derive(move || records.clone());
+                    let session_b = session.clone();
+                    let load_b = load.clone();
+                    view! {
+                        <div class="stage2-frame">
+                            <crate::crm2::KanbanBoard
+                                group_field=task_status_field()
+                                records=records_sig
+                                card_fields=vec![task_priority_field()]
+                                title_field_id="title".to_string()
+                                on_move=Callback::new(move |(rec, to): (
+                                    crate::crm::RecordData,
+                                    String,
+                                )| {
+                                    let session = session_b.clone();
+                                    let load = load_b.clone();
+                                    spawn_local(async move {
+                                        match api::set_task_status(&session, &rec.id, &to)
+                                            .await
+                                        {
+                                            Ok(_) => load(),
+                                            Err(e) => set_error.set(Some(e.message)),
+                                        }
+                                    });
+                                })
+                            />
+                        </div>
+                    }
+                        .into_any()
+                } else {
+                    let form_now = form.get();
+                    let cycle = cycle.clone();
+                    view! {
+                        <>
+                            {visible_groups
+                                .into_iter()
+                                .map(|g| {
+                                    let cycle = cycle.clone();
+                                    view! {
+                                        <div>
+                                            {(form_now != "list").then(|| {
+                                                view! { <h3>{g.label.clone()}</h3> }
+                                            })}
+                                            <ul class="entries">
+                                                {g
+                                                    .tasks
+                                                    .into_iter()
+                                                    .map(|task| {
+                                                        let cycle = cycle.clone();
+                                                        let meta = match &task.priority {
+                                                            Some(p) => {
+                                                                format!(
+                                                                    "{} · {}",
+                                                                    task.status, p
+                                                                )
+                                                            }
+                                                            None => {
+                                                                format!(
+                                                                    "{} · priority unset",
+                                                                    task.status
+                                                                )
+                                                            }
+                                                        };
+                                                        view! {
+                                                            <li class="entry">
+                                                                <div class="entry-main">
+                                                                    <span>{task.title.clone()}</span>
+                                                                    <span class="muted">{meta}</span>
+                                                                </div>
+                                                                <button
+                                                                    class="nav"
+                                                                    on:click=move |_| {
+                                                                        cycle(
+                                                                            task.id.clone(),
+                                                                            task.status.clone(),
+                                                                        )
+                                                                    }
+                                                                >
+                                                                    Advance
+                                                                </button>
+                                                            </li>
+                                                        }
+                                                    })
+                                                    .collect::<Vec<_>>()}
+                                            </ul>
+                                        </div>
+                                    }
+                                })
+                                .collect::<Vec<_>>()}
+                        </>
+                    }
+                        .into_any()
+                }
+            }}
+            <h3>Projects</h3>
+            <ul class="entries">
+                {move || {
+                    projects
+                        .get()
+                        .into_iter()
+                        .map(|proj| {
+                            view! {
+                                <li class="entry">
+                                    <div class="entry-main">
+                                        <span>{proj.name.clone()}</span>
+                                        <span class="muted">{proj.status.clone()}</span>
+                                    </div>
+                                </li>
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                }}
+            </ul>
+        </div>
+    }
 }
 
 #[component]

@@ -2268,3 +2268,24 @@ code lands, not retrospectively.
      punctuation — a hyphenated label renders with spaces
      around the hyphen — so any label whose punctuation
      matters is written as a string literal.
+232. **Leptos port Phase 3, second slice: Documents, Tasks,
+     Databases.** The three panes are ported with their Stage
+     2 adapters: the wire-to-component translation the React
+     shell performs for databases (server type names mapped
+     to the registry's, the emails field rendered as Emails,
+     a domain field as the Links domain kind, relation cells
+     resolved against the row's relations map, currency cells
+     normalised to micros plus code) is reproduced function
+     for function, and the Databases pane drives the same
+     ViewBar / DataTable / AggregateFooter components the
+     harness graded. The Tasks pane's board form drives the
+     KanbanBoard with the staged status/priority field
+     definitions. One port behaviour differs from React by
+     construction: the data table and aggregate footer are
+     remounted when the hidden-field set changes (their
+     component contracts take fields by value), where React
+     re-renders them in place; selection and sort travel as
+     signals and survive. Verified live on the second
+     instance: document create/edit/save/comment, task
+     create/advance/board, database create with its starter
+     fields and row add, zero page errors.
