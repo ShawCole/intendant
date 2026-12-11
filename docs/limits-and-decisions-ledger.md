@@ -2165,3 +2165,68 @@ code lands, not retrospectively.
      per theme panel, and the panel's theme reaches card bodies
      through context (card 7's button opens the modal under its
      own panel's theme, as the original harness does).
+
+230. **Leptos port Phase 2, second half: the Stage 2 CRM core
+     loop (cards 18–38) is ported, completing the component
+     port.** The React harness2 fixtures are mirrored
+     value-for-value (companies, people, deals, tasks,
+     pipelines). New modules in apps/ui-leptos: crm.rs (the
+     field/record model, the single FieldValue renderer, the
+     text/search/select inputs and per-type field editor, the
+     view system — filters, sort, field visibility — and the
+     aggregate footer) and crm2.rs (data table, board card and
+     kanban board, record header/groups/rows/relations, record
+     page layout, slide-over and the record side panel, the
+     create-record panel whose form is generated from field
+     definitions, the unified composer with mention/command
+     popovers, the rich text body and block editor, and the
+     CRM sidebar). Field values ride as serde_json values in
+     the D6 wire shapes (a currency is {micros, code}; a link
+     is {domain}; a relation is a list of {id, name}), so the
+     port consumes the same contract the protocol views define
+     rather than a second hand-mirror. Formatting the React
+     version delegated to the platform (Intl) is hand-rolled
+     here: currency with symbol map, thousands grouping and
+     the whole-number rule; dates by a civil-from-days
+     conversion in UTC, which is the basis the reference
+     captures were taken on. The rich text body preserves the
+     reference renderer's lazy mention semantics (a mention
+     ends at the first following boundary). Verification is a
+     Playwright assertion suite over the served harness: all
+     38 cards present, the companies table renders its
+     currency cells and the aggregate footer computes the
+     reference totals, kanban columns carry their stage
+     totals, the select dropdown, composer popovers, side
+     panel and create panel all open and close as specified,
+     and the run reports zero page errors; the Stage 1 suite
+     was re-run against the same build and stayed green.
+     Grades hold at the React build's levels (B in both
+     themes; cards 28 and 35 B in light, their dark forms
+     still provisional for the same reason as in React — the
+     reference never evidenced them). Port facts recorded for
+     the phases after this one: (a) an optional Leptos prop
+     typed Option<T> takes T at the call site, not Option<T>;
+     forwarding an Option into one is a type error, so
+     components branch on the Option and render the prop only
+     when present; (b) a document-level event listener that
+     outlives its component fires on disposed signals and
+     traps the whole application — found live when the create
+     panel's select field listener fired during the panel's
+     own closing mousedown; every persistent listener in the
+     port (kebab menu, workspace switcher, select field, view
+     bar, slide-over) now carries an atomic alive flag cleared
+     on cleanup and checked before any signal is touched, the
+     listener itself still forgotten by design; (c) repeatable
+     view slots (a slide-over footer, a record page's tab
+     body) are typed as an Arc'd view factory, because a
+     Leptos AnyView cannot be rendered twice and a plain
+     closure converted to a children value is consumed by its
+     first render. Bundle, recorded as a Phase 4 risk rather
+     than smoothed over: the full harness build (both stages'
+     grading scaffolding included) measures 897,011 bytes of
+     wasm (about 369 KB gzipped) plus about 7 KB gzipped of
+     JS glue — over the 180 KB gzipped budget that Phase 4
+     sets for the shipped application. The budget applies to
+     the cutover bundle, which excludes the harness; how much
+     of the gap is scaffolding versus library is a Phase 4
+     measurement, and closing it is Phase 4 work.

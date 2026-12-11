@@ -547,3 +547,25 @@ dual-license expressions elect their MIT or Apache-2.0 path):
 - termcolor 1.4.1 — license: Unlicense OR MIT. Transitive
   dependency of ts-rs (terminal colour in its export
   reporting); same build-time-only role.
+
+### 2026-12-11 — Leptos UI crate (apps/ui-leptos)
+
+Added for the Leptos frontend port (ledger entries 228–230). The crate is
+standalone (its own workspace and lockfile) until the Phase 4 cutover.
+Direct dependencies, license-checked at introduction:
+
+- leptos 0.8.23 (with leptos_macro, leptos_dom, reactive_graph, tachys and
+  the rest of its first-party tree) — MIT
+- serde 1.0.230 / serde_core 1.0.230 / serde_derive 1.0.230 — MIT OR Apache-2.0
+- serde_json 1.0.157 — MIT OR Apache-2.0
+- wasm-bindgen 0.2.130 and js-sys / web-sys 0.3.107 — MIT OR Apache-2.0
+- console_error_panic_hook 0.1.7 — Apache-2.0 OR MIT
+
+The full locked tree (181 packages including transitive dependencies) was
+license-checked against the registry metadata for the locked versions:
+every package is permissive (MIT, Apache-2.0, MIT OR Apache-2.0,
+Unlicense, CC0-1.0, Zlib, BSL-1.0 for xxhash-rust, or Unicode-3.0 for the
+ICU/unicode data crates). One election recorded: r-efi 7.2.0 is licensed
+MIT OR Apache-2.0 OR LGPL-2.1-or-later; the project elects MIT (it is a
+platform-only transitive entry and is never compiled into the wasm build).
+No copyleft-only, unclear, or missing licenses are present.

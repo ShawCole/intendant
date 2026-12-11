@@ -1,10 +1,12 @@
 mod components;
+mod crm;
+mod crm2;
 mod harness;
+mod harness2;
 mod icons;
 mod shell;
 
 use harness::HarnessApp;
-use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
 fn main() {

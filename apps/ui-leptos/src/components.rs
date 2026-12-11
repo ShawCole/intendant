@@ -142,12 +142,17 @@ pub fn KebabButton(
     // Outside mousedown closes the menu, as in the React
     // version: one document listener for the component's life,
     // acting only while the menu is open.
+    let alive = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
     Effect::new(move |_| {
+        let alive_handler = alive.clone();
         let document = web_sys::window()
             .expect("browser window")
             .document()
             .expect("browser document");
         let cb = Closure::wrap(Box::new(move |ev: web_sys::MouseEvent| {
+            if !alive_handler.load(std::sync::atomic::Ordering::Relaxed) {
+                return;
+            }
             if !open.get_untracked() {
                 return;
             }
@@ -165,6 +170,13 @@ pub fn KebabButton(
             "mousedown",
             cb.as_ref().unchecked_ref(),
         );
+        // The listener itself is forgotten (leaked) by
+        // design, but it goes inert on disposal: firing on
+        // disposed signals after unmount traps the app.
+        let alive_cleanup = alive.clone();
+        on_cleanup(move || {
+            alive_cleanup.store(false, std::sync::atomic::Ordering::Relaxed);
+        });
         cb.forget();
     });
 
@@ -210,11 +222,20 @@ pub fn KebabButton(
 pub fn CreateAffordance(
     variant: &'static str,
     #[prop(optional, into)] label: Option<String>,
+    #[prop(optional)] on_create: Option<Callback<()>>,
 ) -> impl IntoView {
     let label = label.unwrap_or_else(|| "New".to_string());
     if variant == "row" {
         return view! {
-            <button type="button" class="cmp-add-row">
+            <button
+                type="button"
+                class="cmp-add-row"
+                on:click=move |_| {
+                    if let Some(cb) = on_create {
+                        cb.run(());
+                    }
+                }
+            >
                 <Icon name="plus" size=14 />
                 {format!(" Add {label}")}
             </button>
@@ -223,7 +244,15 @@ pub fn CreateAffordance(
     }
     view! {
         <span class="cmp-split">
-            <button type="button" class="cmp-split-main">
+            <button
+                type="button"
+                class="cmp-split-main"
+                on:click=move |_| {
+                    if let Some(cb) = on_create {
+                        cb.run(());
+                    }
+                }
+            >
                 <Icon name="plus" size=14 />
                 {label.clone()}
             </button>
@@ -242,7 +271,7 @@ pub fn CreateAffordance(
 /* -------------------------------------- pills & chips */
 
 #[component]
-pub fn StagePill(label: String, tone_class: &'static str) -> impl IntoView {
+pub fn StagePill(label: String, #[prop(into)] tone_class: String) -> impl IntoView {
     view! {
         <span class=format!("cmp-pill cmp-pill-{tone_class}")>
             <span class="cmp-pill-dot"></span>
@@ -252,7 +281,11 @@ pub fn StagePill(label: String, tone_class: &'static str) -> impl IntoView {
 }
 
 #[component]
-pub fn RecordChip(name: String, #[prop(optional, into)] logo_src: Option<String>) -> impl IntoView {
+pub fn RecordChip(
+    name: String,
+    #[prop(optional, into)] logo_src: Option<String>,
+    #[prop(optional)] on_click: Option<Callback<()>>,
+) -> impl IntoView {
     let tile = match &logo_src {
         Some(src) => view! { <img class="cmp-chip-logo" src=src.clone() alt="" /> }.into_any(),
         None => {
@@ -264,7 +297,15 @@ pub fn RecordChip(name: String, #[prop(optional, into)] logo_src: Option<String>
         }
     };
     view! {
-        <button type="button" class="cmp-chip">
+        <button
+            type="button"
+            class="cmp-chip"
+            on:click=move |_| {
+                if let Some(cb) = on_click {
+                    cb.run(());
+                }
+            }
+        >
             {tile}
             <span class="cmp-chip-name">{name}</span>
         </button>

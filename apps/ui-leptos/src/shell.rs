@@ -91,12 +91,17 @@ pub fn WorkspaceSwitcher(
     let (open, set_open) = signal(false);
     let wrap_ref = NodeRef::<leptos::html::Div>::new();
 
+    let alive = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
     Effect::new(move |_| {
+        let alive_handler = alive.clone();
         let document = web_sys::window()
             .expect("browser window")
             .document()
             .expect("browser document");
         let cb = Closure::wrap(Box::new(move |ev: web_sys::MouseEvent| {
+            if !alive_handler.load(std::sync::atomic::Ordering::Relaxed) {
+                return;
+            }
             if !open.get_untracked() {
                 return;
             }
@@ -112,6 +117,13 @@ pub fn WorkspaceSwitcher(
         }) as Box<dyn Fn(web_sys::MouseEvent)>);
         let _ = document
             .add_event_listener_with_callback("mousedown", cb.as_ref().unchecked_ref());
+        // The listener itself is forgotten (leaked) by
+        // design, but it goes inert on disposal: firing on
+        // disposed signals after unmount traps the app.
+        let alive_cleanup = alive.clone();
+        on_cleanup(move || {
+            alive_cleanup.store(false, std::sync::atomic::Ordering::Relaxed);
+        });
         cb.forget();
     });
 
@@ -203,6 +215,11 @@ impl SidebarListItem {
     }
     pub fn badge(mut self, badge: u32) -> Self {
         self.badge = Some(badge);
+        self
+    }
+    pub fn badge_count(mut self, badge: u32) -> Self {
+        self.badge = Some(badge);
+        self.badge_count_tone = true;
         self
     }
 }

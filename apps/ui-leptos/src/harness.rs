@@ -19,12 +19,13 @@ use leptos::prelude::*;
 /// provided by Themed so card 7's button can open the create
 /// modal under its own panel's theme, as the React harness does.
 #[derive(Clone, Copy)]
-struct PanelTheme(&'static str);
+pub struct PanelTheme(pub &'static str);
 
 /// The create modal's page-level state, provided by HarnessApp:
 /// card 7's buttons open it; the modal itself renders once at
 /// the page root.
 #[derive(Clone, Copy)]
+#[allow(dead_code)]
 struct CreateMenuState {
     open: ReadSignal<bool>,
     set_open: WriteSignal<bool>,
@@ -106,7 +107,7 @@ fn Themed(theme: &'static str, children: Children) -> impl IntoView {
 }
 
 #[component]
-fn Card(id: &'static str, title: &'static str, children: ChildrenFn) -> impl IntoView {
+pub fn Card(id: &'static str, title: &'static str, children: ChildrenFn) -> impl IntoView {
     let light = children.clone();
     let dark = children.clone();
     view! {
@@ -121,22 +122,12 @@ fn Card(id: &'static str, title: &'static str, children: ChildrenFn) -> impl Int
 }
 
 #[component]
-fn State(label: &'static str, children: Children) -> impl IntoView {
+pub fn State(label: &'static str, children: Children) -> impl IntoView {
     view! {
         <div class="harness-state">
             <span class="harness-state-label">{label}</span>
             {children()}
         </div>
-    }
-}
-
-#[component]
-#[allow(dead_code)]
-fn NotYetPorted(phase: &'static str) -> impl IntoView {
-    view! {
-        <State label="not yet ported">
-            <InlineEmptyText>{format!("Ports in {phase} — graded then.")}</InlineEmptyText>
-        </State>
     }
 }
 
@@ -687,6 +678,8 @@ pub fn HarnessApp() -> impl IntoView {
                     .into_any()
                 }}
             </Card>
+
+            <crate::harness2::Stage2Harness />
 
             <div data-theme=move || modal_theme.get() style="display: contents">
                 <CreateMenuModal
