@@ -2289,3 +2289,19 @@ code lands, not retrospectively.
      instance: document create/edit/save/comment, task
      create/advance/board, database create with its starter
      fields and row add, zero page errors.
+233. **Leptos port Phase 3, third slice: Messages, Mail.**
+     Both panes are ported against the live API: channel
+     create/join, message send with mark-read, reactions,
+     thread open; mail account connect/disconnect with stream
+     rows and backfill, thread read, draft create/approve/
+     send, and the classification sensitivity control. The
+     mail pane's data rides the domain types the protocol
+     views embed (connections, streams, threads, drafts), and
+     its enum fields (connection state, stream state, message
+     direction, sensitivity) render through their serde wire
+     strings — the same strings the React pane rendered from
+     the generated types. Verified live on the second
+     instance: channel creation and selection, a sent message
+     rendering in its space, the mail pane's empty state, a
+     simulated account connecting, and a draft saved against
+     it, zero page errors.
