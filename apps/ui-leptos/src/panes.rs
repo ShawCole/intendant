@@ -3,11 +3,8 @@
 //! shell provides both); each pane owns its local state and
 //! loads through the API client, exactly as the React panes do.
 //!
-//! Landed so far: Inbox, Files, Search, Documents, Tasks,
-//! Databases, Messages, Mail, the command menu and the
-//! keymap overlay. The remaining panes render a porting
-//! placeholder with their final prop shapes and land in the
-//! following slice.
+//! All thirteen panes are ported, plus the command menu
+//! and the keymap overlay.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -33,6 +30,8 @@ fn session() -> Session {
 pub struct PipelineRef {
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    pub stages: Vec<String>,
 }
 
 const PIPELINES_KEY: &str = "intendant.pipelines";
@@ -755,16 +754,6 @@ pub fn KeymapOverlay(close: Callback<()>) -> impl IntoView {
 }
 
 /* ------------------------------------------------ panes landing in later slices */
-
-#[component]
-fn PortingPane(title: &'static str) -> impl IntoView {
-    view! {
-        <div class="surface">
-            <h2>{title}</h2>
-            <p class="muted">This surface is being ported.</p>
-        </div>
-    }
-}
 
 /* ------------------------------------------------ documents */
 
@@ -2714,23 +2703,2248 @@ pub fn MailPane() -> impl IntoView {
     }
 }
 
-#[component]
-pub fn CalendarPane() -> impl IntoView {
-    view! { <PortingPane title="Calendar" /> }
+/* ------------------------------------------------ calendar */
+
+fn iso_string(millis: i64) -> String {
+    // JavaScript's Date.toISOString(): UTC, millisecond
+    // precision, trailing Z.
+    let days = millis.div_euclid(86_400_000);
+    let rem = millis.rem_euclid(86_400_000);
+    // civil-from-days (Hinnant)
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    let hh = rem / 3_600_000;
+    let mm = (rem % 3_600_000) / 60_000;
+    let ss = (rem % 60_000) / 1000;
+    let ms = rem % 1000;
+    format!("{year:04}-{m:02}-{d:02}T{hh:02}:{mm:02}:{ss:02}.{ms:03}Z")
 }
 
 #[component]
-pub fn CrmPane(initial_section: Option<String>) -> impl IntoView {
-    let _ = initial_section;
-    view! { <PortingPane title="CRM" /> }
+pub fn CalendarPane() -> impl IntoView {
+    let session = session();
+    let (connections, set_connections) =
+        signal(Vec::<intendant_core_domain::syncprov::ProviderConnection>::new());
+    let (events, set_events) =
+        signal(Vec::<intendant_core_domain::calendar::CalendarEventRec>::new());
+    let (links, set_links) =
+        signal(Vec::<intendant_core_domain::calendar::BookingLinkRec>::new());
+    let (slots, set_slots) =
+        signal(std::collections::HashMap::<String, Vec<(i64, i64)>>::new());
+    let (account, set_account) = signal(String::new());
+    let (guest_name, set_guest_name) = signal(String::new());
+    let (guest_email, set_guest_email) = signal(String::new());
+    let (error, set_error) = signal(Option::<String>::None);
+
+    let now = js_sys::Date::now() as i64;
+    let day_start = (now / 86_400_000) * 86_400_000;
+
+    let load: Arc<dyn Fn() + Send + Sync> = {
+        let session = session.clone();
+        Arc::new(move || {
+            let session = session.clone();
+            spawn_local(async move {
+                let outcome: Result<(), api::ApiError> = async {
+                    let conns = api::provider_connections(&session).await?;
+                    let evts = api::calendar_events(
+                        &session,
+                        day_start - 86_400_000,
+                        day_start + 7 * 86_400_000,
+                    )
+                    .await?;
+                    set_connections.set(
+                        conns
+                            .connections
+                            .into_iter()
+                            .filter(|c| {
+                                c.kind
+                                    == intendant_core_domain::syncprov::ProviderKind::Calendar
+                            })
+                            .collect(),
+                    );
+                    set_events.set(evts.events);
+                    Ok(())
+                }
+                .await;
+                if let Err(e) = outcome {
+                    set_error.set(Some(e.message));
+                }
+            });
+        })
+    };
+
+    {
+        let load = load.clone();
+        Effect::new(move |_| {
+            load();
+        });
+    }
+
+    let act: Arc<dyn Fn(ActFuture) + Send + Sync> = {
+        let load = load.clone();
+        Arc::new(move |fut: ActFuture| {
+            let load = load.clone();
+            spawn_local(async move {
+                match fut.await {
+                    Ok(()) => load(),
+                    Err(e) => set_error.set(Some(e.message)),
+                }
+            });
+        })
+    };
+
+    let connect: Arc<dyn Fn() + Send + Sync> = {
+        let session = session.clone();
+        let act = act.clone();
+        Arc::new(move || {
+            let session = session.clone();
+            let act = act.clone();
+            let account_now = account.get_untracked();
+            act(Box::pin(async move {
+                api::connect_provider(
+                    &session,
+                    serde_json::json!({
+                        "kind": "calendar",
+                        "account": account_now,
+                        "scope": ["CAL1"],
+                        "credential_ref": "vault:cal",
+                    }),
+                )
+                .await?;
+                Ok(())
+            }));
+        })
+    };
+
+    let act_events = act.clone();
+    let act_links = act.clone();
+    let act_create = act.clone();
+    let session_links = session.clone();
+    let session_create = session.clone();
+
+    view! {
+        <div class="surface">
+            {move || error.get().map(|e| view! { <p class="error">{e}</p> })}
+            <h3>Calendars</h3>
+            {move || {
+                connections
+                    .get()
+                    .is_empty()
+                    .then(|| view! { <p class="muted">No calendars connected.</p> })
+            }}
+            <ul class="entries">
+                {move || {
+                    connections
+                        .get()
+                        .into_iter()
+                        .map(|conn| {
+                            let mut meta = wire_str(&conn.state);
+                            if conn.source_disconnected {
+                                meta.push_str(" · source disconnected (booking paused)");
+                            }
+                            view! {
+                                <li class="entry">
+                                    <div class="entry-main">
+                                        <span>{conn.external_account.clone()}</span>
+                                        <span class="muted">{meta}</span>
+                                    </div>
+                                </li>
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                }}
+            </ul>
+            <div class="composer">
+                <input
+                    placeholder="account email"
+                    prop:value=move || account.get()
+                    on:input=move |ev| set_account.set(event_target_value(&ev))
+                    on:keydown={
+                        let connect = connect.clone();
+                        move |ev: leptos::ev::KeyboardEvent| {
+                            if ev.key() == "Enter" {
+                                connect();
+                            }
+                        }
+                    }
+                />
+                <button
+                    on:click={
+                        let connect = connect.clone();
+                        move |_| connect()
+                    }
+                >
+                    Connect calendar
+                </button>
+            </div>
+            <h3>Events</h3>
+            {move || {
+                events
+                    .get()
+                    .is_empty()
+                    .then(|| view! { <p class="muted">No events in range.</p> })
+            }}
+            <ul class="entries">
+                {move || {
+                    events
+                        .get()
+                        .into_iter()
+                        .map(|event| {
+                            let act = act_events.clone();
+                            let session = session.clone();
+                            let item_id = event.item_id.to_hex();
+                            let mut meta = format!(
+                                "{} · {}",
+                                iso_string(event.start_ms),
+                                wire_str(&event.state),
+                            );
+                            if let Some(flag) = &event.association_flag {
+                                meta.push_str(&format!(" · association flagged: {flag}"));
+                            }
+                            view! {
+                                <li class="entry">
+                                    <div class="entry-main">
+                                        <span>{event.title.clone()}</span>
+                                        <span class="muted">{meta}</span>
+                                    </div>
+                                    <button on:click=move |_| {
+                                        let session = session.clone();
+                                        let item_id = item_id.clone();
+                                        act(Box::pin(async move {
+                                            api::cancel_event(&session, &item_id).await?;
+                                            Ok(())
+                                        }));
+                                    }>
+                                        Cancel
+                                    </button>
+                                </li>
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                }}
+            </ul>
+            <h3>Booking links</h3>
+            {move || {
+                let slots_now = slots.get();
+                links
+                    .get()
+                    .into_iter()
+                    .map(|link| {
+                        let act_show = act_links.clone();
+                        let act_pause = act_links.clone();
+                        let act_book = act_links.clone();
+                        let session_show = session_links.clone();
+                        let session_pause = session_links.clone();
+                        let session_book = session_links.clone();
+                        let link_id = link.item_id.to_hex();
+                        let link_slots = slots_now.get(&link_id).cloned().unwrap_or_default();
+                        let paused = link.paused;
+                        view! {
+                            <div class="entry">
+                                <div class="entry-main">
+                                    <span>
+                                        {format!(
+                                            "{} ({}, {} min)",
+                                            link.title,
+                                            wire_str(&link.kind),
+                                            link.duration_minutes,
+                                        )}
+                                    </span>
+                                    <span class="muted">
+                                        {if paused { "paused" } else { "live" }}
+                                    </span>
+                                </div>
+                                <button on:click={
+                                    let link_id = link_id.clone();
+                                    move |_| {
+                                        let session = session_show.clone();
+                                        let link_id = link_id.clone();
+                                        act_show(Box::pin(async move {
+                                            let result = api::booking_slots(
+                                                    &session,
+                                                    &link_id,
+                                                    day_start,
+                                                )
+                                                .await?;
+                                            set_slots.update(|prev| {
+                                                prev.insert(link_id.clone(), result.slots);
+                                            });
+                                            Ok(())
+                                        }));
+                                    }
+                                }>
+                                    {"Show today's slots"}
+                                </button>
+                                <button on:click={
+                                    let link_id = link_id.clone();
+                                    move |_| {
+                                        let session = session_pause.clone();
+                                        let link_id = link_id.clone();
+                                        act_pause(Box::pin(async move {
+                                            api::pause_booking_link(&session, &link_id, !paused)
+                                                .await?;
+                                            Ok(())
+                                        }));
+                                    }
+                                }>
+                                    {if paused { "Resume" } else { "Pause" }}
+                                </button>
+                                {link_slots
+                                    .into_iter()
+                                    .map(|(start, end)| {
+                                        let act = act_book.clone();
+                                        let session = session_book.clone();
+                                        let link_id = link_id.clone();
+                                        view! {
+                                            <div class="entry-main">
+                                                <span class="muted">
+                                                    {format!(
+                                                        "{} – {}",
+                                                        iso_string(start),
+                                                        iso_string(end),
+                                                    )}
+                                                </span>
+                                                <button on:click=move |_| {
+                                                    let session = session.clone();
+                                                    let link_id = link_id.clone();
+                                                    act(Box::pin(async move {
+                                                        let outcome = api::book_slot(
+                                                                &session,
+                                                                &link_id,
+                                                                serde_json::json!({
+                                                                    "start_ms": start,
+                                                                    "guest_name": guest_name
+                                                                        .get_untracked(),
+                                                                    "guest_email": guest_email
+                                                                        .get_untracked(),
+                                                                }),
+                                                            )
+                                                            .await?;
+                                                        if let Some(flag) = &outcome
+                                                            .booking
+                                                            .association_flag
+                                                        {
+                                                            set_error.set(Some(format!(
+                                                                "booked; CRM association flagged: {flag}"
+                                                            )));
+                                                        }
+                                                        Ok(())
+                                                    }));
+                                                }>
+                                                    Book as guest
+                                                </button>
+                                            </div>
+                                        }
+                                    })
+                                    .collect::<Vec<_>>()}
+                            </div>
+                        }
+                    })
+                    .collect::<Vec<_>>()
+            }}
+            <div class="composer">
+                <input
+                    placeholder="guest name"
+                    prop:value=move || guest_name.get()
+                    on:input=move |ev| set_guest_name.set(event_target_value(&ev))
+                />
+                <input
+                    placeholder="guest email"
+                    prop:value=move || guest_email.get()
+                    on:input=move |ev| set_guest_email.set(event_target_value(&ev))
+                />
+                <button
+                    disabled=move || connections.get().is_empty()
+                    on:click=move |_| {
+                        let Some(first) = connections.get_untracked().first().cloned()
+                        else {
+                            return;
+                        };
+                        let session = session_create.clone();
+                        let act = act_create.clone();
+                        act(Box::pin(async move {
+                            let result = api::create_booking_link(
+                                    &session,
+                                    serde_json::json!({
+                                        "connection_id": first.id.to_hex(),
+                                        "kind": "personal",
+                                        "title": "Intro call",
+                                        "duration_minutes": 60,
+                                        "window_start_minute": 540,
+                                        "window_end_minute": 1020,
+                                        "weekdays": [0, 1, 2, 3, 4, 5, 6],
+                                    }),
+                                )
+                                .await?;
+                            set_links.update(|prev| prev.push(result.link));
+                            Ok(())
+                        }));
+                    }
+                >
+                    Create booking link
+                </button>
+            </div>
+        </div>
+    }
 }
+
+/* ------------------------------------------------ crm */
+
+#[derive(Clone)]
+struct CrmObjects {
+    companies: DatabaseDetailView,
+    contacts: DatabaseDetailView,
+    opportunities: DatabaseDetailView,
+}
+
+/// JavaScript's String(value) for the shapes the CRM pane
+/// reads out of record values.
+fn js_string(v: &serde_json::Value) -> String {
+    use serde_json::Value;
+    match v {
+        Value::Null => String::new(),
+        Value::String(s) => s.clone(),
+        Value::Number(n) => n.to_string(),
+        Value::Bool(b) => b.to_string(),
+        Value::Array(items) => items
+            .iter()
+            .map(js_string)
+            .collect::<Vec<_>>()
+            .join(","),
+        Value::Object(_) => "[object Object]".to_string(),
+    }
+}
+
+/// A one-shot view handed through a ChildrenFn boundary:
+/// the wrapped view renders on the first call and nothing
+/// afterwards. For containers whose children must be
+/// repeatable while the content is a one-shot composition
+/// (the record panel's layout inside the slide-over, whose
+/// open signal never toggles within one instance's life —
+/// the outer closure rebuilds the panel per record).
+fn once_children(
+    view: leptos::prelude::AnyView,
+) -> leptos::children::ChildrenFn {
+    let cell = std::sync::Arc::new(std::sync::Mutex::new(Some(view)));
+    std::sync::Arc::new(move || {
+        cell.lock()
+            .unwrap()
+            .take()
+            .unwrap_or_else(|| ().into_any())
+    })
+}
+
+fn scroll_to_id(id: &str) {
+    if let Some(el) = web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.get_element_by_id(id))
+    {
+        el.scroll_into_view();
+    }
+}
+
+#[component]
+pub fn CrmPane(
+    initial_section: Option<String>,
+    open: Callback<PaneState>,
+) -> impl IntoView {
+    let session = session();
+    let (objects, set_objects) = signal(Option::<CrmObjects>::None);
+    let (gated, set_gated) = signal(false);
+    let (offers, set_offers) =
+        signal(Vec::<intendant_core_domain::crm::EnrichmentOffer>::new());
+    let (error, set_error) = signal(Option::<String>::None);
+    let (open_id, set_open_id) = signal(Option::<String>::None);
+    let (create_kind, set_create_kind) = signal(Option::<&'static str>::None);
+    let (create_error, set_create_error) = signal(Option::<String>::None);
+    let (timeline, set_timeline) =
+        signal(Vec::<intendant_core_domain::crm::TimelineEntry>::new());
+    let company_view = RwSignal::new(crate::crm::ViewState {
+        filters: Vec::new(),
+        sort: None,
+        hidden_field_ids: Vec::new(),
+    });
+    let opp_view = RwSignal::new(crate::crm::ViewState {
+        filters: Vec::new(),
+        sort: None,
+        hidden_field_ids: Vec::new(),
+    });
+    let (board_mode, set_board_mode) = signal(false);
+    let (pipelines, set_pipelines) = signal(load_pipelines());
+    let (pipeline_name, set_pipeline_name) = signal(String::new());
+    let (pipeline_stages, set_pipeline_stages) =
+        signal("New, Qualified, Won".to_string());
+    let (pipeline_filter, set_pipeline_filter) = signal(Option::<String>::None);
+
+    let load: Arc<dyn Fn() + Send + Sync> = {
+        let session = session.clone();
+        Arc::new(move || {
+            let session = session.clone();
+            spawn_local(async move {
+                let outcome: Result<(), api::ApiError> = async {
+                    let list = api::databases(&session).await?;
+                    let by_name = |n: &str| {
+                        list.databases.iter().find(|d| d.name == n).cloned()
+                    };
+                    let (Some(c), Some(k), Some(o)) = (
+                        by_name("Companies"),
+                        by_name("Contacts"),
+                        by_name("Opportunities"),
+                    ) else {
+                        set_gated.set(true);
+                        set_objects.set(None);
+                        return Ok(());
+                    };
+                    let cv = api::get_database(&session, &c.id).await?;
+                    let kv = api::get_database(&session, &k.id).await?;
+                    let ov = api::get_database(&session, &o.id).await?;
+                    let q = api::crm_enrichment_queue(&session).await?;
+                    set_objects.set(Some(CrmObjects {
+                        companies: cv,
+                        contacts: kv,
+                        opportunities: ov,
+                    }));
+                    set_offers.set(q.offers);
+                    set_gated.set(false);
+                    set_error.set(None);
+                    Ok(())
+                }
+                .await;
+                if let Err(e) = outcome {
+                    set_error.set(Some(e.message));
+                }
+            });
+        })
+    };
+
+    {
+        let load = load.clone();
+        Effect::new(move |_| {
+            load();
+        });
+    }
+
+    // The pane beside the rail steers this surface (Stage
+    // 1.1): Sales rows that belong to other surfaces navigate
+    // there; the rest scroll their section into view.
+    {
+        let initial = initial_section.clone();
+        Effect::new(move |_| {
+            let _ = objects.get();
+            let Some(section) = &initial else { return };
+            match section.as_str() {
+                "tasks" => open.run(PaneState::surface("tasks")),
+                "email" => open.run(PaneState::surface("mail")),
+                "notes" => open.run(PaneState::surface("documents")),
+                "calls" => open.run(PaneState::surface("calendar")),
+                "import" => open.run(PaneState::surface("imports")),
+                "export" => open.run(PaneState::surface("export")),
+                "new-pipeline" => scroll_to_id("crm-pipelines"),
+                _ => {
+                    if let Some(rest) = section.strip_prefix("pipeline:") {
+                        let want = format!("pipeline:{rest}");
+                        if let Some(found) = pipelines
+                            .get_untracked()
+                            .iter()
+                            .find(|p| format!("pipeline:{}", p.id) == want)
+                        {
+                            set_pipeline_filter.set(Some(found.name.clone()));
+                        }
+                        scroll_to_id("crm-opportunities");
+                    } else {
+                        scroll_to_id(&format!("crm-{section}"));
+                    }
+                }
+            }
+        });
+    }
+
+    // The open record's timeline.
+    {
+        let session_t = session.clone();
+        Effect::new(move |_| {
+            match open_id.get() {
+                None => set_timeline.set(Vec::new()),
+                Some(id) => {
+                    let session = session_t.clone();
+                    spawn_local(async move {
+                        match api::crm_timeline(&session, &id).await {
+                            Ok(result) => set_timeline.set(result.timeline),
+                            Err(_) => set_timeline.set(Vec::new()),
+                        }
+                    });
+                }
+            }
+        });
+    }
+
+    let act: Arc<dyn Fn(ActFuture) + Send + Sync> = {
+        let load = load.clone();
+        Arc::new(move |fut: ActFuture| {
+            let load = load.clone();
+            spawn_local(async move {
+                match fut.await {
+                    Ok(()) => load(),
+                    Err(e) => set_error.set(Some(e.message)),
+                }
+            });
+        })
+    };
+
+    let setup: Arc<dyn Fn() + Send + Sync> = {
+        let session = session.clone();
+        let load = load.clone();
+        Arc::new(move || {
+            let session = session.clone();
+            let load = load.clone();
+            spawn_local(async move {
+                match api::crm_setup(&session).await {
+                    Ok(_) => load(),
+                    Err(e) => set_error.set(Some(e.message)),
+                }
+            });
+        })
+    };
+
+    let create_pipeline: Arc<dyn Fn() + Send + Sync> = {
+        let session = session.clone();
+        Arc::new(move || {
+            let stages: Vec<String> = pipeline_stages
+                .get_untracked()
+                .split(',')
+                .map(|part| part.trim().to_string())
+                .filter(|part| !part.is_empty())
+                .collect();
+            let name = pipeline_name.get_untracked().trim().to_string();
+            if name.is_empty() || stages.is_empty() {
+                return;
+            }
+            let session = session.clone();
+            spawn_local(async move {
+                match api::crm_create_pipeline(&session, &name, stages.clone()).await {
+                    Ok(result) => {
+                        let next: Vec<PipelineRef> = pipelines
+                            .get_untracked()
+                            .into_iter()
+                            .chain([PipelineRef {
+                                id: result.pipeline.id.to_hex(),
+                                name: name.clone(),
+                                stages,
+                            }])
+                            .collect();
+                        set_pipelines.set(next.clone());
+                        save_pipelines(&next);
+                        set_pipeline_name.set(String::new());
+                    }
+                    Err(e) => set_error.set(Some(e.message)),
+                }
+            });
+        })
+    };
+
+    let act_main = act.clone();
+    let act_panel = act.clone();
+    let session_main = session.clone();
+    let session_panel = session.clone();
+    let session_create = session.clone();
+    let load_create = load.clone();
+    let company_view_sig: Signal<crate::crm::ViewState> = company_view.into();
+    let opp_view_sig: Signal<crate::crm::ViewState> = opp_view.into();
+    let pipeline_filter_sig: Signal<Option<String>> = pipeline_filter.into();
+
+    view! {
+        <div class="surface">
+            {move || error.get().map(|e| view! { <p class="error">{e}</p> })}
+            {move || {
+                gated.get().then(|| {
+                    let setup = setup.clone();
+                    view! {
+                        <>
+                            <crate::components::EmptyStateFull
+                                headline="Set up the CRM to start".to_string()
+                                copy="Companies, people and pipelines live in the CRM objects. Set them up to start tracking your relationships."
+                                    .to_string()
+                            />
+                            <crate::components::PrimaryButton on_click=Callback::new(
+                                move |_| setup(),
+                            )>
+                                Set up CRM
+                            </crate::components::PrimaryButton>
+                        </>
+                    }
+                })
+            }}
+            {move || {
+                let objs = objects.get()?;
+                let names: std::collections::HashMap<String, String> = [&objs.companies, &objs.contacts, &objs.opportunities]
+                    .iter()
+                    .flat_map(|view| view.rows.iter().map(|r| (r.id.clone(), r.label.clone())))
+                    .collect();
+                let company_fields_all = db_field_defs(&objs.companies);
+                let company_fields: Vec<crate::crm::FieldDef> = company_fields_all
+                    .iter()
+                    .filter(|f| f.ty != "Relation")
+                    .cloned()
+                    .collect();
+                let company_records = db_records(&objs.companies, &names);
+                let company_title_id = objs.companies.database.label_field_id.clone();
+                let people_fields_all = db_field_defs(&objs.contacts);
+                let people_fields: Vec<crate::crm::FieldDef> = people_fields_all
+                    .iter()
+                    .filter(|f| f.ty != "Relation")
+                    .cloned()
+                    .collect();
+                let people_records = db_records(&objs.contacts, &names);
+                let people_title_id = objs.contacts.database.label_field_id.clone();
+                let opp_fields_all = db_field_defs(&objs.opportunities);
+                let opp_records_raw = db_records(&objs.opportunities, &names);
+                let opp_stage_id = field_id_by_name(&objs.opportunities, "stage");
+                let opp_pipeline_id = field_id_by_name(&objs.opportunities, "pipeline");
+                let opp_stage_values: Vec<String> = {
+                    let mut seen: Vec<String> = Vec::new();
+                    if let Some(stage_id) = &opp_stage_id {
+                        for r in &opp_records_raw {
+                            let v = js_string(&r.get(stage_id));
+                            if !v.is_empty() && !seen.contains(&v) {
+                                seen.push(v);
+                            }
+                        }
+                    }
+                    seen
+                };
+                let opp_fields: Vec<crate::crm::FieldDef> = opp_fields_all
+                    .iter()
+                    .map(|f| {
+                        if opp_stage_id.as_ref() == Some(&f.id) {
+                            let mut f2 = f.clone();
+                            f2.ty = "Select";
+                            f2.options = opp_stage_values
+                                .iter()
+                                .enumerate()
+                                .map(|(i, v)| crate::crm::FieldOption {
+                                    value: v.clone(),
+                                    label: v.clone(),
+                                    stage: Some(((i % 5) + 1) as u8),
+                                })
+                                .collect();
+                            f2
+                        } else {
+                            f.clone()
+                        }
+                    })
+                    .collect();
+                let opp_title_id = objs.opportunities.database.label_field_id.clone();
+                let stage_field = field_id_by_name(&objs.companies, "stage")
+                    .and_then(|id| company_fields_all.iter().find(|f| f.id == id).cloned());
+
+                let company_records_sig: Signal<Vec<crate::crm::RecordData>> = {
+                    let records = company_records.clone();
+                    Signal::derive(move || records.clone())
+                };
+                let visible_companies_sig: Signal<Vec<crate::crm::RecordData>> = {
+                    let records = company_records.clone();
+                    let fields = company_fields_all.clone();
+                    Signal::derive(move || {
+                        crate::crm::apply_view(&records, &fields, &company_view.get())
+                    })
+                };
+                let company_count_sig: Signal<usize> = {
+                    let visible = visible_companies_sig;
+                    Signal::derive(move || visible.get().len())
+                };
+                let company_sort_sig: Signal<Option<crate::crm::ViewSort>> =
+                    Signal::derive(move || company_view.get().sort);
+                let company_hidden_key: Signal<String> = Signal::derive(move || {
+                    company_view.get().hidden_field_ids.join(",")
+                });
+                let people_records_sig: Signal<Vec<crate::crm::RecordData>> = {
+                    let records = people_records.clone();
+                    Signal::derive(move || records.clone())
+                };
+                let opp_records_sig: Signal<Vec<crate::crm::RecordData>> = {
+                    let raw = opp_records_raw.clone();
+                    let pipeline_id = opp_pipeline_id.clone();
+                    Signal::derive(move || {
+                        match pipeline_filter.get() {
+                            Some(filter) => raw
+                                .iter()
+                                .filter(|r| {
+                                    pipeline_id.as_ref().map(|pid| {
+                                        js_string(&r.get(pid)) == filter
+                                    }) == Some(true)
+                                })
+                                .cloned()
+                                .collect(),
+                            None => raw.clone(),
+                        }
+                    })
+                };
+                let visible_opps_sig: Signal<Vec<crate::crm::RecordData>> = {
+                    let records_sig = opp_records_sig;
+                    let fields = opp_fields.clone();
+                    Signal::derive(move || {
+                        crate::crm::apply_view(&records_sig.get(), &fields, &opp_view.get())
+                    })
+                };
+                let opp_count_sig: Signal<usize> = {
+                    let visible = visible_opps_sig;
+                    Signal::derive(move || visible.get().len())
+                };
+                let opp_sort_sig: Signal<Option<crate::crm::ViewSort>> =
+                    Signal::derive(move || opp_view.get().sort);
+                let opp_hidden_key: Signal<String> = Signal::derive(move || {
+                    opp_view.get().hidden_field_ids.join(",")
+                });
+
+                let act_board = act_main.clone();
+                let act_enrich = act_main.clone();
+                let session_board = session_main.clone();
+                let session_enrich = session_main.clone();
+                let company_fields_frame = company_fields_all.clone();
+                let opp_fields_frame = opp_fields.clone();
+                let stage_field_for_board = stage_field.clone();
+                let board_card_fields: Vec<crate::crm::FieldDef> = match &stage_field {
+                    Some(sf) => company_fields
+                        .iter()
+                        .filter(|f| f.id != sf.id)
+                        .cloned()
+                        .collect(),
+                    None => company_fields.clone(),
+                };
+
+                Some(view! {
+                    <>
+                        <h3 id="crm-companies">Companies</h3>
+                        <div class="row">
+                            <crate::components::SecondaryButton on_click=Callback::new(
+                                move |_| set_board_mode.update(|v| *v = !*v),
+                            )>
+                                {move || if board_mode.get() { "Show table" } else { "Show board" }}
+                            </crate::components::SecondaryButton>
+                            <crate::components::PrimaryButton
+                                icon="plus"
+                                on_click=Callback::new(move |_| {
+                                    set_create_error.set(None);
+                                    set_create_kind.set(Some("company"));
+                                })
+                            >
+                                New company
+                            </crate::components::PrimaryButton>
+                        </div>
+                        {move || {
+                            let company_fields = company_fields.clone();
+                            let company_title_id = company_title_id.clone();
+                            if board_mode.get() {
+                                if let Some(sf) = &stage_field_for_board {
+                                    let act = act_board.clone();
+                                    let session = session_board.clone();
+                                    return view! {
+                                        <div class="stage2-frame">
+                                            <crate::crm2::KanbanBoard
+                                                group_field=sf.clone()
+                                                records=company_records_sig
+                                                card_fields=board_card_fields.clone()
+                                                title_field_id=company_title_id.clone()
+                                                on_move=Callback::new(move |(rec, to): (
+                                                    crate::crm::RecordData,
+                                                    String,
+                                                )| {
+                                                    let session = session.clone();
+                                                    act(Box::pin(async move {
+                                                        api::crm_set_stage(
+                                                                &session,
+                                                                &rec.id,
+                                                                Some(&to),
+                                                            )
+                                                            .await?;
+                                                        Ok(())
+                                                    }));
+                                                })
+                                                on_open_record=Callback::new(move |rec: crate::crm::RecordData| {
+                                                    set_open_id.set(Some(rec.id.clone()))
+                                                })
+                                            />
+                                        </div>
+                                    }
+                                        .into_any();
+                                }
+                            }
+                            let fields_frame = company_fields_frame.clone();
+                            view! {
+                                <div class="stage2-frame">
+                                    <crate::crm::ViewBar
+                                        view_name="All Companies".to_string()
+                                        count=company_count_sig
+                                        fields=fields_frame
+                                        view=company_view_sig
+                                        on_view_change=Callback::new(move |v| {
+                                            company_view.set(v)
+                                        })
+                                    />
+                                    {move || {
+                                        let _ = company_hidden_key.get();
+                                        let shown: Vec<crate::crm::FieldDef> = company_fields
+                                            .iter()
+                                            .filter(|f| {
+                                                !company_view
+                                                    .get_untracked()
+                                                    .hidden_field_ids
+                                                    .contains(&f.id)
+                                            })
+                                            .cloned()
+                                            .collect();
+                                        view! {
+                                            <>
+                                                <crate::crm2::DataTable
+                                                    fields=shown.clone()
+                                                    records=visible_companies_sig
+                                                    title_field_id=company_title_id.clone()
+                                                    sort=company_sort_sig
+                                                    on_sort_change=Callback::new(move |s| {
+                                                        company_view.update(|v| v.sort = s)
+                                                    })
+                                                    on_open_record=Callback::new(
+                                                        move |rec: crate::crm::RecordData| {
+                                                            set_open_id.set(Some(rec.id.clone()))
+                                                        },
+                                                    )
+                                                />
+                                                <crate::crm::AggregateFooter
+                                                    fields=shown
+                                                    records=visible_companies_sig
+                                                />
+                                            </>
+                                        }
+                                    }}
+                                </div>
+                            }
+                                .into_any()
+                        }}
+
+                        <h3 id="crm-people">People</h3>
+                        <div class="row">
+                            <crate::components::PrimaryButton
+                                icon="plus"
+                                on_click=Callback::new(move |_| {
+                                    set_create_error.set(None);
+                                    set_create_kind.set(Some("contact"));
+                                })
+                            >
+                                New person
+                            </crate::components::PrimaryButton>
+                        </div>
+                        <div class="stage2-frame">
+                            <crate::crm2::DataTable
+                                fields=people_fields.clone()
+                                records=people_records_sig
+                                title_field_id=people_title_id.clone()
+                            />
+                            <crate::crm::AggregateFooter
+                                fields=people_fields.clone()
+                                records=people_records_sig
+                            />
+                        </div>
+
+                        <h3 id="crm-opportunities">Opportunities</h3>
+                        <div class="row">
+                            <crate::components::PrimaryButton
+                                icon="plus"
+                                on_click=Callback::new(move |_| {
+                                    set_create_error.set(None);
+                                    set_create_kind.set(Some("opportunity"));
+                                })
+                            >
+                                New opportunity
+                            </crate::components::PrimaryButton>
+                            {move || {
+                                let ps = pipelines.get();
+                                (!ps.is_empty()).then(|| {
+                                    let options: Vec<crate::crm::FieldOption> = ps
+                                        .iter()
+                                        .map(|p| crate::crm::FieldOption::new(&p.name, &p.name))
+                                        .collect();
+                                    view! {
+                                        <crate::crm::SelectField
+                                            value=pipeline_filter_sig
+                                            options=options
+                                            on_change=Callback::new(move |v: Option<String>| {
+                                                set_pipeline_filter.set(v)
+                                            })
+                                            variant="pill"
+                                            placeholder="All pipelines"
+                                        />
+                                    }
+                                })
+                            }}
+                        </div>
+                        <div class="stage2-frame">
+                            <crate::crm::ViewBar
+                                view_name="Pipeline".to_string()
+                                count=opp_count_sig
+                                fields=opp_fields_frame
+                                view=opp_view_sig
+                                on_view_change=Callback::new(move |v| opp_view.set(v))
+                            />
+                            {move || {
+                                let _ = opp_hidden_key.get();
+                                let shown: Vec<crate::crm::FieldDef> = opp_fields
+                                    .iter()
+                                    .filter(|f| {
+                                        !opp_view
+                                            .get_untracked()
+                                            .hidden_field_ids
+                                            .contains(&f.id)
+                                    })
+                                    .cloned()
+                                    .collect();
+                                view! {
+                                    <>
+                                        <crate::crm2::DataTable
+                                            fields=shown.clone()
+                                            records=visible_opps_sig
+                                            title_field_id=opp_title_id.clone()
+                                            sort=opp_sort_sig
+                                            on_sort_change=Callback::new(move |s| {
+                                                opp_view.update(|v| v.sort = s)
+                                            })
+                                            on_add_column=Callback::new(move |_| {
+                                                set_error.set(Some(
+                                                    "Adding a field lands with the data-model surfaces (Stage 5)."
+                                                        .to_string(),
+                                                ))
+                                            })
+                                            row_numbers=true
+                                        />
+                                        <crate::crm::AggregateFooter
+                                            fields=shown
+                                            records=visible_opps_sig
+                                        />
+                                    </>
+                                }
+                            }}
+                        </div>
+
+                        <h3 id="crm-pipelines">Pipelines</h3>
+                        <div class="row">
+                            <crate::crm::TextInput
+                                value=pipeline_name.into()
+                                on_change=Callback::new(move |v: String| {
+                                    set_pipeline_name.set(v)
+                                })
+                                placeholder="Pipeline name".to_string()
+                            />
+                            <crate::crm::TextInput
+                                value=pipeline_stages.into()
+                                on_change=Callback::new(move |v: String| {
+                                    set_pipeline_stages.set(v)
+                                })
+                                placeholder="Stages, comma separated".to_string()
+                            />
+                            <crate::components::PrimaryButton on_click=Callback::new(
+                                {
+                                    let create_pipeline = create_pipeline.clone();
+                                    move |_| create_pipeline()
+                                },
+                            )>
+                                Create pipeline
+                            </crate::components::PrimaryButton>
+                        </div>
+                        {move || {
+                            let ps = pipelines.get();
+                            if ps.is_empty() {
+                                view! {
+                                    <crate::components::InlineEmptyText>
+                                        No pipelines yet
+                                    </crate::components::InlineEmptyText>
+                                }
+                                    .into_any()
+                            } else {
+                                view! {
+                                    <ul class="entries">
+                                        {ps
+                                            .into_iter()
+                                            .map(|p| {
+                                                view! {
+                                                    <li class="entry">
+                                                        <div class="entry-main">
+                                                            <span>{p.name.clone()}</span>
+                                                            <span class="muted">
+                                                                {p.stages.join(" → ")}
+                                                            </span>
+                                                        </div>
+                                                    </li>
+                                                }
+                                            })
+                                            .collect::<Vec<_>>()}
+                                    </ul>
+                                }
+                                    .into_any()
+                            }
+                        }}
+
+                        {move || {
+                            let list = offers.get();
+                            (!list.is_empty()).then(|| {
+                                view! {
+                                    <>
+                                        <h3 id="crm-enrichment">Enrichment review queue</h3>
+                                        {list
+                                            .into_iter()
+                                            .map(|offer| {
+                                                let act = act_enrich.clone();
+                                                let session = session_enrich.clone();
+                                                let offer_id = offer.id.to_hex();
+                                                view! {
+                                                    <div class="entry">
+                                                        <span class="muted">
+                                                            {format!(
+                                                                "{} from {}",
+                                                                offer.field_name, offer.source,
+                                                            )}
+                                                        </span>
+                                                        <crate::components::SecondaryButton on_click=Callback::new(
+                                                            move |_| {
+                                                                let session = session.clone();
+                                                                let offer_id = offer_id.clone();
+                                                                act(Box::pin(async move {
+                                                                    api::crm_apply_enrichment(
+                                                                            &session,
+                                                                            &offer_id,
+                                                                        )
+                                                                        .await?;
+                                                                    Ok(())
+                                                                }));
+                                                            },
+                                                        )>
+                                                            Accept value
+                                                        </crate::components::SecondaryButton>
+                                                    </div>
+                                                }
+                                            })
+                                            .collect::<Vec<_>>()}
+                                    </>
+                                }
+                            })
+                        }}
+                    </>
+                })
+            }}
+            {move || {
+                let objs = objects.get()?;
+                let open_rec_id = open_id.get()?;
+                let names: std::collections::HashMap<String, String> = [&objs.companies, &objs.contacts, &objs.opportunities]
+                    .iter()
+                    .flat_map(|view| view.rows.iter().map(|r| (r.id.clone(), r.label.clone())))
+                    .collect();
+                let company_fields_all = db_field_defs(&objs.companies);
+                let company_records = db_records(&objs.companies, &names);
+                let record = company_records.iter().find(|r| r.id == open_rec_id)?.clone();
+                let visible_companies = crate::crm::apply_view(
+                    &company_records,
+                    &company_fields_all,
+                    &company_view.get_untracked(),
+                );
+                let open_index = visible_companies
+                    .iter()
+                    .position(|r| r.id == record.id)
+                    .map(|i| i as i64)
+                    .unwrap_or(-1);
+                let company_title_id = objs.companies.database.label_field_id.clone();
+                let title = {
+                    let t = js_string(&record.get(&company_title_id));
+                    if t.is_empty() { "Record".to_string() } else { t }
+                };
+                let stage_field = field_id_by_name(&objs.companies, "stage")
+                    .and_then(|id| company_fields_all.iter().find(|f| f.id == id).cloned());
+                let last_interaction_id = field_id_by_name(&objs.companies, "lastInteraction");
+                let open_last = last_interaction_id
+                    .as_ref()
+                    .and_then(|id| record.get(id).as_i64());
+                let entries = timeline.get();
+                let latest = entries.iter().max_by_key(|e| e.at).cloned();
+                let meta = open_last.map(|ms| {
+                    let mut m = format!(
+                        "Last interacted {}",
+                        crate::crm::format_date_value(&serde_json::json!(ms), true),
+                    );
+                    if let Some(l) = &latest {
+                        m.push_str(&format!(" · via {}", l.source));
+                    }
+                    m
+                });
+                let domain_id = field_id_by_name(&objs.companies, "domain");
+                let domain_label = domain_id
+                    .as_ref()
+                    .and_then(|id| record.get(id).get("domain").and_then(|d| d.as_str()).map(|s| s.to_string()))
+                    .unwrap_or_else(|| "No domain".to_string());
+                let people_records = db_records(&objs.contacts, &names);
+                let people_title_id = objs.contacts.database.label_field_id.clone();
+                let linked_people: Vec<crate::crm::LinkedRecord> = {
+                    let company_rel_id = field_id_by_name(&objs.contacts, "company");
+                    let contacts_rel_id = field_id_by_name(&objs.companies, "contacts");
+                    let mut out: Vec<crate::crm::LinkedRecord> = Vec::new();
+                    if let Some(crid) = &contacts_rel_id {
+                        out.extend(crate::crm::as_linked_records(&record.get(crid)));
+                    }
+                    if let Some(crid) = &company_rel_id {
+                        for p in &people_records {
+                            if crate::crm::as_linked_records(&p.get(crid))
+                                .iter()
+                                .any(|x| x.id == record.id)
+                            {
+                                let name = js_string(&p.get(&people_title_id));
+                                out.push(crate::crm::LinkedRecord {
+                                    id: p.id.clone(),
+                                    name: if name.is_empty() { p.id.clone() } else { name },
+                                });
+                            }
+                        }
+                    }
+                    let mut seen = std::collections::HashSet::new();
+                    out.into_iter()
+                        .filter(|x| seen.insert(x.id.clone()))
+                        .collect()
+                };
+                let linked_opps: Vec<crate::crm::LinkedRecord> = {
+                    let opp_company_id = field_id_by_name(&objs.opportunities, "company");
+                    let opp_title_id = objs.opportunities.database.label_field_id.clone();
+                    let opp_records = db_records(&objs.opportunities, &names);
+                    match opp_company_id {
+                        Some(ocid) => opp_records
+                            .iter()
+                            .filter(|o| {
+                                crate::crm::as_linked_records(&o.get(&ocid))
+                                    .iter()
+                                    .any(|x| x.id == record.id)
+                            })
+                            .map(|o| {
+                                let name = js_string(&o.get(&opp_title_id));
+                                crate::crm::LinkedRecord {
+                                    id: o.id.clone(),
+                                    name: if name.is_empty() { o.id.clone() } else { name },
+                                }
+                            })
+                            .collect(),
+                        None => Vec::new(),
+                    }
+                };
+                let general_fields: Vec<crate::crm::FieldDef> = company_fields_all
+                    .iter()
+                    .filter(|f| f.ty != "Relation" && f.ty != "Select")
+                    .cloned()
+                    .collect();
+                let record_for_stage = record.clone();
+                let act_stage = act_panel.clone();
+                let session_stage = session_panel.clone();
+                let visible_for_nav = visible_companies.clone();
+                let visible_for_prev = visible_companies.clone();
+                let header_name = js_string(&record.get(&company_title_id));
+                let header = match meta {
+                    Some(meta_text) => view! {
+                        <crate::crm2::RecordHeader
+                            name=header_name
+                            meta=meta_text
+                            quick_actions=vec![
+                            crate::crm2::QuickAction {
+                                label: domain_label,
+                                icon: Some("globe"),
+                            },
+                            crate::crm2::QuickAction {
+                                label: "Email".to_string(),
+                                icon: Some("mail"),
+                            },
+                            crate::crm2::QuickAction {
+                                label: "Task".to_string(),
+                                icon: Some("tasks"),
+                            },
+                        ]
+                        />
+                    }
+                        .into_any(),
+                    None => view! {
+                        <crate::crm2::RecordHeader
+                            name=header_name
+                            quick_actions=vec![
+                                crate::crm2::QuickAction {
+                                    label: domain_label.clone(),
+                                    icon: Some("globe"),
+                                },
+                                crate::crm2::QuickAction {
+                                    label: "Email".to_string(),
+                                    icon: Some("mail"),
+                                },
+                                crate::crm2::QuickAction {
+                                    label: "Task".to_string(),
+                                    icon: Some("tasks"),
+                                },
+                            ]
+                        />
+                    }
+                        .into_any(),
+                };
+                let actions = view! {
+                    <crate::crm2::RecordIconCluster
+                        has_prev={open_index > 0}
+                        has_next={
+                            open_index >= 0
+                                && (open_index as usize)
+                                    < visible_for_nav.len().saturating_sub(1)
+                        }
+                        on_prev=Callback::new(move |_| {
+                            if open_index > 0 {
+                                if let Some(prev) = visible_for_prev.get((open_index - 1) as usize) {
+                                    set_open_id.set(Some(prev.id.clone()));
+                                }
+                            }
+                        })
+                        on_next=Callback::new(move |_| {
+                            if open_index >= 0
+                                && (open_index as usize) < visible_for_nav.len().saturating_sub(1)
+                            {
+                                if let Some(next) = visible_for_nav.get((open_index + 1) as usize) {
+                                    set_open_id.set(Some(next.id.clone()));
+                                }
+                            }
+                        })
+                    />
+                };
+                let left = view! {
+                    <>
+                        <crate::crm2::FieldGroupSection title="General".to_string()>
+                            {general_fields
+                                .iter()
+                                .map(|f| {
+                                    view! {
+                                        <crate::crm2::FieldRow
+                                            field=f.clone()
+                                            value=record.get(&f.id)
+                                        />
+                                    }
+                                })
+                                .collect::<Vec<_>>()}
+                        </crate::crm2::FieldGroupSection>
+                        {stage_field.map(|sf| {
+                            let act = act_stage.clone();
+                            let session = session_stage.clone();
+                            let rec_id = record_for_stage.id.clone();
+                            let stage_commit = Callback::new(
+                                move |v: serde_json::Value| {
+                                    let session = session.clone();
+                                    let rec_id = rec_id.clone();
+                                    act(Box::pin(async move {
+                                        let stage = match &v {
+                                            serde_json::Value::String(s) => {
+                                                Some(s.clone())
+                                            }
+                                            _ => None,
+                                        };
+                                        api::crm_set_stage(
+                                                &session,
+                                                &rec_id,
+                                                stage.as_deref(),
+                                            )
+                                            .await?;
+                                        Ok(())
+                                    }));
+                                },
+                            );
+                            view! {
+                                <crate::crm2::FieldGroupSection title="Business".to_string()>
+                                    <crate::crm2::FieldRow
+                                        field=sf.clone()
+                                        value=record_for_stage.get(&sf.id)
+                                        editable=true
+                                        on_commit=stage_commit.clone()
+                                    />
+                                </crate::crm2::FieldGroupSection>
+                            }
+                        })}
+                        <crate::crm2::RelationSection
+                            title="People".to_string()
+                            records=linked_people
+                        />
+                        <crate::crm2::RelationSection
+                            title="Opportunities".to_string()
+                            records=linked_opps
+                        />
+                    </>
+                };
+                let tab_content: crate::crm2::ViewFn = {
+                    let entries = entries.clone();
+                    std::sync::Arc::new(move || {
+                        if entries.is_empty() {
+                            view! {
+                                <crate::components::InlineEmptyText>
+                                    No interactions yet
+                                </crate::components::InlineEmptyText>
+                            }
+                                .into_any()
+                        } else {
+                            view! {
+                                <div>
+                                    {entries
+                                        .iter()
+                                        .map(|entry| {
+                                            view! {
+                                                <p class="muted">
+                                                    {format!(
+                                                        "{} · {} · {}",
+                                                        entry.target_kind,
+                                                        entry.source,
+                                                        crate::crm::format_date_value(
+                                                            &serde_json::json!(entry.at),
+                                                            true,
+                                                        ),
+                                                    )}
+                                                </p>
+                                            }
+                                        })
+                                        .collect::<Vec<_>>()}
+                                </div>
+                            }
+                                .into_any()
+                        }
+                    })
+                };
+                let layout = view! {
+                        <crate::crm2::RecordPageLayout
+                            header=header
+                            left=left.into_any()
+                            tabs=vec![
+                                crate::shell::RecordTab {
+                                    id: "timeline".to_string(),
+                                    label: "Timeline".to_string(),
+                                },
+                                crate::shell::RecordTab {
+                                    id: "notes".to_string(),
+                                    label: "Notes".to_string(),
+                                },
+                            ]
+                            active_tab=Signal::derive(move || "timeline".to_string())
+                            on_tab_select=Callback::new(move |_: String| {})
+                            tab_content=tab_content
+                            actions=actions.into_any()
+                        />
+                };
+                Some(view! {
+                    <crate::crm2::RecordSidePanel
+                        open=Signal::derive(move || true)
+                        title=title
+                        on_close=Callback::new(move |_| set_open_id.set(None))
+                        children=once_children(layout.into_any())
+                    />
+                })
+            }}
+            {move || {
+                let kind = create_kind.get()?;
+                let _err_present = create_error.get().is_some();
+                let objs = objects.get_untracked()?;
+                let names: std::collections::HashMap<String, String> = [&objs.companies, &objs.contacts, &objs.opportunities]
+                    .iter()
+                    .flat_map(|view| view.rows.iter().map(|r| (r.id.clone(), r.label.clone())))
+                    .collect();
+                let company_fields_all = db_field_defs(&objs.companies);
+                let company_records = db_records(&objs.companies, &names);
+                let company_title_id = objs.companies.database.label_field_id.clone();
+                let fields: Vec<crate::crm::FieldDef> = match kind {
+                    "company" => company_fields_all
+                        .iter()
+                        .filter(|f| {
+                            let fname = objs
+                                .companies
+                                .fields
+                                .iter()
+                                .find(|x| x.id == f.id)
+                                .map(|x| x.name.as_str())
+                                .unwrap_or("");
+                            ["name", "domain", "stage"].contains(&fname)
+                        })
+                        .cloned()
+                        .collect(),
+                    "contact" => {
+                        let company_id = field_id_by_name(&objs.contacts, "company");
+                        db_field_defs(&objs.contacts)
+                            .iter()
+                            .filter(|f| f.ty != "Relation" || Some(&f.id) == company_id.as_ref())
+                            .map(|f| {
+                                if Some(&f.id) == company_id.as_ref() {
+                                    let mut f2 = f.clone();
+                                    f2.ty = "Select";
+                                    f2.options = company_records
+                                        .iter()
+                                        .map(|c| {
+                                            let label = js_string(&c.get(&company_title_id));
+                                            crate::crm::FieldOption {
+                                                value: c.id.clone(),
+                                                label: if label.is_empty() {
+                                                    c.id.clone()
+                                                } else {
+                                                    label
+                                                },
+                                                stage: None,
+                                            }
+                                        })
+                                        .collect();
+                                    f2
+                                } else {
+                                    f.clone()
+                                }
+                            })
+                            .collect()
+                    }
+                    _ => {
+                        let company_id = field_id_by_name(&objs.opportunities, "company");
+                        db_field_defs(&objs.opportunities)
+                            .iter()
+                            .map(|f| {
+                                if Some(&f.id) == company_id.as_ref() {
+                                    let mut f2 = f.clone();
+                                    f2.ty = "Select";
+                                    f2.options = company_records
+                                        .iter()
+                                        .map(|c| {
+                                            let label = js_string(&c.get(&company_title_id));
+                                            crate::crm::FieldOption {
+                                                value: c.id.clone(),
+                                                label: if label.is_empty() {
+                                                    c.id.clone()
+                                                } else {
+                                                    label
+                                                },
+                                                stage: None,
+                                            }
+                                        })
+                                        .collect();
+                                    f2
+                                } else {
+                                    f.clone()
+                                }
+                            })
+                            .collect()
+                    }
+                };
+                let (object_name, icon) = match kind {
+                    "company" => ("Company", "building"),
+                    "contact" => ("Person", "user"),
+                    _ => ("Opportunity", "card"),
+                };
+                let session_s = session_create.clone();
+                let load_s = load_create.clone();
+                let on_close_cb = Callback::new(move |_| {
+                    set_create_kind.set(None);
+                    set_create_error.set(None);
+                });
+                let on_submit_cb = Callback::new(
+                    move |values: std::collections::HashMap<String, serde_json::Value>| {
+                            let session = session_s.clone();
+                            let load = load_s.clone();
+                            let objs = objs.clone();
+                            spawn_local(async move {
+                                set_create_error.set(None);
+                                let outcome: Result<Option<String>, api::ApiError> = async {
+                                    match kind {
+                                        "company" => {
+                                            let name_id = field_id_by_name(&objs.companies, "name");
+                                            let domain_id = field_id_by_name(&objs.companies, "domain");
+                                            let stage_id = field_id_by_name(&objs.companies, "stage");
+                                            let name_val = name_id
+                                                .as_ref()
+                                                .map(|id| js_string(values.get(id).unwrap_or(&serde_json::Value::Null)))
+                                                .unwrap_or_default();
+                                            if name_val.trim().is_empty() {
+                                                return Ok(Some("A company needs a name.".to_string()));
+                                            }
+                                            let domain_val = domain_id
+                                                .as_ref()
+                                                .and_then(|id| {
+                                                    values
+                                                        .get(id)
+                                                        .and_then(|v| v.get("domain"))
+                                                        .and_then(|d| d.as_str())
+                                                        .map(|s| s.to_string())
+                                                })
+                                                .unwrap_or_default();
+                                            let created = api::crm_create_company(
+                                                    &session,
+                                                    name_val.trim(),
+                                                    &domain_val,
+                                                )
+                                                .await?;
+                                            let created_id = created.company.id.to_hex();
+                                            if let Some(sid) = &stage_id {
+                                                if let Some(stage_val) = values
+                                                    .get(sid)
+                                                    .and_then(|v| v.as_str())
+                                                {
+                                                    api::crm_set_stage(
+                                                            &session,
+                                                            &created_id,
+                                                            Some(stage_val),
+                                                        )
+                                                        .await?;
+                                                }
+                                            }
+                                            set_create_kind.set(None);
+                                            load();
+                                            set_open_id.set(Some(created_id));
+                                            Ok(None)
+                                        }
+                                        "contact" => {
+                                            let name_id = field_id_by_name(&objs.contacts, "name");
+                                            let emails_id = field_id_by_name(&objs.contacts, "emails");
+                                            let company_id = field_id_by_name(&objs.contacts, "company");
+                                            let name_val = name_id
+                                                .as_ref()
+                                                .map(|id| js_string(values.get(id).unwrap_or(&serde_json::Value::Null)))
+                                                .unwrap_or_default();
+                                            if name_val.trim().is_empty() {
+                                                return Ok(Some("A person needs a name.".to_string()));
+                                            }
+                                            let emails: Vec<String> = emails_id
+                                                .as_ref()
+                                                .and_then(|id| values.get(id))
+                                                .map(|v| match v {
+                                                    serde_json::Value::Array(items) => items
+                                                        .iter()
+                                                        .map(js_string)
+                                                        .collect(),
+                                                    serde_json::Value::String(s) => s
+                                                        .split(',')
+                                                        .map(|part| part.trim().to_string())
+                                                        .filter(|part| !part.is_empty())
+                                                        .collect(),
+                                                    _ => Vec::new(),
+                                                })
+                                                .unwrap_or_default();
+                                            let company_val = company_id
+                                                .as_ref()
+                                                .and_then(|id| values.get(id))
+                                                .and_then(|v| v.as_str())
+                                                .map(|s| s.to_string());
+                                            api::crm_create_contact(
+                                                    &session,
+                                                    name_val.trim(),
+                                                    emails,
+                                                    company_val.as_deref(),
+                                                )
+                                                .await?;
+                                            set_create_kind.set(None);
+                                            load();
+                                            Ok(None)
+                                        }
+                                        _ => {
+                                            let mut typed: Vec<serde_json::Value> = Vec::new();
+                                            for f in &objs.opportunities.fields {
+                                                if f.system {
+                                                    continue;
+                                                }
+                                                let Some(v) = values.get(&f.id) else {
+                                                    continue;
+                                                };
+                                                if v.is_null()
+                                                    || v.as_str().map(|s| s.is_empty()).unwrap_or(false)
+                                                {
+                                                    continue;
+                                                }
+                                                if f.field_type == "Relation" {
+                                                    typed.push(serde_json::json!({
+                                                        "field_id": f.id,
+                                                        "value": {
+                                                            "type": "Relation",
+                                                            "value": [js_string(v)],
+                                                        },
+                                                    }));
+                                                } else if f.field_type == "Currency" {
+                                                    let micros = v
+                                                        .get("micros")
+                                                        .cloned()
+                                                        .unwrap_or(serde_json::json!(0));
+                                                    let code = v
+                                                        .get("code")
+                                                        .and_then(|c| c.as_str())
+                                                        .unwrap_or("USD");
+                                                    typed.push(serde_json::json!({
+                                                        "field_id": f.id,
+                                                        "value": {
+                                                            "type": "Currency",
+                                                            "value": { "micros": micros, "code": code },
+                                                        },
+                                                    }));
+                                                } else {
+                                                    typed.push(serde_json::json!({
+                                                        "field_id": f.id,
+                                                        "value": { "type": f.field_type, "value": v },
+                                                    }));
+                                                }
+                                            }
+                                            api::add_database_row(
+                                                    &session,
+                                                    &objs.opportunities.database.id,
+                                                    typed,
+                                                )
+                                                .await?;
+                                            set_create_kind.set(None);
+                                            load();
+                                            Ok(None)
+                                        }
+                                    }
+                                }
+                                .await;
+                                match outcome {
+                                    Ok(None) => {}
+                                    Ok(Some(msg)) => set_create_error.set(Some(msg)),
+                                    Err(e) => set_create_error.set(Some(e.message)),
+                                }
+                            });
+                        }
+                );
+                let panel_error = create_error.get_untracked();
+                Some(match panel_error {
+                    Some(err_text) => view! {
+                        <crate::crm2::CreateRecordPanel
+                            open=Signal::derive(move || true)
+                            object_name=object_name.to_string()
+                            icon=icon
+                            fields=fields.clone()
+                            error=err_text
+                            on_close=on_close_cb
+                            on_submit=on_submit_cb
+                        />
+                    }
+                        .into_any(),
+                    None => view! {
+                        <crate::crm2::CreateRecordPanel
+                            open=Signal::derive(move || true)
+                            object_name=object_name.to_string()
+                            icon=icon
+                            fields=fields
+                            on_close=on_close_cb
+                            on_submit=on_submit_cb
+                        />
+                    }
+                        .into_any(),
+                })
+            }}
+        </div>
+    }
+}
+
+/* ------------------------------------------------ imports */
 
 #[component]
 pub fn ImportsPane() -> impl IntoView {
-    view! { <PortingPane title="Imports" /> }
+    let session = session();
+    let (target_id, set_target_id) = signal(String::new());
+    let (objects_json, set_objects_json) = signal(
+        "[{ \"source_id\": \"L1\", \"fields\": { \"name\": \"Ann\", \"email\": \"ann@x.com\" } }]"
+            .to_string(),
+    );
+    let (mapping_json, set_mapping_json) = signal(String::new());
+    let (plan_id, set_plan_id) = signal(String::new());
+    let (preview, set_preview) =
+        signal(Vec::<intendant_core_domain::imports::PreviewEntry>::new());
+    let (batch, set_batch) =
+        signal(Option::<intendant_core_domain::imports::ImportBatch>::None);
+    let (report, set_report) = signal(String::new());
+    let (error, set_error) = signal(Option::<String>::None);
+
+    let act: Arc<dyn Fn(ActFuture) + Send + Sync> = Arc::new(move |fut: ActFuture| {
+        spawn_local(async move {
+            if let Err(e) = fut.await {
+                set_error.set(Some(e.message));
+            }
+        });
+    });
+
+    let parse = |text: &str| -> Result<serde_json::Value, api::ApiError> {
+        serde_json::from_str(text).map_err(|e| api::ApiError {
+            status: 0,
+            class: "parse_error".to_string(),
+            message: e.to_string(),
+        })
+    };
+
+    let act_map = act.clone();
+    let act_stage = act.clone();
+    let act_exec = act.clone();
+    let act_undo = act.clone();
+    let act_report = act.clone();
+    let session_map = session.clone();
+    let session_stage = session.clone();
+    let session_exec = session.clone();
+    let session_undo = session.clone();
+    let session_report = session.clone();
+
+    view! {
+        <div class="surface">
+            {move || error.get().map(|e| view! { <p class="error">{e}</p> })}
+            <h3>Imports</h3>
+            <p class="muted">
+                {"Nothing imports without a Plan and a preview: stage the Plan, read the preview, then execute. The Batch outcome must match the preview."}
+            </p>
+            <div class="composer">
+                <input
+                    placeholder="target object id (from the Databases pane)"
+                    prop:value=move || target_id.get()
+                    on:input=move |ev| set_target_id.set(event_target_value(&ev))
+                />
+                <button on:click=move |_| {
+                    let session = session_map.clone();
+                    let target = target_id.get_untracked();
+                    act_map(Box::pin(async move {
+                        let view = api::get_database(&session, &target).await?;
+                        let name_field = view
+                            .fields
+                            .iter()
+                            .find(|f| f.name == "name")
+                            .or_else(|| view.fields.first())
+                            .ok_or_else(|| api::ApiError {
+                                status: 0,
+                                class: "empty".to_string(),
+                                message: "the target object has no fields".to_string(),
+                            })?;
+                        let mut mapping = vec![serde_json::json!({
+                            "source_field": "name",
+                            "target": name_field.id,
+                        })];
+                        if let Some(email_field) =
+                            view.fields.iter().find(|f| f.name == "email")
+                        {
+                            mapping.push(serde_json::json!({
+                                "source_field": "email",
+                                "target": email_field.id,
+                            }));
+                        }
+                        set_mapping_json.set(
+                            serde_json::to_string(&mapping).unwrap_or_default(),
+                        );
+                        Ok(())
+                    }));
+                }>
+                    Map name/email fields
+                </button>
+            </div>
+            <textarea
+                rows="5"
+                prop:value=move || objects_json.get()
+                on:input=move |ev| set_objects_json.set(event_target_value(&ev))
+                placeholder="objects JSON"
+            ></textarea>
+            <textarea
+                rows="2"
+                prop:value=move || mapping_json.get()
+                on:input=move |ev| set_mapping_json.set(event_target_value(&ev))
+                placeholder="mapping JSON"
+            ></textarea>
+            <div class="composer">
+                <button on:click=move |_| {
+                    let session = session_stage.clone();
+                    let target = target_id.get_untracked();
+                    let mapping_text = mapping_json.get_untracked();
+                    let objects_text = objects_json.get_untracked();
+                    act_stage(Box::pin(async move {
+                        let mapping = parse(&mapping_text)?;
+                        let objects = parse(&objects_text)?;
+                        let result = api::stage_import(
+                                &session,
+                                serde_json::json!({
+                                    "source_kind": "json",
+                                    "target": { "kind": "object", "id": target },
+                                    "mapping": mapping,
+                                    "objects": objects,
+                                    "duplicate_policy": "skip",
+                                }),
+                            )
+                            .await?;
+                        let pid = result.plan.id.to_hex();
+                        set_plan_id.set(pid.clone());
+                        let preview_result = api::import_preview(&session, &pid).await?;
+                        set_preview.set(preview_result.preview);
+                        Ok(())
+                    }));
+                }>
+                    {"Stage plan + preview"}
+                </button>
+                <button
+                    disabled=move || plan_id.get().is_empty()
+                    on:click=move |_| {
+                        let session = session_exec.clone();
+                        let pid = plan_id.get_untracked();
+                        act_exec(Box::pin(async move {
+                            let result = api::execute_import(&session, &pid).await?;
+                            set_batch.set(Some(result.batch));
+                            Ok(())
+                        }));
+                    }
+                >
+                    Execute import
+                </button>
+                <button
+                    disabled=move || batch.get().is_none()
+                    on:click=move |_| {
+                        let Some(b) = batch.get_untracked() else { return };
+                        let session = session_undo.clone();
+                        let item_id = b.item_id.to_hex();
+                        act_undo(Box::pin(async move {
+                            let result = api::undo_import(&session, &item_id).await?;
+                            set_batch.set(Some(result.batch));
+                            Ok(())
+                        }));
+                    }
+                >
+                    Undo batch
+                </button>
+                <button
+                    disabled=move || batch.get().is_none()
+                    on:click=move |_| {
+                        let Some(b) = batch.get_untracked() else { return };
+                        let session = session_report.clone();
+                        let item_id = b.item_id.to_hex();
+                        act_report(Box::pin(async move {
+                            let result = api::import_failure_report(&session, &item_id)
+                                .await?;
+                            set_report.set(result.report);
+                            Ok(())
+                        }));
+                    }
+                >
+                    Failure report
+                </button>
+            </div>
+            {move || {
+                let entries = preview.get();
+                (!entries.is_empty()).then(|| {
+                    view! {
+                        <>
+                            <h4>Preview</h4>
+                            {entries
+                                .iter()
+                                .map(|entry| {
+                                    view! {
+                                        <p class="muted">
+                                            {format!(
+                                                "{}: {} — {}",
+                                                entry.source_id,
+                                                wire_str(&entry.class),
+                                                entry.reason,
+                                            )}
+                                        </p>
+                                    }
+                                })
+                                .collect::<Vec<_>>()}
+                        </>
+                    }
+                })
+            }}
+            {move || {
+                batch.get().map(|b| {
+                    view! {
+                        <>
+                            <h4>{format!("Batch: {}", b.state)}</h4>
+                            {b
+                                .notification
+                                .as_ref()
+                                .map(|n| view! { <p class="muted">{n.clone()}</p> })}
+                            {b
+                                .outcomes
+                                .iter()
+                                .map(|outcome| {
+                                    view! {
+                                        <p class="muted">
+                                            {format!(
+                                                "{}: {} — {}",
+                                                outcome.source_id, outcome.outcome, outcome.reason,
+                                            )}
+                                        </p>
+                                    }
+                                })
+                                .collect::<Vec<_>>()}
+                        </>
+                    }
+                })
+            }}
+            {move || {
+                let r = report.get();
+                (!r.is_empty()).then(|| view! { <pre class="muted">{r}</pre> })
+            }}
+        </div>
+    }
+}
+
+/* ------------------------------------------------ export */
+
+fn format_bytes(bytes: u64) -> String {
+    if bytes >= (1 << 30) {
+        format!("{:.1} GB", bytes as f64 / (1u64 << 30) as f64)
+    } else if bytes >= (1 << 20) {
+        format!("{:.1} MB", bytes as f64 / (1u64 << 20) as f64)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+fn download_text(filename: &str, text: &str) {
+    use wasm_bindgen::JsCast;
+    let parts = js_sys::Array::new();
+    parts.push(&wasm_bindgen::JsValue::from_str(text));
+    let Ok(blob) = web_sys::Blob::new_with_str_sequence(&parts) else {
+        return;
+    };
+    let Ok(url) = web_sys::Url::create_object_url_with_blob(&blob) else {
+        return;
+    };
+    if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
+        if let Ok(anchor) = doc.create_element("a") {
+            if let Ok(anchor) = anchor.dyn_into::<web_sys::HtmlAnchorElement>() {
+                anchor.set_href(&url);
+                anchor.set_download(filename);
+                anchor.click();
+            }
+        }
+    }
+    let _ = web_sys::Url::revoke_object_url(&url);
 }
 
 #[component]
 pub fn ExportPane() -> impl IntoView {
-    view! { <PortingPane title="Export" /> }
+    let session = session();
+    let (plans, set_plans) =
+        signal(Vec::<intendant_core_domain::distribution::PlanDefinition>::new());
+    let (status, set_status) =
+        signal(Option::<intendant_core_domain::distribution::EntitlementStatus>::None);
+    let (exports, set_exports) = signal(Vec::<ExportRecordView>::new());
+    let (verified, set_verified) =
+        signal(std::collections::HashMap::<String, bool>::new());
+    let (error, set_error) = signal(Option::<String>::None);
+
+    let load: Arc<dyn Fn() + Send + Sync> = {
+        let session = session.clone();
+        Arc::new(move || {
+            let session = session.clone();
+            spawn_local(async move {
+                let outcome: Result<(), api::ApiError> = async {
+                    let p = api::plans(&session).await?;
+                    let s = api::entitlements(&session).await?;
+                    let e = api::exports(&session).await?;
+                    set_plans.set(p.plans);
+                    set_status.set(Some(s.status));
+                    set_exports.set(e.exports);
+                    Ok(())
+                }
+                .await;
+                if let Err(e) = outcome {
+                    set_error.set(Some(e.message));
+                }
+            });
+        })
+    };
+
+    {
+        let load = load.clone();
+        Effect::new(move |_| {
+            load();
+        });
+    }
+
+    let act: Arc<dyn Fn(ActFuture) + Send + Sync> = {
+        let load = load.clone();
+        Arc::new(move |fut: ActFuture| {
+            let load = load.clone();
+            spawn_local(async move {
+                match fut.await {
+                    Ok(()) => load(),
+                    Err(e) => set_error.set(Some(e.message)),
+                }
+            });
+        })
+    };
+
+    let act_assign = act.clone();
+    let act_run = act.clone();
+    let act_entry = act.clone();
+    let session_assign = session.clone();
+    let session_run = session.clone();
+    let session_entry = session.clone();
+
+    view! {
+        <div class="surface">
+            {move || error.get().map(|e| view! { <p class="error">{e}</p> })}
+            <h3>Plans</h3>
+            {move || {
+                let status_now = status.get();
+                plans
+                    .get()
+                    .into_iter()
+                    .map(|plan| {
+                        let mut line = format!(
+                            "{}: ${}/seat/mo annual",
+                            plan.name,
+                            (plan.price_cents_annual as f64 / 100.0).round() as i64,
+                        );
+                        if let Some(monthly) = plan.price_cents_monthly {
+                            line.push_str(&format!(
+                                ", ${} monthly",
+                                (monthly as f64 / 100.0).round() as i64,
+                            ));
+                        }
+                        line.push_str(&format!(
+                            " · {} storage/seat · ",
+                            format_bytes(plan.storage_bytes_per_seat),
+                        ));
+                        line.push_str(&match plan.connected_mail_accounts {
+                            None => "unlimited mail accounts".to_string(),
+                            Some(n) => format!("{n} mail accounts"),
+                        });
+                        line.push_str(&format!(
+                            " · {} AI credits/seat/mo",
+                            plan.ai_credits_per_seat_month,
+                        ));
+                        let show_assign = status_now
+                            .as_ref()
+                            .map(|s| s.plan.id != plan.id)
+                            .unwrap_or(true);
+                        let seats = status_now.as_ref().map(|s| s.seats).unwrap_or(1);
+                        let act = act_assign.clone();
+                        let session = session_assign.clone();
+                        let plan_id = plan.id.clone();
+                        view! {
+                            <p class="muted">
+                                {line}
+                                {show_assign.then(|| {
+                                    view! {
+                                        <button on:click=move |_| {
+                                            let session = session.clone();
+                                            let plan_id = plan_id.clone();
+                                            act(Box::pin(async move {
+                                                api::assign_plan(&session, &plan_id, seats as i64)
+                                                    .await?;
+                                                Ok(())
+                                            }));
+                                        }>
+                                            Assign
+                                        </button>
+                                    }
+                                })}
+                            </p>
+                        }
+                    })
+                    .collect::<Vec<_>>()
+            }}
+            {move || {
+                status.get().map(|s| {
+                    let mut line = format!(
+                        "Current: {} · storage {} of {} · mail accounts {}",
+                        s.plan.name,
+                        format_bytes(s.storage_used_bytes),
+                        format_bytes(s.storage_limit_bytes),
+                        s.mail_accounts_used,
+                    );
+                    if let Some(limit) = s.mail_accounts_limit {
+                        line.push_str(&format!(" of {limit}"));
+                    }
+                    view! { <p class="muted">{line}</p> }
+                })
+            }}
+            <h3>Workspace export</h3>
+            <p class="muted">
+                {"Administrator-only and point-in-time: the manifest states what the bundle holds, and a failed export is reported failed — never partial-as-complete."}
+            </p>
+            <button on:click=move |_| {
+                let session = session_run.clone();
+                act_run(Box::pin(async move {
+                    api::create_export(&session).await?;
+                    Ok(())
+                }));
+            }>
+                Run export
+            </button>
+            {move || {
+                let verified_now = verified.get();
+                exports
+                    .get()
+                    .into_iter()
+                    .map(|entry| {
+                        let manifest = entry
+                            .manifest
+                            .iter()
+                            .map(|m| format!("{}: {}", m.class, m.count))
+                            .collect::<Vec<_>>()
+                            .join(" · ");
+                        let mut meta = manifest;
+                        if let Some(reason) = &entry.failure_reason {
+                            meta.push_str(&format!(" · failed: {reason}"));
+                        }
+                        if let Some(v) = verified_now.get(&entry.item_id) {
+                            meta.push_str(&format!(" · verified: {}", if *v { "yes" } else { "NO" }));
+                        }
+                        let act_v = act_entry.clone();
+                        let act_d = act_entry.clone();
+                        let act_x = act_entry.clone();
+                        let session_v = session_entry.clone();
+                        let session_d = session_entry.clone();
+                        let session_x = session_entry.clone();
+                        let id_v = entry.item_id.clone();
+                        let id_d = entry.item_id.clone();
+                        let id_x = entry.item_id.clone();
+                        view! {
+                            <div class="entry">
+                                <div class="entry-main">
+                                    <span>
+                                        {format!(
+                                            "{} · as of {}",
+                                            entry.state,
+                                            iso_string(entry.as_of),
+                                        )}
+                                    </span>
+                                    <span class="muted">{meta}</span>
+                                </div>
+                                <button on:click=move |_| {
+                                    let session = session_v.clone();
+                                    let id = id_v.clone();
+                                    act_v(Box::pin(async move {
+                                        let result = api::verify_export(&session, &id).await?;
+                                        set_verified.update(|prev| {
+                                            prev.insert(id.clone(), result.verified);
+                                        });
+                                        Ok(())
+                                    }));
+                                }>
+                                    Verify
+                                </button>
+                                <button on:click=move |_| {
+                                    let session = session_d.clone();
+                                    let id = id_d.clone();
+                                    act_d(Box::pin(async move {
+                                        let result = api::download_export(&session, &id).await?;
+                                        download_text("workspace-export.json", &result.artefact);
+                                        Ok(())
+                                    }));
+                                }>
+                                    Download
+                                </button>
+                                <button on:click=move |_| {
+                                    let session = session_x.clone();
+                                    let id = id_x.clone();
+                                    act_x(Box::pin(async move {
+                                        api::delete_export(&session, &id).await?;
+                                        Ok(())
+                                    }));
+                                }>
+                                    Delete
+                                </button>
+                            </div>
+                        }
+                    })
+                    .collect::<Vec<_>>()
+            }}
+        </div>
+    }
 }

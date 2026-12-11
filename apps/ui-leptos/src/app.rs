@@ -1882,7 +1882,16 @@ fn PaneBody(pane: PaneState, active: Signal<bool>, nav: Nav) -> impl IntoView {
         "databases" => view! { <DatabasesPane initial_database_id=arg /> }.into_any(),
         "mail" => view! { <MailPane /> }.into_any(),
         "calendar" => view! { <CalendarPane /> }.into_any(),
-        "crm" => view! { <CrmPane initial_section=arg /> }.into_any(),
+        "crm" => {
+            let nav_open = nav.clone();
+            view! {
+                <CrmPane
+                    initial_section=arg
+                    open=Callback::new(move |p: PaneState| (nav_open.open)(p))
+                />
+            }
+                .into_any()
+        }
         "imports" => view! { <ImportsPane /> }.into_any(),
         "export" => view! { <ExportPane /> }.into_any(),
         "search" => view! { <SearchPane nav=nav /> }.into_any(),

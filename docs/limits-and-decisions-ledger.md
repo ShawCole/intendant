@@ -2305,3 +2305,60 @@ code lands, not retrospectively.
      rendering in its space, the mail pane's empty state, a
      simulated account connecting, and a draft saved against
      it, zero page errors.
+234. **Leptos port Phase 3, final slice: Calendar, CRM,
+     Imports, Export — the shell and all thirteen panes are
+     now ported.** Calendar: account connect, event list
+     with cancel, booking-link create, per-link slots, guest
+     booking, pause/resume. CRM: the gated setup state, the
+     companies table/board with the shared view system, the
+     record side panel (fields, stage edit, linked people
+     and opportunities, timeline), people and opportunities
+     tables, pipelines, the enrichment review queue, and the
+     create panel for all three objects. Imports: the staged
+     Plan with preview, execution, undo and the failure
+     report. Export: plan assignment, entitlement status,
+     and the export run with verify, download and delete.
+     Verified live on the second instance (calendar connect
+     and booking-link creation; CRM setup, company creation
+     through the panel, and the record panel opening on the
+     new company; the imports and export surfaces), with the
+     earlier slices' suites and both harness suites re-run
+     green and zero page errors. Port decisions and
+     divergences recorded with this slice:
+     (a) The shell's stored pipeline shape carries a stage
+     list; the first slice's port of that shape had dropped
+     the field, so pipelines created in the CRM pane lost
+     their stages on the way to storage. Restored, with a
+     default for values stored without it.
+     (b) The reference record panel passes a rename /
+     duplicate / delete menu into its icon cluster; the
+     ported cluster has no such slot, so the panel omits the
+     menu. The cluster's previous / next navigation is
+     carried in full.
+     (c) The ported full-page empty state's call-to-action
+     button carries no handler of its own; the CRM gated
+     state therefore renders its working setup button
+     beneath the empty state rather than through it.
+     (d) The record header's last-interaction line and the
+     timeline entries use the port's shared date formatter
+     ("Dec 11, 2026, 5:30 PM") where the reference renders
+     the platform locale string ("Dec 11, 2026 at 5:30 PM").
+     Same instant, same precision; the wording differs.
+     (e) Pausing or resuming a booking link leaves the
+     link's local paused label stale until the next load —
+     the reference ignores the returned link the same way,
+     so the port keeps the behaviour rather than improving
+     on it silently.
+     (f) The record panel's layout crosses the slide-over's
+     repeatable-children boundary through a take-once cell:
+     the panel's open signal never toggles within one
+     instance's life (the surrounding closure rebuilds the
+     panel per record), so the layout renders exactly once
+     per instance.
+     (g) Bundle: with the full application and both
+     harnesses in one build, the shipped wasm now measures
+     about 798 KB gzipped, against the cutover budget of
+     180 KB for the application alone. How much of that is
+     harness scaffolding versus library and application
+     code is the opening measurement of the cutover phase;
+     the gap is recorded here so it is not discovered there.

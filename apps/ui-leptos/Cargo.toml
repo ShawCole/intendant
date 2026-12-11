@@ -25,7 +25,7 @@ serde_json = "1"
 intendant-core-protocol = { path = "../../crates/core-protocol" }
 intendant-core-domain = { path = "../../crates/core-domain" }
 web-sys = { version = "0.3", features = ["Window", "Document", "MouseEvent", "Node", "Element",
-    "DomRect", "HtmlElement", "HtmlInputElement", "HtmlTextAreaElement", "HtmlSelectElement", "NodeList", "Storage", "Request", "RequestInit", "Headers", "Response", "MediaQueryList", "PointerEvent", "KeyboardEvent", "Location", "UrlSearchParams", "File", "Blob", "FileList"] }
+    "DomRect", "HtmlElement", "HtmlInputElement", "HtmlTextAreaElement", "HtmlSelectElement", "NodeList", "Storage", "Request", "RequestInit", "Headers", "Response", "MediaQueryList", "PointerEvent", "KeyboardEvent", "Location", "UrlSearchParams", "File", "Blob", "FileList", "Url", "HtmlAnchorElement"] }
 
 [profile.release]
 opt-level = "z"
