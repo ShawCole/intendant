@@ -2120,3 +2120,246 @@ code lands, not retrospectively.
      and the shell narrows them at its own boundary; the
      export/import manifest shapes ride on the domain
      records, which received the same generated treatment.
+
+228. **The frontend framework decision is reversed by the
+     product owner: the UI is being ported from React/TypeScript
+     to Leptos (Rust, client-side rendering), spec decisions
+     D0–D7.** The port proceeds under the swap spec's defaults:
+     CSR only; Leptos pinned to the 0.8 line; Trunk as the build
+     tool; a branch-and-port with the React UI feature-frozen
+     and a single cutover at full acceptance (no graded card
+     below its current grade; total bundle budget 180 KB
+     gzipped). Stages 3–6 and the witness cards are built once,
+     in Leptos, after cutover. Phase 0 (feasibility spike)
+     verified the toolchain end to end on the build host
+     (wasm32 target, Trunk), the production CSS carried over
+     unchanged, and a 200-row table with one signal-bound cell
+     updated exactly that cell per tick in a real browser.
+     Phase 1 rebuilt the grading harness in Leptos at
+     apps/ui-leptos (a standalone crate until cutover) with the
+     same DOM contract as the React harness, and ported the
+     Stage 1 primitives (cards 9–17: buttons, create
+     affordance, kebab, avatar, pills, chips, empty states);
+     cards 1–8 render an explicit not-yet-ported state until
+     their port lands. Harness bundle at Phase 1: ~81 KB
+     gzipped total. Two port facts worth keeping: the icon set
+     is carried as a static path table injected as svg inner
+     HTML (identical rendered DOM), and a Leptos mount handle
+     must be kept alive for the page's lifetime — dropping it
+     disposes the app.
+
+229. **Leptos port Phase 2, first half: the Stage 1 shell
+     compositions are ported (cards 1–8)** — icon rail,
+     workspace switcher, sidebar groups, pane sidebar, settings
+     sidebar, top bar, breadcrumb trail, record tab bar, and
+     the create menu modal, in apps/ui-leptos/src/shell.rs. The
+     harness now renders all 17 Stage 1 cards with no
+     not-yet-ported states. Verified in a real browser: tab
+     switching, the switcher menu opening and closing on
+     outside mousedown, and the modal's full behaviour — search
+     filtering with the confirm button renaming to the filtered
+     selection, the Enter/confirm pick path, and the
+     click pick path. Port facts: Leptos 0.8 callbacks require
+     Send + Sync closures, so the modal's shared helpers live
+     behind Arcs; a Leptos harness Card renders its body once
+     per theme panel, and the panel's theme reaches card bodies
+     through context (card 7's button opens the modal under its
+     own panel's theme, as the original harness does).
+
+230. **Leptos port Phase 2, second half: the Stage 2 CRM core
+     loop (cards 18–38) is ported, completing the component
+     port.** The React harness2 fixtures are mirrored
+     value-for-value (companies, people, deals, tasks,
+     pipelines). New modules in apps/ui-leptos: crm.rs (the
+     field/record model, the single FieldValue renderer, the
+     text/search/select inputs and per-type field editor, the
+     view system — filters, sort, field visibility — and the
+     aggregate footer) and crm2.rs (data table, board card and
+     kanban board, record header/groups/rows/relations, record
+     page layout, slide-over and the record side panel, the
+     create-record panel whose form is generated from field
+     definitions, the unified composer with mention/command
+     popovers, the rich text body and block editor, and the
+     CRM sidebar). Field values ride as serde_json values in
+     the D6 wire shapes (a currency is {micros, code}; a link
+     is {domain}; a relation is a list of {id, name}), so the
+     port consumes the same contract the protocol views define
+     rather than a second hand-mirror. Formatting the React
+     version delegated to the platform (Intl) is hand-rolled
+     here: currency with symbol map, thousands grouping and
+     the whole-number rule; dates by a civil-from-days
+     conversion in UTC, which is the basis the reference
+     captures were taken on. The rich text body preserves the
+     reference renderer's lazy mention semantics (a mention
+     ends at the first following boundary). Verification is a
+     Playwright assertion suite over the served harness: all
+     38 cards present, the companies table renders its
+     currency cells and the aggregate footer computes the
+     reference totals, kanban columns carry their stage
+     totals, the select dropdown, composer popovers, side
+     panel and create panel all open and close as specified,
+     and the run reports zero page errors; the Stage 1 suite
+     was re-run against the same build and stayed green.
+     Grades hold at the React build's levels (B in both
+     themes; cards 28 and 35 B in light, their dark forms
+     still provisional for the same reason as in React — the
+     reference never evidenced them). Port facts recorded for
+     the phases after this one: (a) an optional Leptos prop
+     typed Option<T> takes T at the call site, not Option<T>;
+     forwarding an Option into one is a type error, so
+     components branch on the Option and render the prop only
+     when present; (b) a document-level event listener that
+     outlives its component fires on disposed signals and
+     traps the whole application — found live when the create
+     panel's select field listener fired during the panel's
+     own closing mousedown; every persistent listener in the
+     port (kebab menu, workspace switcher, select field, view
+     bar, slide-over) now carries an atomic alive flag cleared
+     on cleanup and checked before any signal is touched, the
+     listener itself still forgotten by design; (c) repeatable
+     view slots (a slide-over footer, a record page's tab
+     body) are typed as an Arc'd view factory, because a
+     Leptos AnyView cannot be rendered twice and a plain
+     closure converted to a children value is consumed by its
+     first render. Bundle, recorded as a Phase 4 risk rather
+     than smoothed over: the full harness build (both stages'
+     grading scaffolding included) measures 897,011 bytes of
+     wasm (about 369 KB gzipped) plus about 7 KB gzipped of
+     JS glue — over the 180 KB gzipped budget that Phase 4
+     sets for the shipped application. The budget applies to
+     the cutover bundle, which excludes the harness; how much
+     of the gap is scaffolding versus library is a Phase 4
+     measurement, and closing it is Phase 4 work.
+231. **Leptos port Phase 3, first slice: the application
+     shell.** The protocol views in core-protocol now derive
+     Deserialize alongside Serialize (and the three domain
+     types the views embed — the CRM timeline entry, the
+     calendar booking outcome, the mail thread view — carry
+     the same derive), so the Leptos UI deserializes API
+     responses into the very structs the server serializes:
+     the compiler-checked contract now holds on the client
+     side too, and the generated-TypeScript drift gate passes
+     unchanged, proving the wire format did not move. On top
+     of that, apps/ui-leptos gains a typed API client (every
+     endpoint the React api.ts carried) and the application
+     itself: sign-in with the development code flow, workspace
+     creation, the shell with swap-by-default navigation,
+     drag-to-split, the pane-beside-the-rail composed per
+     surface, the full keyboard contract (command menu,
+     go-to sequences, keymap overlay), the Inbox, Files and
+     Search panes working against the live API, and the
+     remaining panes present as stubs behind their final
+     signatures for the slices that follow. The app mounts at
+     ?app until the Phase 4 cutover; the harness stays the
+     default route. Verified live against a second server
+     instance serving the Leptos bundle (the production
+     instance untouched): the complete sign-in-to-shell flow,
+     rail and sidebar composition, swap navigation, search
+     collapse, command menu, keymap overlay and create menu,
+     with zero page errors, and both harness assertion suites
+     still green on the same build. Port facts recorded:
+     (a) Leptos context values and stored view closures must
+     be Send + Sync even in a single-threaded CSR build, so
+     the shell's navigation handlers are Send + Sync Arcs and
+     travel to the panes as props rather than context, and
+     the layout-save debounce state (a browser timer and its
+     closure) is kept in thread-locals the handler consults;
+     (b) bare text in view markup is tokenized at
+     punctuation — a hyphenated label renders with spaces
+     around the hyphen — so any label whose punctuation
+     matters is written as a string literal.
+232. **Leptos port Phase 3, second slice: Documents, Tasks,
+     Databases.** The three panes are ported with their Stage
+     2 adapters: the wire-to-component translation the React
+     shell performs for databases (server type names mapped
+     to the registry's, the emails field rendered as Emails,
+     a domain field as the Links domain kind, relation cells
+     resolved against the row's relations map, currency cells
+     normalised to micros plus code) is reproduced function
+     for function, and the Databases pane drives the same
+     ViewBar / DataTable / AggregateFooter components the
+     harness graded. The Tasks pane's board form drives the
+     KanbanBoard with the staged status/priority field
+     definitions. One port behaviour differs from React by
+     construction: the data table and aggregate footer are
+     remounted when the hidden-field set changes (their
+     component contracts take fields by value), where React
+     re-renders them in place; selection and sort travel as
+     signals and survive. Verified live on the second
+     instance: document create/edit/save/comment, task
+     create/advance/board, database create with its starter
+     fields and row add, zero page errors.
+233. **Leptos port Phase 3, third slice: Messages, Mail.**
+     Both panes are ported against the live API: channel
+     create/join, message send with mark-read, reactions,
+     thread open; mail account connect/disconnect with stream
+     rows and backfill, thread read, draft create/approve/
+     send, and the classification sensitivity control. The
+     mail pane's data rides the domain types the protocol
+     views embed (connections, streams, threads, drafts), and
+     its enum fields (connection state, stream state, message
+     direction, sensitivity) render through their serde wire
+     strings — the same strings the React pane rendered from
+     the generated types. Verified live on the second
+     instance: channel creation and selection, a sent message
+     rendering in its space, the mail pane's empty state, a
+     simulated account connecting, and a draft saved against
+     it, zero page errors.
+234. **Leptos port Phase 3, final slice: Calendar, CRM,
+     Imports, Export — the shell and all thirteen panes are
+     now ported.** Calendar: account connect, event list
+     with cancel, booking-link create, per-link slots, guest
+     booking, pause/resume. CRM: the gated setup state, the
+     companies table/board with the shared view system, the
+     record side panel (fields, stage edit, linked people
+     and opportunities, timeline), people and opportunities
+     tables, pipelines, the enrichment review queue, and the
+     create panel for all three objects. Imports: the staged
+     Plan with preview, execution, undo and the failure
+     report. Export: plan assignment, entitlement status,
+     and the export run with verify, download and delete.
+     Verified live on the second instance (calendar connect
+     and booking-link creation; CRM setup, company creation
+     through the panel, and the record panel opening on the
+     new company; the imports and export surfaces), with the
+     earlier slices' suites and both harness suites re-run
+     green and zero page errors. Port decisions and
+     divergences recorded with this slice:
+     (a) The shell's stored pipeline shape carries a stage
+     list; the first slice's port of that shape had dropped
+     the field, so pipelines created in the CRM pane lost
+     their stages on the way to storage. Restored, with a
+     default for values stored without it.
+     (b) The reference record panel passes a rename /
+     duplicate / delete menu into its icon cluster; the
+     ported cluster has no such slot, so the panel omits the
+     menu. The cluster's previous / next navigation is
+     carried in full.
+     (c) The ported full-page empty state's call-to-action
+     button carries no handler of its own; the CRM gated
+     state therefore renders its working setup button
+     beneath the empty state rather than through it.
+     (d) The record header's last-interaction line and the
+     timeline entries use the port's shared date formatter
+     ("Dec 11, 2026, 5:30 PM") where the reference renders
+     the platform locale string ("Dec 11, 2026 at 5:30 PM").
+     Same instant, same precision; the wording differs.
+     (e) Pausing or resuming a booking link leaves the
+     link's local paused label stale until the next load —
+     the reference ignores the returned link the same way,
+     so the port keeps the behaviour rather than improving
+     on it silently.
+     (f) The record panel's layout crosses the slide-over's
+     repeatable-children boundary through a take-once cell:
+     the panel's open signal never toggles within one
+     instance's life (the surrounding closure rebuilds the
+     panel per record), so the layout renders exactly once
+     per instance.
+     (g) Bundle: with the full application and both
+     harnesses in one build, the shipped wasm now measures
+     about 798 KB gzipped, against the cutover budget of
+     180 KB for the application alone. How much of that is
+     harness scaffolding versus library and application
+     code is the opening measurement of the cutover phase;
+     the gap is recorded here so it is not discovered there.
+235. Leptos port Phase 4: cutover, shipped at the measured bundle size under a re-baselined budget. (a) The product owner decided on 2026-12-12 to ship the cutover at the measured size and re-baseline the budget in this ledger. The swap specification's ceiling of 180 KB gzipped had been set at one and a half times the previous UI's bundle, before a full build of this application existed to measure. The shipped build measures wasm 1,959,863 bytes raw / 730,643 gzipped plus JS glue 8,347 gzipped, about 739 KB gzipped in total (an earlier scratch app-only build measured about 704 KB; the in-tree shipped build is the authoritative figure). The composition analysis stands: 92 percent code, no name section, the internationalisation data tables in the dependency tree already dead-code-eliminated before shipping, and the framework's server-function chain a hard dependency of the framework crate in this version — rebuilding without the framework's default features produced a byte-identical bundle, so no tuning path to the old ceiling exists. Bundle size is from here a figure reported at each stage landing, not a gate. (b) The flip: the crate's entry point mounts the application unconditionally in the shipped build. The grading harness remains in the tree behind a harness cargo feature — a harness build serves it by default, with the application at ?app, exactly as the port was exercised through Phase 3 — and is not compiled into the shipped bundle; both feature states were compile-checked, and the shipped wasm was verified to contain no harness code. An index-harness.html entry carrying the feature selection keeps the harness build reproducible from the tree. (c) Cutover verification and landing: all four application suites plus a root-path variant pass against the shipped bundle with zero page errors, and both harness suites pass against the harness build; the leptos-port branch is merged to main and the live service redeployed on the Leptos bundle, the previous bundle preserved alongside it for rollback.

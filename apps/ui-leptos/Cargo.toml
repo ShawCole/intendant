@@ -1,0 +1,40 @@
+[package]
+name = "intendant-ui-leptos"
+version = "0.1.0"
+edition = "2021"
+
+# Standalone until the cutover (spec D4): the port develops beside
+# the frozen React UI and replaces it in one move. Its own
+# workspace table keeps it out of the server workspace's gates
+# while it is not yet the product.
+[workspace]
+
+# The grading harness is not part of the shipped bundle
+# (Phase 4 cutover, ledger 235): it compiles only under this
+# feature, which the release build never enables.
+[features]
+harness = []
+
+[dependencies]
+leptos = { version = "0.8", features = ["csr"] }
+console_error_panic_hook = "0.1"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The wire contract is the server's own protocol crate: the UI
+# deserialises the very structs the server serialises (the views
+# gained Deserialize derives for this port — ledger 231), so a
+# shape change on either side is a compile error, not a drift
+# discovered by probing.
+intendant-core-protocol = { path = "../../crates/core-protocol" }
+intendant-core-domain = { path = "../../crates/core-domain" }
+web-sys = { version = "0.3", features = ["Window", "Document", "MouseEvent", "Node", "Element",
+    "DomRect", "HtmlElement", "HtmlInputElement", "HtmlTextAreaElement", "HtmlSelectElement", "NodeList", "Storage", "Request", "RequestInit", "Headers", "Response", "MediaQueryList", "PointerEvent", "KeyboardEvent", "Location", "UrlSearchParams", "File", "Blob", "FileList", "Url", "HtmlAnchorElement"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
