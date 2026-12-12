@@ -9,6 +9,12 @@ edition = "2021"
 # while it is not yet the product.
 [workspace]
 
+# The grading harness is not part of the shipped bundle
+# (Phase 4 cutover, ledger 235): it compiles only under this
+# feature, which the release build never enables.
+[features]
+harness = []
+
 [dependencies]
 leptos = { version = "0.8", features = ["csr"] }
 console_error_panic_hook = "0.1"
