@@ -234,12 +234,29 @@ fn SignIn(existing: Option<Session>, on_signed_in: Callback<Session>) -> impl In
     let (token, set_token) = signal(existing.map(|s| s.access_token));
     let (ws_list, set_ws_list) = signal(Option::<Vec<WorkspaceCreatedView>>::None);
     let (error, set_error) = signal(Option::<String>::None);
+    // Async completions must not write this component's signals
+    // after it unmounts (a successful sign-in replaces it with
+    // the shell): a write to a disposed signal traps the wasm
+    // runtime. Same discipline as the shell's listeners.
+    let alive = Arc::new(AtomicBool::new(true));
+    {
+        let alive = alive.clone();
+        on_cleanup(move || alive.store(false, Ordering::Relaxed));
+    }
+    let alive_code = alive.clone();
+    let alive_redeem = alive.clone();
+    let alive_create = alive.clone();
 
-    let request_code = move |_| {
+    let request_code = Arc::new(move |_| {
         set_error.set(None);
         let email_now = email.get_untracked();
+        let alive = alive_code.clone();
         spawn_local(async move {
-            match api::request_code(&email_now).await {
+            let result = api::request_code(&email_now).await;
+            if !alive.load(Ordering::Relaxed) {
+                return;
+            }
+            match result {
                 // Development surface: the server returns the
                 // code because this deployment has no mail
                 // transport.
@@ -247,31 +264,39 @@ fn SignIn(existing: Option<Session>, on_signed_in: Callback<Session>) -> impl In
                 Err(e) => set_error.set(Some(e.message)),
             }
         });
-    };
-    let redeem = move |_| {
+    });
+    let redeem = Arc::new(move |_| {
         set_error.set(None);
         let email_now = email.get_untracked();
         let code_now = code.get_untracked();
+        let alive = alive_redeem.clone();
         spawn_local(async move {
-            match api::redeem_code(&email_now, &code_now).await {
+            let result = api::redeem_code(&email_now, &code_now).await;
+            if !alive.load(Ordering::Relaxed) {
+                return;
+            }
+            match result {
                 Ok(result) => {
                     let provisional = Session {
                         access_token: result.access_token.clone(),
                         workspace_id: String::new(),
                     };
                     set_token.set(Some(result.access_token));
+                    let alive = alive.clone();
                     spawn_local(async move {
                         let list = api::list_workspaces(&provisional)
                             .await
                             .map(|l| l.workspaces)
                             .unwrap_or_default();
-                        set_ws_list.set(Some(list));
+                        if alive.load(Ordering::Relaxed) {
+                            set_ws_list.set(Some(list));
+                        }
                     });
                 }
                 Err(e) => set_error.set(Some(e.message)),
             }
         });
-    };
+    });
     let create_workspace = Arc::new(move || {
         let Some(tok) = token.get_untracked() else { return };
         set_error.set(None);
@@ -283,12 +308,17 @@ fn SignIn(existing: Option<Session>, on_signed_in: Callback<Session>) -> impl In
                 n
             }
         };
+        let alive = alive_create.clone();
         spawn_local(async move {
             let provisional = Session {
                 access_token: tok.clone(),
                 workspace_id: String::new(),
             };
-            match api::create_workspace(&provisional, &name).await {
+            let result = api::create_workspace(&provisional, &name).await;
+            if !alive.load(Ordering::Relaxed) {
+                return;
+            }
+            match result {
                 Ok(ws) => {
                     // The shell's workspace switcher shows the
                     // name the member chose; the session record
@@ -323,9 +353,10 @@ fn SignIn(existing: Option<Session>, on_signed_in: Callback<Session>) -> impl In
                                     on:input=move |ev| set_email.set(event_target_value(&ev))
                                 />
                             </label>
-                            <crate::components::PrimaryButton on_click=Callback::new(
-                                request_code,
-                            )>{"Send sign-in code"}</crate::components::PrimaryButton>
+                            <crate::components::PrimaryButton on_click={
+                                let rc = request_code.clone();
+                                Callback::new(move |_| rc(()))
+                            }>{"Send sign-in code"}</crate::components::PrimaryButton>
                             {move || {
                                 dev_code.get().map(|code| {
                                     view! {
@@ -344,7 +375,10 @@ fn SignIn(existing: Option<Session>, on_signed_in: Callback<Session>) -> impl In
                                     on:input=move |ev| set_code.set(event_target_value(&ev))
                                 />
                             </label>
-                            <crate::components::PrimaryButton on_click=Callback::new(redeem)>
+                            <crate::components::PrimaryButton on_click={
+                                let rc = redeem.clone();
+                                Callback::new(move |_| rc(()))
+                            }>
                                 Sign in
                             </crate::components::PrimaryButton>
                         </>

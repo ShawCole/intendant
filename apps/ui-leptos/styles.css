@@ -287,3 +287,274 @@
   font-size: var(--text-sm);
   color: var(--color-text-secondary);
 }
+
+/* ------------------------------------------------ Wave 1 pane chrome
+   The rehabilitation layer for the pre-library panes (audit
+   Wave 1, ledger 239). Every control a pane renders natively —
+   buttons, inputs, textareas, selects, labels, section headers,
+   control rows, plain lists — takes the component library's
+   treatment here, scoped to .surface and guarded so library
+   components (class cmp-*) keep their own rules. No pane ships
+   a raw browser control after this section. */
+
+.surface {
+  padding: var(--space-4) var(--space-5) var(--space-6);
+}
+
+/* Section structure. */
+.surface h2 {
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+  letter-spacing: -0.01em;
+  margin: 0 0 var(--space-4);
+}
+
+.surface h3 {
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
+  letter-spacing: -0.01em;
+  margin: var(--space-6) 0 var(--space-3);
+}
+
+.surface > h3:first-child {
+  margin-top: 0;
+}
+
+.surface h4 {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  margin: var(--space-4) 0 var(--space-2);
+}
+
+/* Control rows (the legacy .row and .composer containers). */
+.surface .row,
+.surface .composer {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: var(--space-3);
+}
+
+.surface .row input:not([class*="cmp-"]),
+.surface .composer input:not([class*="cmp-"]) {
+  flex: 1;
+  min-width: 180px;
+}
+
+/* Buttons: the library's secondary treatment for every native
+   button in a pane; .primary carries the primary treatment. */
+.surface button:not([class*="cmp-"]) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  background: var(--color-surface-overlay);
+  color: var(--color-text-primary);
+  border: 1px solid var(--color-border-default);
+  box-shadow: var(--shadow-sm);
+  border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-4);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--motion-fast) ease;
+}
+
+.surface button:not([class*="cmp-"]):hover:not(:disabled) {
+  background: var(--color-hover-wash);
+}
+
+.surface button:not([class*="cmp-"]):disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.surface button.primary {
+  background: var(--color-accent-primary);
+  color: var(--color-accent-on-primary);
+  border-color: transparent;
+  box-shadow:
+    var(--shadow-sm),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.surface button.primary:hover:not(:disabled) {
+  background: var(--color-accent-hover);
+}
+
+/* The pill contexts keep their pills (higher specificity than
+   the generic rule above): view tabs, entry actions, and the
+   search box — whose button is the box's primary action. */
+.surface .tabs button,
+.surface .entry-actions button {
+  background: var(--color-hover-wash);
+  border: 1px solid transparent;
+  box-shadow: none;
+  border-radius: var(--radius-full);
+  padding: var(--space-1) var(--space-3);
+}
+
+.surface .tabs button:hover:not(:disabled),
+.surface .entry-actions button:hover:not(:disabled) {
+  background: var(--color-selected-wash);
+}
+
+.surface .tab.active {
+  background: var(--color-accent-primary);
+  color: var(--color-accent-on-primary);
+}
+
+.surface .search-box button {
+  background: var(--color-accent-primary);
+  color: var(--color-accent-on-primary);
+  border: 1px solid transparent;
+  box-shadow: var(--shadow-sm);
+  border-radius: var(--radius-full);
+  padding: var(--space-1) var(--space-4);
+}
+
+.surface .search-box button:hover:not(:disabled) {
+  background: var(--color-accent-hover);
+}
+
+/* Row buttons: navigation lists and entry openers read as
+   rows, not buttons. */
+.surface .list button,
+.surface .entries button.nav {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  padding: var(--space-2) var(--space-3);
+}
+
+.surface .list button:hover:not(:disabled),
+.surface .entries button.nav:hover:not(:disabled) {
+  background: var(--color-hover-wash);
+}
+
+/* Plain lists. */
+.surface .list {
+  list-style: none;
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* Fields: every native input, textarea and select in a pane
+   takes the field treatment (border means field-ness, per the
+   design canon's input exception). */
+.surface input:not([type="file"]):not([type="checkbox"]):not([class*="cmp-"]),
+.surface textarea:not([class*="cmp-"]),
+.surface select:not([class*="cmp-"]) {
+  background: var(--color-surface-overlay);
+  color: var(--color-text-primary);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-3);
+  font: inherit;
+  font-size: var(--text-sm);
+  box-sizing: border-box;
+  transition:
+    border-color var(--motion-fast) ease,
+    box-shadow var(--motion-fast) ease;
+}
+
+.surface input:not([class*="cmp-"]):focus,
+.surface textarea:not([class*="cmp-"]):focus,
+.surface select:not([class*="cmp-"]):focus {
+  outline: none;
+  border-color: var(--color-focus-ring);
+  box-shadow: 0 0 0 3px var(--color-focus-wash);
+}
+
+.surface textarea:not([class*="cmp-"]) {
+  width: 100%;
+  min-height: 96px;
+  line-height: 1.5;
+  resize: vertical;
+  margin-bottom: var(--space-2);
+}
+
+/* Labels stack their field beneath them. */
+.surface label:not([class*="cmp-"]) {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--color-text-secondary);
+  margin-bottom: var(--space-3);
+}
+
+/* Notices read as panels, not paragraphs. */
+.surface .notice {
+  background: var(--color-accent-wash);
+  border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--text-sm);
+  margin: 0 0 var(--space-3);
+}
+
+/* Composed empty states: a quiet block on the raised surface,
+   centred, in place of a bare line of text. */
+.pane-empty {
+  background: var(--color-surface-raised);
+  border-radius: var(--radius-lg);
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  text-align: center;
+  padding: var(--space-6) var(--space-4);
+  margin: 0 0 var(--space-3);
+}
+
+/* Entry titles carry the row, and the main block grows so
+   the row's actions pin to the right edge. */
+.entry-main {
+  flex: 1;
+}
+
+.entry-main > span:first-child {
+  font-weight: var(--weight-medium);
+}
+
+/* Monospace fragments (message authors, ids). */
+.surface .mono {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+}
+
+/* Unread/count badge on list rows. */
+.surface .badge {
+  background: var(--color-accent-wash);
+  color: var(--color-accent-primary);
+  border-radius: var(--radius-full);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  padding: 0 var(--space-2);
+  margin-left: var(--space-2);
+}
+
+/* Reaction chips: small pills, not full buttons. */
+.surface button.chip {
+  background: var(--color-hover-wash);
+  border: 1px solid transparent;
+  box-shadow: none;
+  border-radius: var(--radius-full);
+  padding: 0 var(--space-2);
+  font-size: var(--text-xs);
+  margin-right: var(--space-1);
+}
+
+.surface button.chip:hover:not(:disabled) {
+  background: var(--color-selected-wash);
+}

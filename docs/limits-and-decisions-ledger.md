@@ -2401,3 +2401,60 @@ code lands, not retrospectively.
      command menu card spans the rail strip, and the rail was
      painting over its left edge; verified by hit-testing and by
      capture after the change.
+
+239. Wave 1 — pane chrome rehabilitation (audit plan Wave 1;
+     the Documents editor chrome is included on the product
+     owner's direction, 2026-12-13). The pre-library panes
+     rendered their forms, buttons and section structure as raw
+     browser controls on legacy classes. (a) A pane-chrome layer
+     in the legacy stylesheet now gives every native control
+     inside a pane surface the component library's treatment on
+     the same tokens: buttons take the secondary treatment (a
+     .primary variant carries the primary treatment), inputs,
+     textareas and selects take the field treatment with the
+     soft focus ring, labels stack their fields, section headers
+     take the type scale, control rows (.row, .composer) become
+     flex rows, plain lists (.list) and entry openers become
+     full-width row buttons, counts take a badge pill, notices
+     render as accent-wash panels, and message reaction buttons
+     take a small chip form. The rules are scoped to the pane
+     surface and guarded so library components keep their own
+     rules; the pill contexts (view tabs, entry actions) are
+     re-asserted at higher specificity, and the search box's
+     button is styled as its box's primary action. (b) Markup:
+     six bare empty-state paragraphs became composed empty
+     blocks on the raised surface (Inbox, Files, Mail accounts,
+     Mail threads, Calendar accounts, Calendar events); nine
+     main-action buttons gained the primary treatment (Documents
+     new + save, Tasks create, Messages create channel, Mail
+     connect account, Calendar connect calendar, Imports stage +
+     execute, Export run); entry main blocks now grow so row
+     actions pin to the right edge. No function changed; the
+     exit criterion — no native browser button or bare input
+     visible on any pane — is verified by fresh captures of
+     every pane in both themes with zero page errors.     (c) A defect class found by this wave's verification,
+     unrelated to the chrome: the live verification script
+     began reporting a wasm trap (RuntimeError: unreachable)
+     that step-level bisection localised to closing the
+     command menu. Root cause, established against the
+     framework's own source: writing a disposed signal is
+     safe in this framework version, but READING one traps —
+     and the command menu's focus timeout is a forgotten
+     one-shot closure that reads its input ref 30 ms after
+     opening, by which time a fast close has already disposed
+     the component. The closure now checks an alive flag
+     cleared on cleanup before touching the ref. The same
+     read-after-disposal hazard sat at every pane's load entry
+     point (completions of in-flight actions call load, whose
+     first act is reading the pane's state), so every pane's
+     load now checks the same flag first, the messages spaces
+     load checks it inside its future before reading the
+     selection, and the sign-in completions received the same
+     guard while that file was open. Verified fixed: the
+     previously trapping script runs clean, a step-level run
+     shows zero errors at the formerly trapping step, and a
+     stress run (12 command-menu open/close cycles inside the
+     focus window, 36 rapid pane swaps) reports zero page
+     errors. Bundle at this landing: wasm 702,601 B gz + JS
+     glue 8,601 B gz ≈ 711 KB gz total (reported, not
+     gated, per entry 235).

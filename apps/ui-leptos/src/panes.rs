@@ -75,9 +75,24 @@ pub fn InboxPane(initial_view: String, active: Signal<bool>, nav: crate::app::Na
     let (selected, set_selected) = signal(0usize);
     let (error, set_error) = signal(Option::<String>::None);
 
+    // Futures this pane spawns may complete after the pane has
+    // been swapped away; their completions must not touch this
+    // pane's state once it is gone (a read of disposed state
+    // traps the wasm runtime). The load entry points check this
+    // flag first — the same discipline as the listener rule in
+    // entry 230.
+    let alive = Arc::new(AtomicBool::new(true));
+    {
+        let alive = alive.clone();
+        on_cleanup(move || alive.store(false, Ordering::Relaxed));
+    }
     let load = {
         let session = session.clone();
+        let alive = alive.clone();
         Arc::new(move || {
+            if !alive.load(Ordering::Relaxed) {
+                return;
+            }
             let session = session.clone();
             let view_now = view.get_untracked();
             spawn_local(async move {
@@ -229,7 +244,7 @@ pub fn InboxPane(initial_view: String, active: Signal<bool>, nav: crate::app::Na
                 entries
                     .get()
                     .is_empty()
-                    .then(|| view! { <p class="muted">Nothing here.</p> })
+                    .then(|| view! { <p class="pane-empty">Nothing here.</p> })
             }}
             <ul class="entries">
                 {move || {
@@ -366,9 +381,24 @@ pub fn FilesPane(initial_file_id: Option<String>) -> impl IntoView {
     let (files, set_files) = signal(Vec::<intendant_core_domain::FileRecord>::new());
     let (error, set_error) = signal(Option::<String>::None);
 
+    // Futures this pane spawns may complete after the pane has
+    // been swapped away; their completions must not touch this
+    // pane's state once it is gone (a read of disposed state
+    // traps the wasm runtime). The load entry points check this
+    // flag first — the same discipline as the listener rule in
+    // entry 230.
+    let alive = Arc::new(AtomicBool::new(true));
+    {
+        let alive = alive.clone();
+        on_cleanup(move || alive.store(false, Ordering::Relaxed));
+    }
     let load = {
         let session = session.clone();
+        let alive = alive.clone();
         Arc::new(move || {
+            if !alive.load(Ordering::Relaxed) {
+                return;
+            }
             let session = session.clone();
             spawn_local(async move {
                 match api::files(&session).await {
@@ -430,7 +460,7 @@ pub fn FilesPane(initial_file_id: Option<String>) -> impl IntoView {
                 files
                     .get()
                     .is_empty()
-                    .then(|| view! { <p class="muted">No files yet.</p> })
+                    .then(|| view! { <p class="pane-empty">No files yet.</p> })
             }}
             <ul class="entries">
                 {move || {
@@ -562,6 +592,15 @@ pub fn CommandMenu(close: Callback<()>, open: Callback<PaneState>) -> impl IntoV
     let session = session();
     let (filter, set_filter) = signal(String::new());
     let (menu, set_menu) = signal(Option::<CommandMenuView>::None);
+    // The focus timeout below outlives this component if the
+    // menu closes within 30 ms of opening; the closure checks
+    // this flag before touching the input ref (a read of
+    // disposed state traps the wasm runtime).
+    let alive = Arc::new(AtomicBool::new(true));
+    {
+        let alive = alive.clone();
+        on_cleanup(move || alive.store(false, Ordering::Relaxed));
+    }
 
     // Refetch on every filter change (the React menu's effect
     // is keyed on the filter text).
@@ -582,7 +621,11 @@ pub fn CommandMenu(close: Callback<()>, open: Callback<PaneState>) -> impl IntoV
     // pattern): without it, keystrokes land on the rail button
     // that opened the menu and the arrow keys never arrive.
     Effect::new(move |_| {
+        let alive = alive.clone();
         let cb = Closure::once(move || {
+            if !alive.load(Ordering::Relaxed) {
+                return;
+            }
             if let Some(input) = input_ref.get() {
                 let _ = input.focus();
             }
@@ -854,9 +897,24 @@ pub fn DocumentsPane(initial_document_id: Option<String>) -> impl IntoView {
     let (notice, set_notice) = signal(Option::<String>::None);
     let (opened_from_pane, set_opened_from_pane) = signal(Option::<String>::None);
 
+    // Futures this pane spawns may complete after the pane has
+    // been swapped away; their completions must not touch this
+    // pane's state once it is gone (a read of disposed state
+    // traps the wasm runtime). The load entry points check this
+    // flag first — the same discipline as the listener rule in
+    // entry 230.
+    let alive = Arc::new(AtomicBool::new(true));
+    {
+        let alive = alive.clone();
+        on_cleanup(move || alive.store(false, Ordering::Relaxed));
+    }
     let load: Arc<dyn Fn() + Send + Sync> = {
         let session = session.clone();
+        let alive = alive.clone();
         Arc::new(move || {
+            if !alive.load(Ordering::Relaxed) {
+                return;
+            }
             let session = session.clone();
             spawn_local(async move {
                 match api::documents(&session).await {
@@ -966,7 +1024,7 @@ pub fn DocumentsPane(initial_document_id: Option<String>) -> impl IntoView {
             <h2>Documents</h2>
             {move || notice.get().map(|n| view! { <p class="notice">{n}</p> })}
             <button
-                class="nav"
+                class="nav primary"
                 on:click={
                     let create = create.clone();
                     move |_| create()
@@ -1015,7 +1073,7 @@ pub fn DocumentsPane(initial_document_id: Option<String>) -> impl IntoView {
                                 prop:value=move || draft.get()
                                 on:input=move |ev| set_draft.set(event_target_value(&ev))
                             ></textarea>
-                            <button class="nav" on:click=move |_| save()>
+                            <button class="nav primary" on:click=move |_| save()>
                                 Save body
                             </button>
                             <h3>Discussion</h3>
@@ -1261,9 +1319,24 @@ pub fn DatabasesPane(initial_database_id: Option<String>) -> impl IntoView {
     });
     let (selected, set_selected) = signal(Vec::<String>::new());
 
+    // Futures this pane spawns may complete after the pane has
+    // been swapped away; their completions must not touch this
+    // pane's state once it is gone (a read of disposed state
+    // traps the wasm runtime). The load entry points check this
+    // flag first — the same discipline as the listener rule in
+    // entry 230.
+    let alive = Arc::new(AtomicBool::new(true));
+    {
+        let alive = alive.clone();
+        on_cleanup(move || alive.store(false, Ordering::Relaxed));
+    }
     let load: Arc<dyn Fn(String) + Send + Sync> = {
         let session = session.clone();
+        let alive = alive.clone();
         Arc::new(move |id: String| {
+            if !alive.load(Ordering::Relaxed) {
+                return;
+            }
             let session = session.clone();
             spawn_local(async move {
                 match api::get_database(&session, &id).await {
@@ -1560,9 +1633,24 @@ pub fn TasksPane(initial_arg: Option<String>) -> impl IntoView {
     let project_id_banner = project_id.clone();
     let project_id_filter = project_id;
 
+    // Futures this pane spawns may complete after the pane has
+    // been swapped away; their completions must not touch this
+    // pane's state once it is gone (a read of disposed state
+    // traps the wasm runtime). The load entry points check this
+    // flag first — the same discipline as the listener rule in
+    // entry 230.
+    let alive = Arc::new(AtomicBool::new(true));
+    {
+        let alive = alive.clone();
+        on_cleanup(move || alive.store(false, Ordering::Relaxed));
+    }
     let load: Arc<dyn Fn() + Send + Sync> = {
         let session = session.clone();
+        let alive = alive.clone();
         Arc::new(move || {
+            if !alive.load(Ordering::Relaxed) {
+                return;
+            }
             let session = session.clone();
             let group_by = match form.get_untracked() {
                 "board" => "status",
@@ -1672,7 +1760,7 @@ pub fn TasksPane(initial_arg: Option<String>) -> impl IntoView {
                     placeholder="New task title"
                 />
                 <button
-                    class="nav"
+                    class="nav primary"
                     on:click={
                         let create = create.clone();
                         move |_| create()
@@ -1852,16 +1940,33 @@ pub fn MessagesPane(initial_space_id: Option<String>) -> impl IntoView {
     let (thread, set_thread) = signal(Option::<ThreadView>::None);
     let (notice, set_notice) = signal(Option::<String>::None);
 
+    // Futures this pane spawns may complete after the pane has
+    // been swapped away; their completions must not touch this
+    // pane's state once it is gone (a read of disposed state
+    // traps the wasm runtime). The load entry points check this
+    // flag first — the same discipline as the listener rule in
+    // entry 230.
+    let alive = Arc::new(AtomicBool::new(true));
+    {
+        let alive = alive.clone();
+        on_cleanup(move || alive.store(false, Ordering::Relaxed));
+    }
     let load_spaces: Arc<dyn Fn() + Send + Sync> = {
         let session = session.clone();
         let initial = initial_space_id.clone();
+        let alive = alive.clone();
         Arc::new(move || {
+            if !alive.load(Ordering::Relaxed) {
+                return;
+            }
             let session = session.clone();
             let initial = initial.clone();
+            let alive = alive.clone();
             spawn_local(async move {
                 let outcome: Result<(), api::ApiError> = async {
                     let mine = api::messaging_spaces(&session).await?;
                     let all = api::messaging_directory(&session).await?;
+                    if alive.load(Ordering::Relaxed) {
                     set_spaces.set(mine.spaces.clone());
                     set_directory.set(all.spaces);
                     if selected.get_untracked().is_none() && !mine.spaces.is_empty() {
@@ -1878,6 +1983,7 @@ pub fn MessagesPane(initial_space_id: Option<String>) -> impl IntoView {
                         };
                         set_selected.set(Some(preferred));
                     }
+                    }
                     Ok(())
                 }
                 .await;
@@ -1890,7 +1996,11 @@ pub fn MessagesPane(initial_space_id: Option<String>) -> impl IntoView {
 
     let load_messages: Arc<dyn Fn() + Send + Sync> = {
         let session = session.clone();
+        let alive = alive.clone();
         Arc::new(move || {
+            if !alive.load(Ordering::Relaxed) {
+                return;
+            }
             let Some(space_id) = selected.get_untracked() else { return };
             let session = session.clone();
             spawn_local(async move {
@@ -2005,7 +2115,7 @@ pub fn MessagesPane(initial_space_id: Option<String>) -> impl IntoView {
                     }
                     placeholder="New channel name"
                 />
-                <button
+                <button class="primary"
                     on:click={
                         let create_channel = create_channel.clone();
                         move |_| create_channel()
@@ -2168,7 +2278,7 @@ pub fn MessagesPane(initial_space_id: Option<String>) -> impl IntoView {
                                                                 r.symbol, r.count
                                                             );
                                                             view! {
-                                                                <button on:click=move |_| {
+                                                                <button class="chip" on:click=move |_| {
                                                                     let session = session.clone();
                                                                     let load_messages = load_messages
                                                                         .clone();
@@ -2192,7 +2302,7 @@ pub fn MessagesPane(initial_space_id: Option<String>) -> impl IntoView {
                                                             }
                                                         })
                                                         .collect::<Vec<_>>()}
-                                                    <button on:click={
+                                                    <button class="chip" on:click={
                                                         let session = session_r.clone();
                                                         let load_messages = load_messages.clone();
                                                         let mid = message.id.clone();
@@ -2341,9 +2451,24 @@ pub fn MailPane() -> impl IntoView {
     let (body_text, set_body_text) = signal(String::new());
     let (error, set_error) = signal(Option::<String>::None);
 
+    // Futures this pane spawns may complete after the pane has
+    // been swapped away; their completions must not touch this
+    // pane's state once it is gone (a read of disposed state
+    // traps the wasm runtime). The load entry points check this
+    // flag first — the same discipline as the listener rule in
+    // entry 230.
+    let alive = Arc::new(AtomicBool::new(true));
+    {
+        let alive = alive.clone();
+        on_cleanup(move || alive.store(false, Ordering::Relaxed));
+    }
     let load: Arc<dyn Fn() + Send + Sync> = {
         let session = session.clone();
+        let alive = alive.clone();
         Arc::new(move || {
+            if !alive.load(Ordering::Relaxed) {
+                return;
+            }
             let session = session.clone();
             spawn_local(async move {
                 let outcome: Result<(), api::ApiError> = async {
@@ -2435,7 +2560,7 @@ pub fn MailPane() -> impl IntoView {
                 connections
                     .get()
                     .is_empty()
-                    .then(|| view! { <p class="muted">No provider accounts connected.</p> })
+                    .then(|| view! { <p class="pane-empty">No provider accounts connected.</p> })
             }}
             <ul class="entries">
                 {move || {
@@ -2552,7 +2677,7 @@ pub fn MailPane() -> impl IntoView {
                         }
                     }
                 />
-                <button
+                <button class="primary"
                     on:click={
                         let connect = connect.clone();
                         move |_| connect()
@@ -2566,7 +2691,7 @@ pub fn MailPane() -> impl IntoView {
                 threads
                     .get()
                     .is_empty()
-                    .then(|| view! { <p class="muted">No mail threads yet.</p> })
+                    .then(|| view! { <p class="pane-empty">No mail threads yet.</p> })
             }}
             <ul class="entries">
                 {move || {
@@ -2833,9 +2958,24 @@ pub fn CalendarPane() -> impl IntoView {
     let now = js_sys::Date::now() as i64;
     let day_start = (now / 86_400_000) * 86_400_000;
 
+    // Futures this pane spawns may complete after the pane has
+    // been swapped away; their completions must not touch this
+    // pane's state once it is gone (a read of disposed state
+    // traps the wasm runtime). The load entry points check this
+    // flag first — the same discipline as the listener rule in
+    // entry 230.
+    let alive = Arc::new(AtomicBool::new(true));
+    {
+        let alive = alive.clone();
+        on_cleanup(move || alive.store(false, Ordering::Relaxed));
+    }
     let load: Arc<dyn Fn() + Send + Sync> = {
         let session = session.clone();
+        let alive = alive.clone();
         Arc::new(move || {
+            if !alive.load(Ordering::Relaxed) {
+                return;
+            }
             let session = session.clone();
             spawn_local(async move {
                 let outcome: Result<(), api::ApiError> = async {
@@ -2924,7 +3064,7 @@ pub fn CalendarPane() -> impl IntoView {
                 connections
                     .get()
                     .is_empty()
-                    .then(|| view! { <p class="muted">No calendars connected.</p> })
+                    .then(|| view! { <p class="pane-empty">No calendars connected.</p> })
             }}
             <ul class="entries">
                 {move || {
@@ -2962,7 +3102,7 @@ pub fn CalendarPane() -> impl IntoView {
                         }
                     }
                 />
-                <button
+                <button class="primary"
                     on:click={
                         let connect = connect.clone();
                         move |_| connect()
@@ -2976,7 +3116,7 @@ pub fn CalendarPane() -> impl IntoView {
                 events
                     .get()
                     .is_empty()
-                    .then(|| view! { <p class="muted">No events in range.</p> })
+                    .then(|| view! { <p class="pane-empty">No events in range.</p> })
             }}
             <ul class="entries">
                 {move || {
@@ -3270,9 +3410,24 @@ pub fn CrmPane(
         signal("New, Qualified, Won".to_string());
     let (pipeline_filter, set_pipeline_filter) = signal(Option::<String>::None);
 
+    // Futures this pane spawns may complete after the pane has
+    // been swapped away; their completions must not touch this
+    // pane's state once it is gone (a read of disposed state
+    // traps the wasm runtime). The load entry points check this
+    // flag first — the same discipline as the listener rule in
+    // entry 230.
+    let alive = Arc::new(AtomicBool::new(true));
+    {
+        let alive = alive.clone();
+        on_cleanup(move || alive.store(false, Ordering::Relaxed));
+    }
     let load: Arc<dyn Fn() + Send + Sync> = {
         let session = session.clone();
+        let alive = alive.clone();
         Arc::new(move || {
+            if !alive.load(Ordering::Relaxed) {
+                return;
+            }
             let session = session.clone();
             spawn_local(async move {
                 let outcome: Result<(), api::ApiError> = async {
@@ -4631,7 +4786,7 @@ pub fn ImportsPane() -> impl IntoView {
                 placeholder="mapping JSON"
             ></textarea>
             <div class="composer">
-                <button on:click=move |_| {
+                <button class="primary" on:click=move |_| {
                     let session = session_stage.clone();
                     let target = target_id.get_untracked();
                     let mapping_text = mapping_json.get_untracked();
@@ -4659,7 +4814,7 @@ pub fn ImportsPane() -> impl IntoView {
                 }>
                     {"Stage plan + preview"}
                 </button>
-                <button
+                <button class="primary"
                     disabled=move || plan_id.get().is_empty()
                     on:click=move |_| {
                         let session = session_exec.clone();
@@ -4811,9 +4966,24 @@ pub fn ExportPane() -> impl IntoView {
         signal(std::collections::HashMap::<String, bool>::new());
     let (error, set_error) = signal(Option::<String>::None);
 
+    // Futures this pane spawns may complete after the pane has
+    // been swapped away; their completions must not touch this
+    // pane's state once it is gone (a read of disposed state
+    // traps the wasm runtime). The load entry points check this
+    // flag first — the same discipline as the listener rule in
+    // entry 230.
+    let alive = Arc::new(AtomicBool::new(true));
+    {
+        let alive = alive.clone();
+        on_cleanup(move || alive.store(false, Ordering::Relaxed));
+    }
     let load: Arc<dyn Fn() + Send + Sync> = {
         let session = session.clone();
+        let alive = alive.clone();
         Arc::new(move || {
+            if !alive.load(Ordering::Relaxed) {
+                return;
+            }
             let session = session.clone();
             spawn_local(async move {
                 let outcome: Result<(), api::ApiError> = async {
@@ -4943,7 +5113,7 @@ pub fn ExportPane() -> impl IntoView {
             <p class="muted">
                 {"Administrator-only and point-in-time: the manifest states what the bundle holds, and a failed export is reported failed — never partial-as-complete."}
             </p>
-            <button on:click=move |_| {
+            <button class="primary" on:click=move |_| {
                 let session = session_run.clone();
                 act_run(Box::pin(async move {
                     api::create_export(&session).await?;
