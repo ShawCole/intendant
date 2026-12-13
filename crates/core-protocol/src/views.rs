@@ -83,7 +83,10 @@ pub struct OutcomeResponse {
     ts(export, export_to = "../../../apps/ui/src/api-types.ts")
 )]
 pub struct CodeResponse {
-    pub code: String,
+    /// The plaintext code, present only when the deployment's
+    /// sign-in delivery mode returns it to the caller (the
+    /// development mode). Delivered modes leave this empty.
+    pub code: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1835,6 +1838,26 @@ pub struct AssociationResponse {
 )]
 pub struct PipelineResponse {
     pub pipeline: intendant_core_domain::crm::CrmPipeline,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
+pub struct PipelineListView {
+    pub pipelines: Vec<intendant_core_domain::crm::CrmPipeline>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
+pub struct HealthView {
+    pub status: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

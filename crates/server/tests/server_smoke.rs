@@ -5,7 +5,7 @@
 
 use intendant_core_domain::Domain;
 use intendant_core_store::{BlobStore, MemStore, Store, WriteOp};
-use intendant_server::{serve_listener, App, PgStore};
+use intendant_server::{serve_listener, App, PgStore, SignInDelivery};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
@@ -95,6 +95,7 @@ fn http_end_to_end_sign_in_workspace_inbox_layout() {
         domain: Domain::with_defaults(MemStore::new()),
         dist: std::path::PathBuf::from("/nonexistent-dist"),
         provider: Default::default(),
+        signin_delivery: SignInDelivery::Dev,
     });
     std::thread::spawn(move || {
         let _ = serve_listener(app, listener);
@@ -146,13 +147,15 @@ fn http_end_to_end_sign_in_workspace_inbox_layout() {
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["document"]["panes"][0]["surface"], "inbox");
 
-    // Create an item; the inbox starts empty; search finds it.
+    // Create a task through its surface endpoint (the generic
+    // items route was removed in Phase A); the inbox starts
+    // empty; search finds it.
     let (status, body) = client.call(
         "POST",
-        "/api/items",
+        "/api/tasks",
         Some(&token),
         Some(&ws),
-        Some(serde_json::json!({ "item_type": "Task", "title": "Write the report" })),
+        Some(serde_json::json!({ "title": "Write the report" })),
     );
     assert_eq!(status, 200, "{body}");
     let (status, body) = client.call("GET", "/api/inbox", Some(&token), Some(&ws), None);
@@ -183,6 +186,7 @@ fn http_tasks_projects_end_to_end() {
         domain: Domain::with_defaults(MemStore::new()),
         dist: std::path::PathBuf::from("/nonexistent-dist"),
         provider: Default::default(),
+        signin_delivery: SignInDelivery::Dev,
     });
     std::thread::spawn(move || {
         let _ = serve_listener(app, listener);
@@ -293,6 +297,7 @@ fn http_documents_end_to_end() {
         domain: Domain::with_defaults(MemStore::new()),
         dist: std::path::PathBuf::from("/nonexistent-dist"),
         provider: Default::default(),
+        signin_delivery: SignInDelivery::Dev,
     });
     std::thread::spawn(move || {
         let _ = serve_listener(app, listener);
@@ -419,6 +424,7 @@ fn http_messaging_end_to_end() {
         domain: Domain::with_defaults(MemStore::new()),
         dist: std::path::PathBuf::from("/nonexistent-dist"),
         provider: Default::default(),
+        signin_delivery: SignInDelivery::Dev,
     });
     std::thread::spawn(move || {
         let _ = serve_listener(app, listener);
@@ -597,6 +603,7 @@ fn http_databases_end_to_end() {
         domain: Domain::with_defaults(MemStore::new()),
         dist: std::path::PathBuf::from("/nonexistent-dist"),
         provider: Default::default(),
+        signin_delivery: SignInDelivery::Dev,
     });
     std::thread::spawn(move || {
         let _ = serve_listener(app, listener);
@@ -777,6 +784,7 @@ fn http_m3_mail_end_to_end() {
         domain: Domain::with_defaults(MemStore::new()),
         dist: std::path::PathBuf::from("/nonexistent-dist"),
         provider: Default::default(),
+        signin_delivery: SignInDelivery::Dev,
     });
     std::thread::spawn(move || {
         let _ = serve_listener(app, listener);
@@ -892,6 +900,7 @@ fn http_m3_calendar_booking_end_to_end() {
         domain: Domain::with_defaults(MemStore::new()),
         dist: std::path::PathBuf::from("/nonexistent-dist"),
         provider: Default::default(),
+        signin_delivery: SignInDelivery::Dev,
     });
     std::thread::spawn(move || {
         let _ = serve_listener(app, listener);
@@ -987,6 +996,7 @@ fn http_m3_crm_end_to_end() {
         domain: Domain::with_defaults(MemStore::new()),
         dist: std::path::PathBuf::from("/nonexistent-dist"),
         provider: Default::default(),
+        signin_delivery: SignInDelivery::Dev,
     });
     std::thread::spawn(move || {
         let _ = serve_listener(app, listener);
@@ -1089,6 +1099,7 @@ fn http_m3_imports_end_to_end() {
         domain: Domain::with_defaults(MemStore::new()),
         dist: std::path::PathBuf::from("/nonexistent-dist"),
         provider: Default::default(),
+        signin_delivery: SignInDelivery::Dev,
     });
     std::thread::spawn(move || {
         let _ = serve_listener(app, listener);
@@ -1211,6 +1222,7 @@ fn http_m3_plans_and_export_end_to_end() {
         domain: Domain::with_defaults(MemStore::new()),
         dist: std::path::PathBuf::from("/nonexistent-dist"),
         provider: Default::default(),
+        signin_delivery: SignInDelivery::Dev,
     });
     std::thread::spawn(move || {
         let _ = serve_listener(app, listener);

@@ -335,6 +335,42 @@ pub fn as_linked_records(v: &Value) -> Vec<LinkedRecord> {
 /// Renders one field value in its type's rendered form
 /// (cards 18/22/26 share this single renderer). Empty values
 /// render nothing — the placeholder is the row's business
+/// Convert a committed editor value (the display shapes
+/// this module renders) into the wire's tagged cell shape
+/// for the set-cell endpoint. `ty` is this module's
+/// field-type name; a null value clears the cell.
+pub fn cell_wire_value(ty: &str, v: &Value) -> Value {
+    if v.is_null() {
+        return Value::Null;
+    }
+    fn tagged(t: &str, val: Value) -> Value {
+        serde_json::json!({ "type": t, "value": val })
+    }
+    match ty {
+        "Text" | "LongText" => tagged("Text", v.clone()),
+        "Number" => tagged("Number", v.clone()),
+        "Rating" => tagged("Rating", v.clone()),
+        "Checkbox" => tagged("Bool", v.clone()),
+        "Date" => tagged("Date", v.clone()),
+        "DateTime" => tagged("DateTime", v.clone()),
+        "Currency" => tagged("Currency", v.clone()),
+        "Url" => tagged("Url", v.clone()),
+        "Email" => tagged("Email", v.clone()),
+        "Phone" | "Phones" => tagged("Phone", v.clone()),
+        "Array" => tagged("TextArray", v.clone()),
+        "MultiSelect" => tagged("Choices", v.clone()),
+        "Links" => {
+            let domain = v
+                .get("domain")
+                .and_then(|d| d.as_str())
+                .unwrap_or("")
+                .to_string();
+            tagged("Url", Value::String(domain))
+        }
+        _ => tagged("Json", v.clone()),
+    }
+}
+
 /// (card 26), the blank cell is the table's.
 #[component]
 pub fn FieldValue(

@@ -23,6 +23,65 @@ use intendant_core_domain::{
 use intendant_core_protocol::views::*;
 use intendant_core_protocol::ProtocolError;
 
+/// How sign-in codes leave the server (deployment
+/// configuration, read from the environment by the binary).
+/// `Dev` returns the code in the API response — the
+/// development arrangement, safe only on a private network.
+/// `Log` writes the code to the server log. `Webhook` posts
+/// it as JSON to a configured URL (a deployment's mail
+/// bridge); in both delivered modes the response never
+/// carries the code.
+#[derive(Debug, Clone)]
+pub enum SignInDelivery {
+    Dev,
+    Log,
+    Webhook(String),
+}
+
+/// Minimal plain-HTTP POST of a JSON body, for the sign-in
+/// webhook delivery mode. http:// only: the standard library
+/// has no TLS, so the webhook is expected on a trusted local
+/// bridge that performs the actual mail delivery.
+fn deliver_code_webhook(url: &str, email: &str, code: &str) -> Result<(), String> {
+    use std::io::{Read, Write};
+    let rest = url
+        .strip_prefix("http://")
+        .ok_or("webhook URL must be http://")?;
+    let (hostport, path) = match rest.find('/') {
+        Some(i) => (&rest[..i], &rest[i..]),
+        None => (rest, "/"),
+    };
+    let body = serde_json::json!({ "email": email, "code": code }).to_string();
+    let mut stream = std::net::TcpStream::connect(hostport).map_err(|e| e.to_string())?;
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+        .ok();
+    stream
+        .set_write_timeout(Some(std::time::Duration::from_secs(10)))
+        .ok();
+    let request = format!(
+        "POST {path} HTTP/1.1\r\nhost: {hostport}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream
+        .write_all(request.as_bytes())
+        .map_err(|e| e.to_string())?;
+    let mut response = String::new();
+    stream
+        .read_to_string(&mut response)
+        .map_err(|e| e.to_string())?;
+    let status: u32 = response
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .ok_or("webhook response unreadable")?;
+    if (200..300).contains(&status) {
+        Ok(())
+    } else {
+        Err(format!("webhook answered {status}"))
+    }
+}
+
 fn field_type_from_json(text: &str) -> Option<FieldType> {
     Some(match text {
         "text" => FieldType::Text,
@@ -152,6 +211,8 @@ pub struct App<S: Store + BlobStore> {
     /// deployment with real provider adapters replaces it here
     /// (ledger entry 138).
     pub provider: std::sync::Arc<intendant_core_domain::syncprov::SimulatedProvider>,
+    /// The deployment's sign-in code delivery mode.
+    pub signin_delivery: SignInDelivery,
 }
 
 struct Request {
@@ -341,6 +402,24 @@ impl<S: Store + BlobStore> App<S> {
             .map_err(domain_error)
     }
 
+    /// Deliver a sign-in code per the deployment's mode.
+    /// Returns the code only when the mode returns it to the
+    /// caller (the development mode).
+    fn deliver_sign_in_code(&self, email: &str, code: String) -> Result<Option<String>, Response> {
+        match &self.signin_delivery {
+            SignInDelivery::Dev => Ok(Some(code)),
+            SignInDelivery::Log => {
+                eprintln!("intendant-server: sign-in code for {email}: {code}");
+                Ok(None)
+            }
+            SignInDelivery::Webhook(url) => {
+                deliver_code_webhook(url, email, &code)
+                    .map_err(|e| Response::error(502, "delivery_failed", &e))?;
+                Ok(None)
+            }
+        }
+    }
+
     fn route(&self, req: &Request) -> ApiResult {
         let path = req.path.as_str();
         let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
@@ -351,10 +430,23 @@ impl<S: Store + BlobStore> App<S> {
             return result;
         }
         match (req.method.as_str(), segments.as_slice()) {
-            // ---- auth (development sign-in surface: this
-            // deployment has no mail transport, so the code is
-            // returned to the caller; a production deployment
-            // delivers it by mail and never returns it) ----
+            // ---- deployment health: a store probe, no auth ----
+            ("GET", ["api", "health"]) => {
+                if self.domain.health_check() {
+                    ok(HealthView {
+                        status: "ok".to_string(),
+                    })
+                } else {
+                    Err(Response::error(
+                        503,
+                        "service_unavailable",
+                        "store unavailable",
+                    ))
+                }
+            }
+            // ---- auth (sign-in codes leave by the deployment's
+            // delivery mode; only the development mode returns
+            // the code to the caller) ----
             ("POST", ["api", "auth", "code"]) => {
                 let body = req
                     .json()
@@ -364,7 +456,8 @@ impl<S: Store + BlobStore> App<S> {
                     .domain
                     .request_sign_in_code(email)
                     .map_err(domain_error)?;
-                ok(CodeResponse { code })
+                let delivered = self.deliver_sign_in_code(email, code)?;
+                ok(CodeResponse { code: delivered })
             }
             ("POST", ["api", "auth", "redeem"]) => {
                 let body = req
@@ -565,21 +658,6 @@ impl<S: Store + BlobStore> App<S> {
                     .command_menu(&ctx, req.query_param("filter").unwrap_or(""))
                     .map_err(domain_error)?;
                 ok(CommandMenuView::from(&menu))
-            }
-            ("POST", ["api", "items"]) => {
-                let ctx = self.ctx(req)?;
-                let body = req
-                    .json()
-                    .map_err(|(s, m)| Response::error(s, "validation", &m))?;
-                let item = self
-                    .domain
-                    .create_item(
-                        &ctx,
-                        body["item_type"].as_str().unwrap_or(""),
-                        body["title"].as_str().unwrap_or(""),
-                    )
-                    .map_err(domain_error)?;
-                ok(ItemRefView::from(&item))
             }
             // ---- tasks & projects (S12) ----
             ("POST", ["api", "tasks"]) => {
@@ -2146,6 +2224,11 @@ impl<S: Store + BlobStore> App<S> {
                     .crm_dissociate(&ctx, id_at(3)?)
                     .map_err(domain_error)?;
                 ok(AssociationResponse { association: row })
+            }
+            ("GET", ["api", "crm", "pipelines"]) => {
+                let ctx = self.ctx(req)?;
+                let pipelines = self.domain.list_pipelines(&ctx).map_err(domain_error)?;
+                ok(PipelineListView { pipelines })
             }
             ("POST", ["api", "crm", "pipelines"]) => {
                 let ctx = self.ctx(req)?;

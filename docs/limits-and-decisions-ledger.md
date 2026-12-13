@@ -2458,3 +2458,69 @@ code lands, not retrospectively.
      errors. Bundle at this landing: wasm 702,601 B gz + JS
      glue 8,601 B gz ≈ 711 KB gz total (reported, not
      gated, per entry 235).
+
+240. Phase A — foundations (2026-12-13, commissioned by the
+     product owner from the path-to-done list written the same
+     day; the audit waves are re-sequenced from here, the
+     witness layer next). (a) Store resilience: the PostgreSQL
+     store held one connection for the process's life, so the
+     2026-12-12 database restart left the application serving
+     pages with a dead data layer until the service was
+     restarted by hand. Every store operation now runs through
+     a single retry path: a closed connection is replaced and
+     the operation retried once before the store reports
+     unavailable (safe: a dead connection means the interrupted
+     work was rolled back, and the boundary's writes are
+     idempotent record writes); a poisoned lock is recovered
+     instead of panicking. A health endpoint (GET /api/health,
+     no auth) answers from a real store probe read. Proven
+     live: the database was restarted under the running
+     application and it answered health and a sign-in request
+     immediately after, with no application restart. A
+     fifteen-minute health watch now checks the live service
+     and reports only on failure. (b) Record writing: the
+     set-cell endpoint (POST /api/databases/rows/{id}/cells)
+     has existed since the databases package; an earlier audit
+     claim that no row-update endpoint existed was wrong (the
+     probing used REST verbs against the rows route) and is
+     corrected here. What was missing was the interface calling
+     it: the CRM record panel's general fields are now editable
+     and commit through the endpoint, with editor values
+     converted from the display shapes to the wire's tagged
+     cell shapes (the domain field writes as a Url cell).
+     Observed domain behaviour, recorded not changed: setting
+     the system position field returns success with the value
+     unchanged. (c) Pipelines: the domain gained a workspace
+     pipeline list and the transport a GET /api/crm/pipelines
+     route; the CRM pane and the sidebar now read pipelines
+     from the server, and the device-local list the shell used
+     to keep is deleted. (d) The generic creation route
+     (POST /api/items) is removed from the transport — its
+     creations never surfaced in the owning surfaces' lists
+     (entry 237); creations go through each surface's own
+     endpoint, and the domain's substrate creation remains for
+     the protocol layer. (e) Sign-in delivery is deployment
+     configuration (SIGNIN_DELIVERY: dev, log, webhook; the
+     webhook mode posts the code as JSON to SIGNIN_WEBHOOK_URL
+     with a minimal plain-HTTP client — no TLS in the standard
+     library, so the webhook is a trusted local bridge). The
+     code response's code field is now optional and is present
+     only in the development mode; the log mode was verified on
+     a scratch instance (response carried no code; the code
+     appeared in the server log only). Switching the live
+     deployment off the development mode remains the owner's
+     release call. (f) The sign-in code request limit rises
+     from 10 to 30 per hour and the refusal now states the
+     limit; with five attempts per code and a three-minute
+     validity the brute-force surface is unchanged in kind.
+     (g) Development data: the verification passes had created
+     22 test accounts and 90 workspaces in the live database;
+     all were removed in one swept transaction (a full backup
+     table, records_backup_20261213, was taken first). What
+     remains is the owner's three accounts and workspaces plus
+     one unattributed demo account and its workspace, kept and
+     flagged. Going forward, verification uses one seeded test
+     account and cleans up after itself. Shipped bundle
+     measured at this landing: wasm 699,084 B gzipped + JS
+     glue 8,601 B gzipped, about 708 KB gzipped total
+     (reported, not gated, per entry 235).

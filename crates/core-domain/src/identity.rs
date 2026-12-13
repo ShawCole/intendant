@@ -245,9 +245,10 @@ impl<S: Store> Domain<S> {
         let _guard = self.write_guard();
         let email = validate_email(email_raw)?;
         if !self.rate_check(&format!("code:{email}"), self.config.code_requests_per_hour)? {
-            return Err(DomainError::RateLimited(
-                "too many sign-in code requests".into(),
-            ));
+            return Err(DomainError::RateLimited(format!(
+                "too many sign-in code requests (limit {} per hour)",
+                self.config.code_requests_per_hour
+            )));
         }
         let mut buf = [0u8; 4];
         self.entropy.fill(&mut buf);

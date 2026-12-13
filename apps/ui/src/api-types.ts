@@ -94,7 +94,13 @@ export type ChecklistOutcomeView = { created: Array<TaskView>, skipped: Array<Sk
  */
 export type ClassificationSensitivity = "off" | "conservative" | "aggressive";
 
-export type CodeResponse = { code: string, };
+export type CodeResponse = { 
+/**
+ * The plaintext code, present only when the deployment's
+ * sign-in delivery mode returns it to the caller (the
+ * development mode). Delivered modes leave this empty.
+ */
+code: string | null, };
 
 export type CommandEntryView = { id: string, label: string, enabled: boolean, };
 
@@ -284,6 +290,8 @@ export type FilesResponse = { files: Array<FileRecord>, };
 
 export type ForkedFromView = { document_id: string, version: number, };
 
+export type HealthView = { status: string, };
+
 export type ImportBatch = { item_id: string, workspace_id: string, plan_id: string, importer_id: string, 
 /**
  * in_progress | completed | partially_undone | undone
@@ -411,6 +419,8 @@ export type OffersResponse = { offers: Array<EnrichmentOffer>, };
 export type OpportunityResponse = { opportunity: DbRecord, };
 
 export type OutcomeResponse = { outcome: string, };
+
+export type PipelineListView = { pipelines: Array<CrmPipeline>, };
 
 export type PipelineResponse = { pipeline: CrmPipeline, };
 

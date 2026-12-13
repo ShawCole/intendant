@@ -5,5 +5,5 @@
 pub mod http;
 pub mod pgstore;
 
-pub use http::{serve_listener, App};
+pub use http::{serve_listener, App, SignInDelivery};
 pub use pgstore::PgStore;

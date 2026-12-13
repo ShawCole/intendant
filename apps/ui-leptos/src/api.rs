@@ -285,19 +285,6 @@ pub async fn commands(session: &Session, filter: &str) -> Result<CommandMenuView
     .await
 }
 
-pub async fn create_item(
-    session: &Session,
-    item_type: &str,
-    title: &str,
-) -> Result<ItemRefView, ApiError> {
-    call(
-        Some(session),
-        "POST",
-        "/api/items",
-        Some(json!({ "item_type": item_type, "title": title })),
-    )
-    .await
-}
 
 // ----------------------------------------------------------------
 // Layout — the document is opaque to the server; its shape is
@@ -702,6 +689,23 @@ pub async fn add_database_row(
     .await
 }
 
+/// Set one cell on a database row (the record write path):
+/// `value` is the wire's tagged cell shape, or null to clear.
+pub async fn set_cell(
+    session: &Session,
+    row_id: &str,
+    field_id: &str,
+    value: &Value,
+) -> Result<RowView, ApiError> {
+    call(
+        Some(session),
+        "POST",
+        &format!("/api/databases/rows/{row_id}/cells"),
+        Some(json!({ "field_id": field_id, "value": value })),
+    )
+    .await
+}
+
 pub async fn files(session: &Session) -> Result<FilesResponse, ApiError> {
     call(Some(session), "GET", "/api/files", None).await
 }
@@ -1037,6 +1041,12 @@ pub async fn crm_create_pipeline(
         Some(json!({ "name": name, "stages": stages })),
     )
     .await
+}
+
+pub async fn crm_list_pipelines(
+    session: &Session,
+) -> Result<PipelineListView, ApiError> {
+    call(Some(session), "GET", "/api/crm/pipelines", None).await
 }
 
 pub async fn crm_board(session: &Session, pipeline_id: &str) -> Result<BoardResponse, ApiError> {

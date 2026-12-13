@@ -22,39 +22,16 @@ fn session() -> Session {
     use_context::<Session>().expect("session context")
 }
 
-/// A pipeline reference as the shell keeps it on this device
-/// (the React shell's PipelineRef): pipelines are created
-/// through the API, but the shell's own list of them — for the
-/// CRM sidebar and pane — is a device-local record.
+/// A pipeline reference for the CRM sidebar and pane,
+/// mapped from the server's pipeline record (the list now
+/// comes from GET /api/crm/pipelines; the device-local list
+/// this replaces is gone).
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct PipelineRef {
     pub id: String,
     pub name: String,
     #[serde(default)]
     pub stages: Vec<String>,
-}
-
-const PIPELINES_KEY: &str = "intendant.pipelines";
-
-pub fn load_pipelines() -> Vec<PipelineRef> {
-    let Some(store) = web_sys::window()
-        .and_then(|w| w.local_storage().ok().flatten())
-    else {
-        return Vec::new();
-    };
-    let raw = store.get_item(PIPELINES_KEY).ok().flatten();
-    match raw {
-        Some(text) => serde_json::from_str(&text).unwrap_or_default(),
-        None => Vec::new(),
-    }
-}
-
-pub fn save_pipelines(list: &[PipelineRef]) {
-    if let Some(store) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) {
-        if let Ok(text) = serde_json::to_string(list) {
-            let _ = store.set_item(PIPELINES_KEY, &text);
-        }
-    }
 }
 
 fn err_text(e: &api::ApiError, fallback: &str) -> String {
@@ -3404,7 +3381,7 @@ pub fn CrmPane(
         hidden_field_ids: Vec::new(),
     });
     let (board_mode, set_board_mode) = signal(false);
-    let (pipelines, set_pipelines) = signal(load_pipelines());
+    let (pipelines, set_pipelines) = signal(Vec::<PipelineRef>::new());
     let (pipeline_name, set_pipeline_name) = signal(String::new());
     let (pipeline_stages, set_pipeline_stages) =
         signal("New, Qualified, Won".to_string());
@@ -3454,6 +3431,19 @@ pub fn CrmPane(
                         opportunities: ov,
                     }));
                     set_offers.set(q.offers);
+                    if let Ok(pl) = api::crm_list_pipelines(&session).await {
+                        set_pipelines.set(
+                            pl.pipelines
+                                .iter()
+                                .map(|p| PipelineRef {
+                                    id: p.id.to_hex(),
+                                    name: p.name.clone(),
+                                    stages:
+                                        p.stages.iter().map(|s| s.label.clone()).collect(),
+                                })
+                                .collect(),
+                        );
+                    }
                     set_gated.set(false);
                     set_error.set(None);
                     Ok(())
@@ -3581,8 +3571,7 @@ pub fn CrmPane(
                                 stages,
                             }])
                             .collect();
-                        set_pipelines.set(next.clone());
-                        save_pipelines(&next);
+                        set_pipelines.set(next);
                         set_pipeline_name.set(String::new());
                     }
                     Err(e) => set_error.set(Some(e.message)),
@@ -4185,6 +4174,9 @@ pub fn CrmPane(
                 let record_for_stage = record.clone();
                 let act_stage = act_panel.clone();
                 let session_stage = session_panel.clone();
+                let record_for_general = record.clone();
+                let act_general = act_panel.clone();
+                let session_general = session_panel.clone();
                 let visible_for_nav = visible_companies.clone();
                 let visible_for_prev = visible_companies.clone();
                 let header_name = js_string(&record.get(&company_title_id));
@@ -4263,11 +4255,52 @@ pub fn CrmPane(
                             {general_fields
                                 .iter()
                                 .map(|f| {
-                                    view! {
-                                        <crate::crm2::FieldRow
-                                            field=f.clone()
-                                            value=record.get(&f.id)
-                                        />
+                                    let editable = !matches!(
+                                        f.ty,
+                                        "Relation" | "Actor" | "Formula" | "Files" | "Json"
+                                            | "Select"
+                                    );
+                                    if editable {
+                                        let act_cell = act_general.clone();
+                                        let session_cell = session_general.clone();
+                                        let rec_id = record_for_general.id.clone();
+                                        let field_id = f.id.clone();
+                                        let field_ty = f.ty;
+                                        let cell_commit = Callback::new(
+                                            move |v: serde_json::Value| {
+                                                let session = session_cell.clone();
+                                                let rec_id = rec_id.clone();
+                                                let field_id = field_id.clone();
+                                                let wire = crate::crm::cell_wire_value(
+                                                    field_ty,
+                                                    &v,
+                                                );
+                                                act_cell(Box::pin(async move {
+                                                    api::set_cell(
+                                                        &session, &rec_id, &field_id, &wire,
+                                                    )
+                                                    .await?;
+                                                    Ok(())
+                                                }));
+                                            },
+                                        );
+                                        view! {
+                                            <crate::crm2::FieldRow
+                                                field=f.clone()
+                                                value=record_for_general.get(&f.id)
+                                                editable=true
+                                                on_commit=cell_commit
+                                            />
+                                        }
+                                            .into_any()
+                                    } else {
+                                        view! {
+                                            <crate::crm2::FieldRow
+                                                field=f.clone()
+                                                value=record_for_general.get(&f.id)
+                                            />
+                                        }
+                                            .into_any()
                                     }
                                 })
                                 .collect::<Vec<_>>()}

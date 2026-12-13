@@ -903,6 +903,18 @@ impl<S: Store> Domain<S> {
         )
     }
 
+    /// Every pipeline in the actor's workspace, oldest first.
+    pub fn list_pipelines(&self, ctx: &ActorContext) -> DomainResult<Vec<CrmPipeline>> {
+        let _ = self.crm_setup(ctx.workspace_id)?;
+        let mut pipelines: Vec<CrmPipeline> = self
+            .scan::<CrmPipeline>(coll::CRM_PIPELINES, "pipeline:")?
+            .into_iter()
+            .filter(|pipeline| pipeline.workspace_id == ctx.workspace_id)
+            .collect();
+        pipelines.sort_by_key(|pipeline| pipeline.created_at);
+        Ok(pipelines)
+    }
+
     fn save_pipeline(&self, pipeline: &CrmPipeline) -> DomainResult<()> {
         self.save(
             coll::CRM_PIPELINES,

@@ -257,10 +257,10 @@ fn SignIn(existing: Option<Session>, on_signed_in: Callback<Session>) -> impl In
                 return;
             }
             match result {
-                // Development surface: the server returns the
-                // code because this deployment has no mail
-                // transport.
-                Ok(result) => set_dev_code.set(Some(result.code)),
+                // The development delivery mode returns the
+                // code in the response; delivered modes leave
+                // it empty and the code entry below is used.
+                Ok(result) => set_dev_code.set(result.code),
                 Err(e) => set_error.set(Some(e.message)),
             }
         });
@@ -1811,7 +1811,19 @@ async fn surface_pane_groups(session: &Session, surface: &str) -> Vec<SidebarGro
             ) else {
                 return Vec::new();
             };
-            let pipelines = crate::panes::load_pipelines();
+            let pipelines: Vec<crate::panes::PipelineRef> =
+                match api::crm_list_pipelines(session).await {
+                    Ok(list) => list
+                        .pipelines
+                        .iter()
+                        .map(|p| crate::panes::PipelineRef {
+                            id: p.id.to_hex(),
+                            name: p.name.clone(),
+                            stages: p.stages.iter().map(|s| s.label.clone()).collect(),
+                        })
+                        .collect(),
+                    Err(_) => Vec::new(),
+                };
             vec![
                 SidebarGroup::titled(
                     "Records",

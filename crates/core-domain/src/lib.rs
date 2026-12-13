@@ -122,7 +122,7 @@ impl Default for Config {
         Config {
             code_validity_millis: 3 * MIN,
             code_max_attempts: 5,
-            code_requests_per_hour: 10,
+            code_requests_per_hour: 30,
             access_token_life_millis: HOUR,
             refresh_token_life_millis: 30 * DAY,
             session_absolute_millis: 30 * DAY,
@@ -189,6 +189,12 @@ impl<S: Store> Domain<S> {
 
     pub fn now(&self) -> i64 {
         self.clock.now_millis()
+    }
+
+    /// Liveness of the backing store, for the deployment's
+    /// health endpoint: a probe read that touches nothing.
+    pub fn health_check(&self) -> bool {
+        self.store.get("health", "probe").is_ok()
     }
 
     pub fn new_id(&self) -> Id {

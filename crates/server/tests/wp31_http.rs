@@ -4,7 +4,7 @@
 
 use intendant_core_domain::Domain;
 use intendant_core_store::MemStore;
-use intendant_server::{serve_listener, App};
+use intendant_server::{serve_listener, App, SignInDelivery};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
@@ -80,6 +80,7 @@ fn resolve_and_restore_over_http() {
         domain: Domain::with_defaults(MemStore::new()),
         dist: std::path::PathBuf::from("/nonexistent-dist"),
         provider: Default::default(),
+        signin_delivery: SignInDelivery::Dev,
     });
     std::thread::spawn(move || {
         let _ = serve_listener(app, listener);
@@ -96,12 +97,15 @@ fn resolve_and_restore_over_http() {
     assert_eq!(status, 200, "workspace: {body}");
     let ws = body["id"].as_str().unwrap().to_string();
 
+    // A task through its surface endpoint (the generic items
+    // route was removed in Phase A); a task is an item, so the
+    // link-resolution assertions below are unchanged.
     let (status, body) = client.call(
         "POST",
-        "/api/items",
+        "/api/tasks",
         Some(&token),
         Some(&ws),
-        Some(serde_json::json!({ "item_type": "Task", "title": "Linked" })),
+        Some(serde_json::json!({ "title": "Linked" })),
     );
     assert_eq!(status, 200, "create item: {body}");
     let item_id = body["id"].as_str().unwrap().to_string();
