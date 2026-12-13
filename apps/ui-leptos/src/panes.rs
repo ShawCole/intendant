@@ -3367,7 +3367,7 @@ pub fn CrmPane(
                 gated.get().then(|| {
                     let setup = setup.clone();
                     view! {
-                        <>
+                        <div class="cmp-empty-action">
                             <crate::components::EmptyStateFull
                                 headline="Set up the CRM to start".to_string()
                                 copy="Companies, people and pipelines live in the CRM objects. Set them up to start tracking your relationships."
@@ -3378,7 +3378,7 @@ pub fn CrmPane(
                             )>
                                 Set up CRM
                             </crate::components::PrimaryButton>
-                        </>
+                        </div>
                     }
                 })
             }}

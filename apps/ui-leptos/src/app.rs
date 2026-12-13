@@ -1135,20 +1135,36 @@ fn Shell(
                             on_create=Callback::new(move |_| set_create_open.set(true))
                         />
                         <div class="cmp-shell-foot">
-                            <label class="theme-picker">
-                                Theme
-                                <select
-                                    prop:value=move || pref.get()
-                                    on:change=move |ev| {
-                                        choose_theme.run(event_target_value(&ev))
-                                    }
-                                >
-                                    <option value="device">Follow device</option>
-                                    <option value="light">Light</option>
-                                    <option value="dark">Dark</option>
-                                </select>
-                            </label>
-                            <span class="theme-now">"now: " {move || theme.get()}</span>
+                            <div class="cmp-theme-switch" role="group" aria-label="Theme">
+                                {move || {
+                                    ["device", "light", "dark"]
+                                        .into_iter()
+                                        .map(|opt| {
+                                            let choose = choose_theme.clone();
+                                            let label = match opt {
+                                                "device" => "Device",
+                                                "light" => "Light",
+                                                _ => "Dark",
+                                            };
+                                            view! {
+                                                <button
+                                                    type="button"
+                                                    class=if pref.get() == opt {
+                                                        "cmp-theme-on"
+                                                    } else {
+                                                        ""
+                                                    }
+                                                    on:click=move |_| {
+                                                        choose.run(opt.to_string())
+                                                    }
+                                                >
+                                                    {label}
+                                                </button>
+                                            }
+                                        })
+                                        .collect::<Vec<_>>()
+                                }}
+                            </div>
                             <button
                                 type="button"
                                 class="cmp-side-row"
