@@ -2394,3 +2394,10 @@ code lands, not retrospectively.
      them. Shipped bundle at this landing: wasm 701,036 B gzipped +
      JS glue 8,601 B gzipped, about 710 KB total (reported, not
      gated, per entry 235).
+
+238. Wave 0 correction, same evening: the overlay layer sits at
+     z-index 90, above the rail column (70) and the slide-over
+     (80) and below the create modal (100). At phone width the
+     command menu card spans the rail strip, and the rail was
+     painting over its left edge; verified by hit-testing and by
+     capture after the change.

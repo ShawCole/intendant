@@ -2804,7 +2804,10 @@
 .overlay {
   position: fixed;
   inset: 0;
-  z-index: 60;
+  /* Above the rail column (70) and the slide-over (80): at
+     phone width the card spans the rail's strip, and the rail
+     must not paint over it. Below the create modal (100). */
+  z-index: 90;
   background: var(--color-scrim);
   display: flex;
   align-items: flex-start;
