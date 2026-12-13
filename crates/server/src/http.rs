@@ -401,6 +401,23 @@ impl<S: Store + BlobStore> App<S> {
                     name: ws.name,
                 })
             }
+            ("GET", ["api", "workspaces"]) => {
+                let token = req
+                    .header("authorization")
+                    .and_then(|h| h.strip_prefix("Bearer "))
+                    .ok_or_else(|| Response::error(401, "unauthorised", "missing access token"))?;
+                let workspaces = self
+                    .domain
+                    .list_my_workspaces(token)
+                    .map_err(domain_error)?
+                    .into_iter()
+                    .map(|ws| WorkspaceCreatedView {
+                        id: ws.id.to_hex(),
+                        name: ws.name,
+                    })
+                    .collect();
+                ok(WorkspaceListView { workspaces })
+            }
             ("GET", ["api", "session"]) => {
                 let ctx = self.ctx(req)?;
                 ok(SessionView {

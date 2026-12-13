@@ -2364,3 +2364,33 @@ code lands, not retrospectively.
      the gap is recorded here so it is not discovered there.
 235. Leptos port Phase 4: cutover, shipped at the measured bundle size under a re-baselined budget. (a) The product owner decided on 2026-12-12 to ship the cutover at the measured size and re-baseline the budget in this ledger. The swap specification's ceiling of 180 KB gzipped had been set at one and a half times the previous UI's bundle, before a full build of this application existed to measure. The shipped build measures wasm 1,959,863 bytes raw / 730,643 gzipped plus JS glue 8,347 gzipped, about 739 KB gzipped in total (an earlier scratch app-only build measured about 704 KB; the in-tree shipped build is the authoritative figure). The composition analysis stands: 92 percent code, no name section, the internationalisation data tables in the dependency tree already dead-code-eliminated before shipping, and the framework's server-function chain a hard dependency of the framework crate in this version — rebuilding without the framework's default features produced a byte-identical bundle, so no tuning path to the old ceiling exists. Bundle size is from here a figure reported at each stage landing, not a gate. (b) The flip: the crate's entry point mounts the application unconditionally in the shipped build. The grading harness remains in the tree behind a harness cargo feature — a harness build serves it by default, with the application at ?app, exactly as the port was exercised through Phase 3 — and is not compiled into the shipped bundle; both feature states were compile-checked, and the shipped wasm was verified to contain no harness code. An index-harness.html entry carrying the feature selection keeps the harness build reproducible from the tree. (c) Cutover verification and landing: all four application suites plus a root-path variant pass against the shipped bundle with zero page errors, and both harness suites pass against the harness build; the leptos-port branch is merged to main and the live service redeployed on the Leptos bundle, the previous bundle preserved alongside it for rollback.
 236. UI modernization pass (product owner's direction, 2026-12-12: the shipped build should look like a modern application). A design pass over the token layer and component styles; no behaviour change. (a) Tokens rebuilt on the design canon: surface ladders with real steps (light: rail and sidebar greys under a white content ground; dark: the frame darker than a graphite content ground, overlays one step above), borders demoted to hairlines at 8 percent opacity with a stronger edge reserved for fields, selection states carrying an accent wash, layered soft shadows, radii one step rounder. Token names are unchanged, so components pick the new values up untouched; new tokens are accent-hover, accent-wash, and focus-wash. (b) Components: primary buttons gain depth (layered shadow, inset highlight, deeper hover state) and secondaries become raised white buttons; board columns are borderless wells and their cards float on shadow alone; tables lose their vertical dividers (horizontal only, per the canon) and their headers go quiet uppercase; inputs and selects keep their edge and take a soft focus ring; menus take the larger radius; empty-state art sits in a soft disc. (c) Markup fixes for pieces that had no styling at all: the theme picker is now a segmented control (the native select and the "now:" debug readout are gone), the sign-in page is a centred card on the frame tone, the labelled selects in the legacy panes take the field treatment, and the CRM empty state's action composes inside the block instead of floating beneath it. (d) Verification: the live-application suite and both harness suites pass with zero page errors, and the showcase captures were re-taken against the new values. Shipped bundle after the pass: wasm 730869 bytes gzipped plus JS glue 8347 gzipped, about 721 KB gzipped in total.
+
+237. Wave 0 of the page-by-page audit plan (the audit and its waves
+     live in the product owner's planning files): stop-the-bleeding
+     fixes to the shipped Leptos UI. (a) The command menu and the
+     keymap overlay gain their first styling: a shared overlay
+     treatment in components.css (scrim, raised card, grouped rows,
+     key chips, a real close button), the command menu's search
+     input takes focus on open, and arrow keys move focus among its
+     rows. Before this both overlays rendered as unstyled document
+     HTML at every width. (b) The responsive shell: below 900 px the
+     sidebar column yields its room to the pane, and rail tooltips
+     are suppressed on hover-less devices; these are the UI's first
+     media queries. (c) The sign-in workspace picker: a new
+     GET /api/workspaces route over the domain layer's existing
+     list_my_workspaces, a WorkspaceListView in core-protocol (the
+     generated TypeScript types were regenerated and the drift gate
+     passes), and the sign-in flow now lists the account's
+     workspaces after redeem, with workspace creation kept below
+     them; before this a returning account was funnelled into
+     creating a new workspace. (d) Create actions now create: the
+     create menu and the command menu create documents and tasks
+     through the surfaces' own create endpoints and open the owning
+     surface at the new record (documents), where before the create
+     menu only navigated and created nothing. A divergence found on
+     the way is recorded plainly: the generic POST /api/items
+     creation does not surface in the Documents or Tasks lists;
+     surfaces own their create endpoints, and the menus now use
+     them. Shipped bundle at this landing: wasm 701,036 B gzipped +
+     JS glue 8,601 B gzipped, about 710 KB total (reported, not
+     gated, per entry 235).

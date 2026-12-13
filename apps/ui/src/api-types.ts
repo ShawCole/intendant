@@ -643,4 +643,10 @@ export type ViewGroupView = { group: string | null, row_ids: Array<string>, };
 
 export type WorkspaceCreatedView = { id: string, name: string, };
 
+/**
+ * The signed-in person's workspaces, for the sign-in picker.
+ * Reuses the created view's shape: an id and a display name.
+ */
+export type WorkspaceListView = { workspaces: Array<WorkspaceCreatedView>, };
+
 export type WorkspaceUsage = { storage_used_bytes: number, storage_limit_bytes: number, mail_accounts_used: number, member_count: number, per_member_files: Array<MemberUsage>, };

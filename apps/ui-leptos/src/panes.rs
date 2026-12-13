@@ -576,11 +576,79 @@ pub fn CommandMenu(close: Callback<()>, open: Callback<PaneState>) -> impl IntoV
         });
     });
 
+    let menu_ref = NodeRef::<leptos::html::Div>::new();
+    let input_ref = NodeRef::<leptos::html::Input>::new();
+    // Focus the search input on open (the CreateMenuModal
+    // pattern): without it, keystrokes land on the rail button
+    // that opened the menu and the arrow keys never arrive.
+    Effect::new(move |_| {
+        let cb = Closure::once(move || {
+            if let Some(input) = input_ref.get() {
+                let _ = input.focus();
+            }
+        });
+        if let Some(w) = web_sys::window() {
+            let _ = w.set_timeout_with_callback_and_timeout_and_arguments_0(
+                cb.as_ref().unchecked_ref(),
+                30,
+            );
+        }
+        cb.forget();
+    });
+    // Arrow keys move focus among the menu's enabled buttons;
+    // Enter then activates the focused row natively. From the
+    // search input, ArrowDown steps into the list.
+    let on_menu_key = move |ev: leptos::ev::KeyboardEvent| {
+        let key = ev.key();
+        if key != "ArrowDown" && key != "ArrowUp" {
+            return;
+        }
+        let Some(div) = menu_ref.get() else { return };
+        let Ok(list) = div.query_selector_all("button:not([disabled])") else {
+            return;
+        };
+        let count = list.length() as i32;
+        if count == 0 {
+            return;
+        }
+        let document = web_sys::window()
+            .and_then(|w| w.document())
+            .expect("document");
+        let active = document.active_element();
+        let mut index: i32 = -1;
+        for i in 0..count {
+            if let Some(el) = list.item(i as u32) {
+                if let Some(a) = &active {
+                    if el.is_same_node(Some(a.as_ref())) {
+                        index = i;
+                        break;
+                    }
+                }
+            }
+        }
+        let next = if key == "ArrowDown" {
+            (index + 1).min(count - 1)
+        } else {
+            (index - 1).max(0)
+        };
+        if let Some(el) = list.item(next as u32) {
+            if let Ok(html_el) = el.dyn_into::<web_sys::HtmlElement>() {
+                ev.prevent_default();
+                let _ = html_el.focus();
+            }
+        }
+    };
+
     view! {
         <div class="overlay" on:click=move |_| close.run(())>
-            <div class="menu" on:click=|ev: leptos::ev::MouseEvent| ev.stop_propagation()>
+            <div
+                class="menu"
+                node_ref=menu_ref
+                on:click=|ev: leptos::ev::MouseEvent| ev.stop_propagation()
+                on:keydown=on_menu_key
+            >
                 <input
-                    autofocus
+                    node_ref=input_ref
                     prop:value=move || filter.get()
                     on:input=move |ev| set_filter.set(event_target_value(&ev))
                     placeholder="Type a command or search…"
@@ -599,27 +667,35 @@ pub fn CommandMenu(close: Callback<()>, open: Callback<PaneState>) -> impl IntoV
                                             disabled=!c.enabled
                                             on:click=move |_| {
                                                 if id.starts_with("create-") {
-                                                    let ty = if id == "create-task" {
-                                                        "Task"
-                                                    } else {
-                                                        "Document"
-                                                    };
                                                     let s = session_c.clone();
-                                                    let title = format!(
-                                                        "Untitled {}",
-                                                        ty.to_lowercase()
-                                                    );
-                                                    spawn_local(async move {
-                                                        if let Ok(item) = api::create_item(
+                                                    if id == "create-task" {
+                                                        spawn_local(async move {
+                                                            let _ = api::create_task(
                                                                 &s,
-                                                                ty,
-                                                                &title,
+                                                                "Untitled task",
                                                             )
-                                                            .await
-                                                        {
-                                                            open.run(PaneState::item(&item.id));
-                                                        }
-                                                    });
+                                                            .await;
+                                                            open.run(PaneState::surface(
+                                                                "tasks",
+                                                            ));
+                                                        });
+                                                    } else {
+                                                        spawn_local(async move {
+                                                            if let Ok(doc) =
+                                                                api::create_document(
+                                                                    &s,
+                                                                    "Untitled document",
+                                                                    "",
+                                                                )
+                                                                .await
+                                                            {
+                                                                open.run(PaneState::with_arg(
+                                                                    "documents",
+                                                                    &doc.id,
+                                                                ));
+                                                            }
+                                                        });
+                                                    }
                                                 } else {
                                                     close.run(());
                                                 }
@@ -636,10 +712,20 @@ pub fn CommandMenu(close: Callback<()>, open: Callback<PaneState>) -> impl IntoV
                             .into_iter()
                             .map(|r| {
                                 let id = r.item_id.clone();
+                                let kind = r.item_type.clone();
                                 view! {
                                     <li>
                                         <button on:click=move |_| {
-                                            open.run(PaneState::item(&id))
+                                            if kind == "Document" {
+                                                open.run(PaneState::with_arg(
+                                                    "documents",
+                                                    &id,
+                                                ));
+                                            } else if kind == "Task" {
+                                                open.run(PaneState::surface("tasks"));
+                                            } else {
+                                                open.run(PaneState::item(&id));
+                                            }
                                         }>
                                             {r.title.clone()}
                                             {" "}
@@ -747,7 +833,7 @@ pub fn KeymapOverlay(close: Callback<()>) -> impl IntoView {
                         .collect::<Vec<_>>()}
                 </ul>
                 <p class="muted">The keymap is fixed; there is no remapping.</p>
-                <button on:click=move |_| close.run(())>Close</button>
+                <button class="keymap-close" on:click=move |_| close.run(())>Close</button>
             </div>
         </div>
     }

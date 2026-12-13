@@ -182,6 +182,10 @@ pub async fn redeem_code(email: &str, code: &str) -> Result<RedeemResponse, ApiE
     .await
 }
 
+pub async fn list_workspaces(session: &Session) -> Result<WorkspaceListView, ApiError> {
+    call(Some(session), "GET", "/api/workspaces", None).await
+}
+
 pub async fn create_workspace(
     session: &Session,
     name: &str,

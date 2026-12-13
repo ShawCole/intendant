@@ -11,7 +11,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
-use intendant_core_protocol::views::InboxCountsView;
+use intendant_core_protocol::views::{InboxCountsView, WorkspaceCreatedView};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use wasm_bindgen::closure::Closure;
@@ -232,6 +232,7 @@ fn SignIn(existing: Option<Session>, on_signed_in: Callback<Session>) -> impl In
     let (dev_code, set_dev_code) = signal(Option::<String>::None);
     let (workspace_name, set_workspace_name) = signal(String::new());
     let (token, set_token) = signal(existing.map(|s| s.access_token));
+    let (ws_list, set_ws_list) = signal(Option::<Vec<WorkspaceCreatedView>>::None);
     let (error, set_error) = signal(Option::<String>::None);
 
     let request_code = move |_| {
@@ -253,7 +254,20 @@ fn SignIn(existing: Option<Session>, on_signed_in: Callback<Session>) -> impl In
         let code_now = code.get_untracked();
         spawn_local(async move {
             match api::redeem_code(&email_now, &code_now).await {
-                Ok(result) => set_token.set(Some(result.access_token)),
+                Ok(result) => {
+                    let provisional = Session {
+                        access_token: result.access_token.clone(),
+                        workspace_id: String::new(),
+                    };
+                    set_token.set(Some(result.access_token));
+                    spawn_local(async move {
+                        let list = api::list_workspaces(&provisional)
+                            .await
+                            .map(|l| l.workspaces)
+                            .unwrap_or_default();
+                        set_ws_list.set(Some(list));
+                    });
+                }
                 Err(e) => set_error.set(Some(e.message)),
             }
         });
@@ -341,7 +355,66 @@ fn SignIn(existing: Option<Session>, on_signed_in: Callback<Session>) -> impl In
                     let create_button = create_workspace.clone();
                     view! {
                         <>
-                            <p class="notice">Signed in. Create your first workspace:</p>
+                            {move || {
+                                match ws_list.get() {
+                                    None => {
+                                        view! { <p class="notice">Signed in.</p> }
+                                            .into_any()
+                                    }
+                                    Some(list) if !list.is_empty() => {
+                                        let tok_now = token.get().unwrap_or_default();
+                                        view! {
+                                            <>
+                                                <p class="notice">
+                                                    {"Signed in. Choose your workspace:"}
+                                                </p>
+                                                {list
+                                                    .into_iter()
+                                                    .map(|ws| {
+                                                        let id = ws.id.clone();
+                                                        let name = ws.name.clone();
+                                                        let tok_btn = tok_now.clone();
+                                                        view! {
+                                                            <button
+                                                                class="ws-option"
+                                                                on:click=move |_| {
+                                                                    if let Some(store) =
+                                                                        local_storage()
+                                                                    {
+                                                                        let _ = store.set_item(
+                                                                            "intendant.workspaceName",
+                                                                            &name,
+                                                                        );
+                                                                    }
+                                                                    on_signed_in.run(Session {
+                                                                        access_token: tok_btn
+                                                                            .clone(),
+                                                                        workspace_id: id.clone(),
+                                                                    });
+                                                                }
+                                                            >
+                                                                {ws.name.clone()}
+                                                            </button>
+                                                        }
+                                                    })
+                                                    .collect::<Vec<_>>()}
+                                                <p class="ws-divider">
+                                                    {"or create a new one:"}
+                                                </p>
+                                            </>
+                                        }
+                                            .into_any()
+                                    }
+                                    Some(_) => {
+                                        view! {
+                                            <p class="notice">
+                                                {"Signed in. Create your first workspace:"}
+                                            </p>
+                                        }
+                                            .into_any()
+                                    }
+                                }
+                            }}
                             <label>
                                 Workspace name
                                 <input
@@ -1413,10 +1486,79 @@ fn Shell(
                         on_close=Callback::new(move |_| set_create_open.set(false))
                         on_pick=Callback::new({
                             let open_surface = open_surface_v2.clone();
+                            let session_pick = session.clone();
                             move |(ty, _via): (CreateType, &'static str)| {
                                 set_create_open.set(false);
-                                if let Some(target) = create_surface(&ty.id) {
-                                    open_surface(target);
+                                let open_surface = open_surface.clone();
+                                let session = session_pick.clone();
+                                match ty.id.as_str() {
+                                    "document" => {
+                                        spawn_local(async move {
+                                            match api::create_document(
+                                                &session,
+                                                "Untitled document",
+                                                "",
+                                            )
+                                            .await
+                                            {
+                                                Ok(doc) => open_surface(
+                                                    PaneState::with_arg("documents", &doc.id),
+                                                ),
+                                                Err(_) => open_surface(PaneState::surface(
+                                                    "documents",
+                                                )),
+                                            }
+                                        })
+                                    }
+                                    "task" => {
+                                        spawn_local(async move {
+                                            let _ = api::create_task(&session, "Untitled task")
+                                                .await;
+                                            open_surface(PaneState::surface("tasks"));
+                                        })
+                                    }
+                                    "database" => {
+                                        spawn_local(async move {
+                                            match api::create_database(
+                                                &session,
+                                                "Untitled database",
+                                            )
+                                            .await
+                                            {
+                                                Ok(db) => open_surface(PaneState::with_arg(
+                                                    "databases",
+                                                    &db.id,
+                                                )),
+                                                Err(_) => open_surface(PaneState::surface(
+                                                    "databases",
+                                                )),
+                                            }
+                                        })
+                                    }
+                                    "channel" => {
+                                        spawn_local(async move {
+                                            match api::create_channel(
+                                                &session,
+                                                "general",
+                                                "team",
+                                            )
+                                            .await
+                                            {
+                                                Ok(space) => open_surface(PaneState::with_arg(
+                                                    "messages",
+                                                    &space.id,
+                                                )),
+                                                Err(_) => open_surface(PaneState::surface(
+                                                    "messages",
+                                                )),
+                                            }
+                                        })
+                                    }
+                                    _ => {
+                                        if let Some(target) = create_surface(&ty.id) {
+                                            open_surface(target);
+                                        }
+                                    }
                                 }
                             }
                         })

@@ -261,3 +261,29 @@
 .signin .error {
   margin: 0;
 }
+
+/* Workspace picker: the returning member's workspaces as
+   full-width option rows above the create form. */
+.signin .ws-option {
+  text-align: left;
+  background: var(--color-surface-base);
+  color: var(--color-text-primary);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-3);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.signin .ws-option:hover {
+  background: var(--color-accent-wash);
+  border-color: var(--color-accent);
+}
+
+.signin .ws-divider {
+  margin: var(--space-1) 0 0;
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+}

@@ -111,6 +111,18 @@ pub struct WorkspaceCreatedView {
     pub name: String,
 }
 
+/// The signed-in person's workspaces, for the sign-in picker.
+/// Reuses the created view's shape: an id and a display name.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
+pub struct WorkspaceListView {
+    pub workspaces: Vec<WorkspaceCreatedView>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
