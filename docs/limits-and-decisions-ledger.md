@@ -2704,3 +2704,10 @@ remains the deterministic simulated one and the surfaces
 say so; no live model wire is claimed. Approval expiry
 stays at the domain's one hour (entry 241) until Shaw
 rules otherwise.
+
+## 248. CI confirmation for the Phase B landing (2026-12-15)
+
+Addendum to entry 247: CI run 49 for the Phase B code
+head (720bb25) has completed with conclusion success.
+With runs 47 and 48 also confirmed, no CI verification
+remains outstanding for any landed head.
