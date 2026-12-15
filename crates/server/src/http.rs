@@ -7,13 +7,16 @@
 //! protocol exposes. Errors cross the wire in the protocol's
 //! shape ({class, message}) with the matching HTTP status.
 
+use intendant_core_domain::agents::GateClass;
 use intendant_core_domain::databases::{
     CellValue, FieldSpec, FieldType, QuerySource, SelectOption, ViewKind, ViewScope,
 };
 use intendant_core_domain::documents::Placement;
 use intendant_core_domain::inbox::InboxView;
 use intendant_core_domain::messaging::{ChannelVisibility, NotificationPreference, SendMessage};
+use intendant_core_domain::protocol::Scope;
 use intendant_core_domain::richtext::{Inline, RichText};
+use intendant_core_domain::routines::Trigger;
 use intendant_core_domain::tasks::{
     AssigneeKind, CreateTask, GroupBy, Priority, TaskSort, TaskStatus, TaskViewKind,
 };
@@ -1653,9 +1656,8 @@ impl<S: Store + BlobStore> App<S> {
 
     fn route_m5(&self, req: &Request, segments: &[&str]) -> Option<ApiResult> {
         match segments.get(1).copied() {
-            Some("sync") | Some("presence") | Some("resolve") => {
-                Some(self.route_m5_inner(req, segments))
-            }
+            Some("sync") | Some("presence") | Some("resolve") | Some("agents")
+            | Some("approvals") | Some("routines") => Some(self.route_m5_inner(req, segments)),
             // Only the restore path is M5's; the layout routes
             // proper belong to an earlier router and must fall
             // through.
@@ -1728,6 +1730,338 @@ impl<S: Store + BlobStore> App<S> {
                 }
             }
             // ---- presence on the shared registry (WP27) ----
+            // ---- Phase B: the agent layer (personas, agents,
+            // sessions, approvals, standing approvals,
+            // routines). The domain has carried these since M4;
+            // this is their first transport. ----
+            ("GET", ["api", "agents", "personas"]) => {
+                let ctx = self.ctx(req)?;
+                let personas = self.domain.list_personas(&ctx).map_err(domain_error)?;
+                ok(PersonaListView {
+                    personas: personas.iter().map(PersonaView::from).collect(),
+                })
+            }
+            ("POST", ["api", "agents", "personas"]) => {
+                let ctx = self.ctx(req)?;
+                let body = req
+                    .json()
+                    .map_err(|(s, m)| Response::error(s, "validation", &m))?;
+                let scope = scope_from_preset(body["scope_preset"].as_str());
+                let persona = self
+                    .domain
+                    .create_persona(&ctx, body["name"].as_str().unwrap_or(""), scope)
+                    .map_err(domain_error)?;
+                ok(PersonaView::from(&persona))
+            }
+            ("POST", ["api", "agents"]) => {
+                let ctx = self.ctx(req)?;
+                let body = req
+                    .json()
+                    .map_err(|(s, m)| Response::error(s, "validation", &m))?;
+                let scope = scope_from_preset(body["scope_preset"].as_str());
+                let agent_id = self
+                    .domain
+                    .register_agent_actor(&ctx)
+                    .map_err(domain_error)?;
+                let issued = self
+                    .domain
+                    .issue_credential(
+                        &ctx,
+                        agent_id,
+                        true,
+                        body["label"].as_str().unwrap_or(""),
+                        scope,
+                        None,
+                    )
+                    .map_err(domain_error)?;
+                ok(IssuedAgentView {
+                    agent_id: agent_id.to_hex(),
+                    credential: AgentCredentialView::from(&issued.credential),
+                    secret: issued.secret.clone(),
+                    consent_summary: issued.consent_summary.clone(),
+                })
+            }
+            ("GET", ["api", "agents", "credentials"]) => {
+                let ctx = self.ctx(req)?;
+                let all = self.domain.list_credentials(&ctx).map_err(domain_error)?;
+                ok(AgentCredentialListView {
+                    credentials: all
+                        .iter()
+                        .filter(|c| c.holder_is_agent)
+                        .map(AgentCredentialView::from)
+                        .collect(),
+                })
+            }
+            ("POST", ["api", "agents", "credentials", id, "revoke"]) => {
+                let ctx = self.ctx(req)?;
+                let credential = self
+                    .domain
+                    .revoke_credential(&ctx, parse_id(id)?)
+                    .map_err(domain_error)?;
+                ok(AgentCredentialView::from(&credential))
+            }
+            ("POST", ["api", "agents", "invoke"]) => {
+                let ctx = self.ctx(req)?;
+                let body = req
+                    .json()
+                    .map_err(|(s, m)| Response::error(s, "validation", &m))?;
+                let credential_id = parse_id(body["credential_id"].as_str().unwrap_or(""))?;
+                let persona_id = match body["persona_id"].as_str() {
+                    Some(s) => Some(parse_id(s)?),
+                    None => None,
+                };
+                let instruction = body["instruction"].as_str().unwrap_or("");
+                let plan = intendant_core_domain::agents::plan_from_instruction(instruction);
+                let session = self
+                    .domain
+                    .invoke_agent(
+                        &ctx,
+                        credential_id,
+                        persona_id,
+                        instruction,
+                        plan,
+                        None,
+                        None,
+                        None,
+                    )
+                    .map_err(domain_error)?;
+                ok(AgentSessionView::from(&session))
+            }
+            ("GET", ["api", "agents", "sessions"]) => {
+                let ctx = self.ctx(req)?;
+                let sessions = self
+                    .domain
+                    .list_agent_sessions(&ctx)
+                    .map_err(domain_error)?;
+                ok(AgentSessionListView {
+                    sessions: sessions.iter().map(AgentSessionView::from).collect(),
+                })
+            }
+            ("GET", ["api", "agents", "sessions", id]) => {
+                let ctx = self.ctx(req)?;
+                let session = self
+                    .domain
+                    .agent_session(parse_id(id)?)
+                    .map_err(domain_error)?
+                    .filter(|s| s.workspace_id == ctx.workspace_id)
+                    .ok_or_else(|| Response::error(404, "not_found", "session not found"))?;
+                ok(AgentSessionView::from(&session))
+            }
+            ("POST", ["api", "agents", "sessions", id, "run"]) => {
+                let _ctx = self.ctx(req)?;
+                let session = self
+                    .domain
+                    .run_session(parse_id(id)?)
+                    .map_err(domain_error)?;
+                ok(AgentSessionView::from(&session))
+            }
+            ("POST", ["api", "agents", "sessions", id, "stop"]) => {
+                let ctx = self.ctx(req)?;
+                let session = self
+                    .domain
+                    .stop_session(&ctx, parse_id(id)?)
+                    .map_err(domain_error)?;
+                ok(AgentSessionView::from(&session))
+            }
+            ("POST", ["api", "agents", "sessions", id, "steer"]) => {
+                let ctx = self.ctx(req)?;
+                let body = req
+                    .json()
+                    .map_err(|(s, m)| Response::error(s, "validation", &m))?;
+                let session = self
+                    .domain
+                    .steer_session(&ctx, parse_id(id)?, body["text"].as_str().unwrap_or(""))
+                    .map_err(domain_error)?;
+                ok(AgentSessionView::from(&session))
+            }
+            ("GET", ["api", "approvals"]) => {
+                let ctx = self.ctx(req)?;
+                let approvals = self.domain.pending_approvals(&ctx).map_err(domain_error)?;
+                ok(ApprovalListView {
+                    approvals: approvals.iter().map(ApprovalRequestView::from).collect(),
+                })
+            }
+            ("POST", ["api", "approvals", id, "decide"]) => {
+                let ctx = self.ctx(req)?;
+                let body = req
+                    .json()
+                    .map_err(|(s, m)| Response::error(s, "validation", &m))?;
+                let session = self
+                    .domain
+                    .decide_approval(
+                        &ctx,
+                        parse_id(id)?,
+                        body["approve"].as_bool().unwrap_or(false),
+                    )
+                    .map_err(domain_error)?;
+                ok(AgentSessionView::from(&session))
+            }
+            ("GET", ["api", "agents", agent_id, "standing-approvals"]) => {
+                let ctx = self.ctx(req)?;
+                let approvals = self
+                    .domain
+                    .list_agent_standing_approvals(&ctx, parse_id(agent_id)?)
+                    .map_err(domain_error)?;
+                ok(AgentStandingApprovalListView {
+                    standing_approvals: approvals
+                        .iter()
+                        .map(AgentStandingApprovalView::from)
+                        .collect(),
+                })
+            }
+            ("POST", ["api", "agents", agent_id, "standing-approvals"]) => {
+                let ctx = self.ctx(req)?;
+                let body = req
+                    .json()
+                    .map_err(|(s, m)| Response::error(s, "validation", &m))?;
+                let class = gate_class_from_key(body["gate_class"].as_str().unwrap_or(""))
+                    .ok_or_else(|| Response::error(400, "validation", "unknown gate class"))?;
+                let days = body["days"].as_i64().unwrap_or(30).max(1);
+                let approval = self
+                    .domain
+                    .grant_agent_standing_approval(
+                        &ctx,
+                        parse_id(agent_id)?,
+                        class,
+                        now_millis() + days * 86_400_000,
+                    )
+                    .map_err(domain_error)?;
+                ok(AgentStandingApprovalView::from(&approval))
+            }
+            ("POST", ["api", "agents", "standing-approvals", id, "revoke"]) => {
+                let ctx = self.ctx(req)?;
+                let approval = self
+                    .domain
+                    .revoke_agent_standing_approval(&ctx, parse_id(id)?)
+                    .map_err(domain_error)?;
+                ok(AgentStandingApprovalView::from(&approval))
+            }
+            ("GET", ["api", "routines"]) => {
+                let ctx = self.ctx(req)?;
+                let routines = self.domain.list_routines(&ctx).map_err(domain_error)?;
+                ok(RoutineListView {
+                    routines: routines.iter().map(RoutineView::from).collect(),
+                })
+            }
+            ("POST", ["api", "routines"]) => {
+                let ctx = self.ctx(req)?;
+                let body = req
+                    .json()
+                    .map_err(|(s, m)| Response::error(s, "validation", &m))?;
+                let credential_id = parse_id(body["credential_id"].as_str().unwrap_or(""))?;
+                let persona_id = match body["persona_id"].as_str() {
+                    Some(s) => Some(parse_id(s)?),
+                    None => None,
+                };
+                let grant = scope_from_preset(body["scope_preset"].as_str());
+                let trig = &body["trigger"];
+                let trigger = match trig["kind"].as_str() {
+                    Some("event") => Trigger::Event {
+                        event_kind: trig["event_kind"].as_str().unwrap_or("").to_string(),
+                        object_id: match trig["object_id"].as_str() {
+                            Some(s) => Some(parse_id(s)?),
+                            None => None,
+                        },
+                    },
+                    _ => {
+                        let interval = trig["interval_millis"]
+                            .as_i64()
+                            .unwrap_or(3_600_000)
+                            .max(60_000);
+                        Trigger::Schedule {
+                            interval_millis: interval,
+                            next_run_at: now_millis() + interval,
+                        }
+                    }
+                };
+                let routine = self
+                    .domain
+                    .create_routine(
+                        &ctx,
+                        body["name"].as_str().unwrap_or(""),
+                        body["instruction"].as_str().unwrap_or(""),
+                        persona_id,
+                        credential_id,
+                        grant,
+                        trigger,
+                    )
+                    .map_err(domain_error)?;
+                ok(RoutineView::from(&routine))
+            }
+            ("POST", ["api", "routines", id, "enable"]) => {
+                let ctx = self.ctx(req)?;
+                let routine = self
+                    .domain
+                    .set_routine_enabled(&ctx, parse_id(id)?, true)
+                    .map_err(domain_error)?;
+                ok(RoutineView::from(&routine))
+            }
+            ("POST", ["api", "routines", id, "disable"]) => {
+                let ctx = self.ctx(req)?;
+                let routine = self
+                    .domain
+                    .set_routine_enabled(&ctx, parse_id(id)?, false)
+                    .map_err(domain_error)?;
+                ok(RoutineView::from(&routine))
+            }
+            ("POST", ["api", "routines", id, "run"]) => {
+                let ctx = self.ctx(req)?;
+                let run = self
+                    .domain
+                    .run_routine(&ctx, parse_id(id)?, "manual")
+                    .map_err(domain_error)?;
+                ok(RoutineRunView::from(&run))
+            }
+            ("GET", ["api", "routines", id, "runs"]) => {
+                let ctx = self.ctx(req)?;
+                let runs = self
+                    .domain
+                    .list_routine_runs(&ctx, parse_id(id)?)
+                    .map_err(domain_error)?;
+                ok(RoutineRunListView {
+                    runs: runs.iter().map(RoutineRunView::from).collect(),
+                })
+            }
+            ("GET", ["api", "routines", id, "standing-approvals"]) => {
+                let ctx = self.ctx(req)?;
+                let approvals = self
+                    .domain
+                    .list_routine_standing_approvals(&ctx, parse_id(id)?)
+                    .map_err(domain_error)?;
+                ok(RoutineStandingApprovalListView {
+                    standing_approvals: approvals
+                        .iter()
+                        .map(RoutineStandingApprovalView::from)
+                        .collect(),
+                })
+            }
+            ("POST", ["api", "routines", id, "standing-approvals"]) => {
+                let ctx = self.ctx(req)?;
+                let body = req
+                    .json()
+                    .map_err(|(s, m)| Response::error(s, "validation", &m))?;
+                let class = gate_class_from_key(body["gate_class"].as_str().unwrap_or(""))
+                    .ok_or_else(|| Response::error(400, "validation", "unknown gate class"))?;
+                let days = body["days"].as_i64().unwrap_or(30).max(1);
+                let approval = self
+                    .domain
+                    .grant_standing_approval(
+                        &ctx,
+                        parse_id(id)?,
+                        class,
+                        now_millis() + days * 86_400_000,
+                    )
+                    .map_err(domain_error)?;
+                ok(RoutineStandingApprovalView::from(&approval))
+            }
+            ("POST", ["api", "routines", "standing-approvals", id, "revoke"]) => {
+                let ctx = self.ctx(req)?;
+                let approval = self
+                    .domain
+                    .revoke_standing_approval(&ctx, parse_id(id)?)
+                    .map_err(domain_error)?;
+                ok(RoutineStandingApprovalView::from(&approval))
+            }
             ("POST", ["api", "presence", "heartbeat"]) => {
                 let ctx = self.ctx(req)?;
                 let body = req
@@ -2660,6 +2994,42 @@ impl<S: Store + BlobStore> App<S> {
         };
         result
     }
+}
+
+/// Resolve a scope preset name to a Scope (Phase B transport).
+/// Unknown or absent names resolve to Read Only: the narrowest
+/// preset, so a malformed body narrows rather than widens.
+fn scope_from_preset(name: Option<&str>) -> Scope {
+    match name {
+        Some("Read and Write") => Scope::read_and_write(),
+        Some("Maximally Permissive") => Scope::maximally_permissive(),
+        _ => Scope::read_only(),
+    }
+}
+
+/// Parse a gate-class key (the wire form the protocol views
+/// emit) back into the domain enum.
+fn gate_class_from_key(key: &str) -> Option<GateClass> {
+    match key {
+        "send_mail" => Some(GateClass::SendMail),
+        "merge_code_change" => Some(GateClass::MergeCodeChange),
+        "sharing_change" => Some(GateClass::SharingChange),
+        "delete_item" => Some(GateClass::DeleteItem),
+        "external_action" => Some(GateClass::ExternalAction),
+        "act_on_behalf" => Some(GateClass::ActOnBehalf),
+        _ => None,
+    }
+}
+
+/// The transport's clock, for the two values the domain takes
+/// as parameters (standing-approval expiry, a schedule
+/// trigger's first run). Millis since the epoch, the domain's
+/// own convention.
+fn now_millis() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
 }
 
 fn parse_id(text: &str) -> Result<Id, Response> {

@@ -2,6 +2,22 @@
 
 export type AddedResponse = { added: boolean, };
 
+export type AgentCredentialListView = { credentials: Array<AgentCredentialView>, };
+
+export type AgentCredentialView = { id: string, holder_id: string, label: string, scope: { [key in string]?: string }, state: string, created_at: number, expires_at: number | null, last_used_at: number | null, };
+
+export type AgentSessionListView = { sessions: Array<AgentSessionView>, };
+
+export type AgentSessionView = { id: string, agent_id: string, credential_id: string, persona_id: string | null, invoker_id: string, instruction: string, state: string, plan: Array<PlannedCallView>, plan_cursor: number, transcript: Array<TranscriptEntryView>, changed_items: Array<string>, task_id: string | null, routine_id: string | null, runner: string, effective_scope: { [key in string]?: string }, result_summary: string | null, failure: string | null, created_at: number, ended_at: number | null, };
+
+export type AgentStandingApprovalListView = { standing_approvals: Array<AgentStandingApprovalView>, };
+
+export type AgentStandingApprovalView = { id: string, agent_id: string, gate_class: string, gate_label: string, granted_by: string, created_at: number, expires_at: number, revoked_at: number | null, };
+
+export type ApprovalListView = { approvals: Array<ApprovalRequestView>, };
+
+export type ApprovalRequestView = { id: string, session_id: string, gate_class: string, gate_label: string, method: string, target: string, reason: string, state: string, decided_by: string | null, created_at: number, expires_at: number, };
+
 export type ArtefactResponse = { artefact: string, };
 
 export type AssignmentResponse = { assignment: PlanAssignment, };
@@ -346,6 +362,13 @@ export type InlineReplyView = { id: string, author_id: string, text: string, pos
 export type IntervalsResponse = { intervals: [number, number][], };
 
 /**
+ * The create-agent response: the agent's id, its credential,
+ * and the one-time secret (shown once, never stored in a view
+ * again — the domain keeps only its hash).
+ */
+export type IssuedAgentView = { agent_id: string, credential: AgentCredentialView, secret: string, consent_summary: string, };
+
+/**
  * The short item reference returned when an item is created.
  */
 export type ItemRefView = { id: string, title: string, item_type: string, };
@@ -420,6 +443,10 @@ export type OpportunityResponse = { opportunity: DbRecord, };
 
 export type OutcomeResponse = { outcome: string, };
 
+export type PersonaListView = { personas: Array<PersonaView>, };
+
+export type PersonaView = { id: string, name: string, scope: { [key in string]?: string }, owner_id: string, created_at: number, };
+
 export type PipelineListView = { pipelines: Array<CrmPipeline>, };
 
 export type PipelineResponse = { pipeline: CrmPipeline, };
@@ -447,6 +474,8 @@ connected_mail_accounts: number | null,
  * operator-configurable.
  */
 ai_credits_per_seat_month: number, };
+
+export type PlannedCallView = { method: string, params: Record<string, unknown>, };
 
 export type PlansResponse = { plans: Array<PlanDefinition>, };
 
@@ -520,6 +549,18 @@ export type ResolutionView = { "resolution": "open_item", item_id: string, item_
 export type RestoreResponse = { restored: boolean, ordinal: number, already_current: boolean | null, };
 
 export type RosterResponse = { roster: Array<SharedPresence>, };
+
+export type RoutineListView = { routines: Array<RoutineView>, };
+
+export type RoutineRunListView = { runs: Array<RoutineRunView>, };
+
+export type RoutineRunView = { id: string, routine_id: string, session_id: string | null, trigger_kind: string, state: string, summary: string, started_at: number, ended_at: number | null, };
+
+export type RoutineStandingApprovalListView = { standing_approvals: Array<RoutineStandingApprovalView>, };
+
+export type RoutineStandingApprovalView = { id: string, routine_id: string, gate_class: string, gate_label: string, granted_by: string, created_at: number, expires_at: number, revoked_at: number | null, };
+
+export type RoutineView = { id: string, name: string, instruction: string, persona_id: string | null, credential_id: string, grant_scope: { [key in string]?: string }, trigger: TriggerView, enabled: boolean, disabled_reason: string | null, consecutive_failures: number, created_at: number, last_run_at: number | null, };
 
 /**
  * One row of a database view. `values` maps Field hex ids to
@@ -627,7 +668,11 @@ export type TimelineEntry = { association_id: string, target_item_id: string, ta
 
 export type TimelineResponse = { timeline: Array<TimelineEntry>, };
 
+export type TranscriptEntryView = { seq: number, kind: string, text: string, at: number, };
+
 export type TriageState = "Pending" | "Done" | "Snoozed";
+
+export type TriggerView = { kind: string, interval_millis: number | null, next_run_at: number | null, event_kind: string | null, object_id: string | null, };
 
 export type UsageResponse = { usage: WorkspaceUsage, };
 

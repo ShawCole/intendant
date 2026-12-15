@@ -197,8 +197,14 @@ pub struct AgentStandingApproval {
 pub const APPROVAL_LIFE_MILLIS: i64 = 60 * 60 * 1000;
 
 fn call_target(params: &Value) -> String {
+    // Id-shaped keys first (the original set), then the
+    // human-meaningful target of the call — a mail send's
+    // recipient, a create's title — so an Approval Request
+    // never presents an empty target (Phase B: the approval
+    // card shows action, target and reason).
     for key in [
-        "item_id", "task_id", "draft_id", "file_id", "space_id", "target",
+        "item_id", "task_id", "draft_id", "file_id", "space_id", "target", "to", "path", "title",
+        "name",
     ] {
         if let Some(v) = params.get(key).and_then(|v| v.as_str()) {
             return v.to_string();

@@ -214,7 +214,7 @@ fn restore_drops_panes_whose_items_are_gone_or_unopenable() {
 }
 
 #[test]
-fn restore_with_nothing_left_falls_back_to_the_inbox() {
+fn restore_with_nothing_left_falls_back_to_the_floor() {
     let rig = rig(3106);
     let item = rig.domain.create_item(&rig.owner, "Task", "Solo").unwrap();
     rig.domain
@@ -234,7 +234,7 @@ fn restore_with_nothing_left_falls_back_to_the_inbox() {
         .unwrap();
     assert_eq!(
         restored.document,
-        serde_json::json!({ "panes": [ { "surface": "inbox" } ], "focused": 0 })
+        serde_json::json!({ "panes": [ { "surface": "home" } ], "focused": 0 })
     );
 }
 
@@ -281,7 +281,7 @@ fn workspace_switching_is_total() {
         .unwrap();
     assert_eq!(
         in_first.document,
-        serde_json::json!({ "panes": [ { "surface": "inbox" } ], "focused": 0 })
+        serde_json::json!({ "panes": [ { "surface": "home" } ], "focused": 0 })
     );
     let in_second = rig.domain.restore_layout(&owner2, DEVICE_DESKTOP).unwrap();
     assert_eq!(in_second.document["panes"][0]["item_id"], item2.id.to_hex());

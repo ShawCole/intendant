@@ -39,10 +39,12 @@ fn layout_key(ctx: &ActorContext, device_class: &str) -> String {
     )
 }
 
-/// The first-run layout: the Unified Inbox as the single pane.
+/// The first-run layout: the live floor (Home) as the single
+/// pane — the app opens on the work, per the witness-layer
+/// brief. Saved layouts are unaffected and restore as saved.
 pub fn first_run_layout() -> serde_json::Value {
     serde_json::json!({
-        "panes": [ { "surface": "inbox" } ],
+        "panes": [ { "surface": "home" } ],
         "focused": 0,
     })
 }

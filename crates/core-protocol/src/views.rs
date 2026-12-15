@@ -27,6 +27,10 @@
 use serde::{Deserialize, Serialize};
 
 use crate::ProtocolError;
+use intendant_core_domain::agents::{
+    AgentSession, AgentStandingApproval, ApprovalRequest, GateClass, Persona, PlannedCall,
+    TranscriptEntry,
+};
 use intendant_core_domain::databases::{
     FieldDefinition, ObjectDefinition, RowView as DomainRowView, SelectOption, ViewResult,
 };
@@ -35,7 +39,12 @@ use intendant_core_domain::documents::{
     EmbeddedResolution,
 };
 use intendant_core_domain::messaging::{Message, MessageView as DomainMessageView, MessagingSpace};
+use intendant_core_domain::protocol::ProtocolCredential;
+use intendant_core_domain::routines::{
+    Routine, RoutineRun, StandingApproval as RoutineStandingApproval, Trigger,
+};
 use intendant_core_domain::tasks::{Project, Task};
+use std::collections::BTreeMap;
 
 // ----------------------------------------------------------------
 // Shared envelopes
@@ -2137,6 +2146,526 @@ impl From<&DocumentComment> for DocDiscussionView {
             created_at: comment.created_at,
         }
     }
+}
+
+// ----------------------------------------------------------------
+// Agents, sessions, approvals and routines (Phase B, the
+// witness layer). Ids flatten to hex and states to their Debug
+// names, the conventions above. A scope renders as its surface
+// map with level names. Plan params stay serde_json::Value
+// deliberately: they are the runner contract's payloads, whose
+// single definition is the plan template language itself (the
+// same reasoning as row cell values above).
+
+fn scope_map(scope: &intendant_core_domain::protocol::Scope) -> BTreeMap<String, String> {
+    scope
+        .surfaces
+        .iter()
+        .map(|(k, v)| (k.clone(), format!("{:?}", v)))
+        .collect()
+}
+
+fn gate_class_key(class: GateClass) -> &'static str {
+    match class {
+        GateClass::SendMail => "send_mail",
+        GateClass::MergeCodeChange => "merge_code_change",
+        GateClass::SharingChange => "sharing_change",
+        GateClass::DeleteItem => "delete_item",
+        GateClass::ExternalAction => "external_action",
+        GateClass::ActOnBehalf => "act_on_behalf",
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
+pub struct PersonaView {
+    pub id: String,
+    pub name: String,
+    pub scope: BTreeMap<String, String>,
+    pub owner_id: String,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub created_at: i64,
+}
+
+impl From<&Persona> for PersonaView {
+    fn from(p: &Persona) -> Self {
+        PersonaView {
+            id: p.id.to_hex(),
+            name: p.name.clone(),
+            scope: scope_map(&p.scope),
+            owner_id: p.owner_id.to_hex(),
+            created_at: p.created_at,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
+pub struct PersonaListView {
+    pub personas: Vec<PersonaView>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
+pub struct AgentCredentialView {
+    pub id: String,
+    pub holder_id: String,
+    pub label: String,
+    pub scope: BTreeMap<String, String>,
+    pub state: String,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub created_at: i64,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
+    pub expires_at: Option<i64>,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
+    pub last_used_at: Option<i64>,
+}
+
+impl From<&ProtocolCredential> for AgentCredentialView {
+    fn from(c: &ProtocolCredential) -> Self {
+        AgentCredentialView {
+            id: c.id.to_hex(),
+            holder_id: c.holder_id.to_hex(),
+            label: c.label.clone(),
+            scope: scope_map(&c.scope),
+            state: format!("{:?}", c.state),
+            created_at: c.created_at,
+            expires_at: c.expires_at,
+            last_used_at: c.last_used_at,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
+pub struct AgentCredentialListView {
+    pub credentials: Vec<AgentCredentialView>,
+}
+
+/// The create-agent response: the agent's id, its credential,
+/// and the one-time secret (shown once, never stored in a view
+/// again — the domain keeps only its hash).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
+pub struct IssuedAgentView {
+    pub agent_id: String,
+    pub credential: AgentCredentialView,
+    pub secret: String,
+    pub consent_summary: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
+pub struct PlannedCallView {
+    pub method: String,
+    #[cfg_attr(feature = "ts", ts(type = "Record<string, unknown>"))]
+    pub params: serde_json::Value,
+}
+
+impl From<&PlannedCall> for PlannedCallView {
+    fn from(c: &PlannedCall) -> Self {
+        PlannedCallView {
+            method: c.method.clone(),
+            params: c.params.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
+pub struct TranscriptEntryView {
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub seq: u64,
+    pub kind: String,
+    pub text: String,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub at: i64,
+}
+
+impl From<&TranscriptEntry> for TranscriptEntryView {
+    fn from(e: &TranscriptEntry) -> Self {
+        TranscriptEntryView {
+            seq: e.seq,
+            kind: e.kind.clone(),
+            text: e.text.clone(),
+            at: e.at,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
+pub struct AgentSessionView {
+    pub id: String,
+    pub agent_id: String,
+    pub credential_id: String,
+    pub persona_id: Option<String>,
+    pub invoker_id: String,
+    pub instruction: String,
+    pub state: String,
+    pub plan: Vec<PlannedCallView>,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub plan_cursor: usize,
+    pub transcript: Vec<TranscriptEntryView>,
+    pub changed_items: Vec<String>,
+    pub task_id: Option<String>,
+    pub routine_id: Option<String>,
+    pub runner: String,
+    pub effective_scope: BTreeMap<String, String>,
+    pub result_summary: Option<String>,
+    pub failure: Option<String>,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub created_at: i64,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
+    pub ended_at: Option<i64>,
+}
+
+impl From<&AgentSession> for AgentSessionView {
+    fn from(s: &AgentSession) -> Self {
+        AgentSessionView {
+            id: s.id.to_hex(),
+            agent_id: s.agent_id.to_hex(),
+            credential_id: s.credential_id.to_hex(),
+            persona_id: s.persona_id.map(|i| i.to_hex()),
+            invoker_id: s.invoker_id.to_hex(),
+            instruction: s.instruction.clone(),
+            state: format!("{:?}", s.state),
+            plan: s.plan.iter().map(PlannedCallView::from).collect(),
+            plan_cursor: s.plan_cursor,
+            transcript: s.transcript.iter().map(TranscriptEntryView::from).collect(),
+            changed_items: s.changed_items.clone(),
+            task_id: s.task_id.map(|i| i.to_hex()),
+            routine_id: s.routine_id.map(|i| i.to_hex()),
+            runner: s.runner.clone(),
+            effective_scope: scope_map(&s.effective_scope),
+            result_summary: s.result_summary.clone(),
+            failure: s.failure.clone(),
+            created_at: s.created_at,
+            ended_at: s.ended_at,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
+pub struct AgentSessionListView {
+    pub sessions: Vec<AgentSessionView>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
+pub struct ApprovalRequestView {
+    pub id: String,
+    pub session_id: String,
+    pub gate_class: String,
+    pub gate_label: String,
+    pub method: String,
+    pub target: String,
+    pub reason: String,
+    pub state: String,
+    pub decided_by: Option<String>,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub created_at: i64,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub expires_at: i64,
+}
+
+impl From<&ApprovalRequest> for ApprovalRequestView {
+    fn from(r: &ApprovalRequest) -> Self {
+        ApprovalRequestView {
+            id: r.id.to_hex(),
+            session_id: r.session_id.to_hex(),
+            gate_class: gate_class_key(r.gate_class).to_string(),
+            gate_label: r.gate_class.label().to_string(),
+            method: r.method.clone(),
+            target: r.target.clone(),
+            reason: r.reason.clone(),
+            state: format!("{:?}", r.state),
+            decided_by: r.decided_by.map(|i| i.to_hex()),
+            created_at: r.created_at,
+            expires_at: r.expires_at,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
+pub struct ApprovalListView {
+    pub approvals: Vec<ApprovalRequestView>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
+pub struct AgentStandingApprovalView {
+    pub id: String,
+    pub agent_id: String,
+    pub gate_class: String,
+    pub gate_label: String,
+    pub granted_by: String,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub created_at: i64,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub expires_at: i64,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
+    pub revoked_at: Option<i64>,
+}
+
+impl From<&AgentStandingApproval> for AgentStandingApprovalView {
+    fn from(a: &AgentStandingApproval) -> Self {
+        AgentStandingApprovalView {
+            id: a.id.to_hex(),
+            agent_id: a.agent_id.to_hex(),
+            gate_class: gate_class_key(a.gate_class).to_string(),
+            gate_label: a.gate_class.label().to_string(),
+            granted_by: a.granted_by.to_hex(),
+            created_at: a.created_at,
+            expires_at: a.expires_at,
+            revoked_at: a.revoked_at,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
+pub struct AgentStandingApprovalListView {
+    pub standing_approvals: Vec<AgentStandingApprovalView>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
+pub struct TriggerView {
+    pub kind: String,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
+    pub interval_millis: Option<i64>,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
+    pub next_run_at: Option<i64>,
+    pub event_kind: Option<String>,
+    pub object_id: Option<String>,
+}
+
+impl From<&Trigger> for TriggerView {
+    fn from(tr: &Trigger) -> Self {
+        match tr {
+            Trigger::Schedule {
+                interval_millis,
+                next_run_at,
+            } => TriggerView {
+                kind: "schedule".to_string(),
+                interval_millis: Some(*interval_millis),
+                next_run_at: Some(*next_run_at),
+                event_kind: None,
+                object_id: None,
+            },
+            Trigger::Event {
+                event_kind,
+                object_id,
+            } => TriggerView {
+                kind: "event".to_string(),
+                interval_millis: None,
+                next_run_at: None,
+                event_kind: Some(event_kind.clone()),
+                object_id: object_id.map(|i| i.to_hex()),
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
+pub struct RoutineView {
+    pub id: String,
+    pub name: String,
+    pub instruction: String,
+    pub persona_id: Option<String>,
+    pub credential_id: String,
+    pub grant_scope: BTreeMap<String, String>,
+    pub trigger: TriggerView,
+    pub enabled: bool,
+    pub disabled_reason: Option<String>,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub consecutive_failures: u32,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub created_at: i64,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
+    pub last_run_at: Option<i64>,
+}
+
+impl From<&Routine> for RoutineView {
+    fn from(r: &Routine) -> Self {
+        RoutineView {
+            id: r.id.to_hex(),
+            name: r.name.clone(),
+            instruction: r.instruction.clone(),
+            persona_id: r.persona_id.map(|i| i.to_hex()),
+            credential_id: r.credential_id.to_hex(),
+            grant_scope: scope_map(&r.grant_scope),
+            trigger: TriggerView::from(&r.trigger),
+            enabled: r.enabled,
+            disabled_reason: r.disabled_reason.clone(),
+            consecutive_failures: r.consecutive_failures,
+            created_at: r.created_at,
+            last_run_at: r.last_run_at,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
+pub struct RoutineListView {
+    pub routines: Vec<RoutineView>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
+pub struct RoutineRunView {
+    pub id: String,
+    pub routine_id: String,
+    pub session_id: Option<String>,
+    pub trigger_kind: String,
+    pub state: String,
+    pub summary: String,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub started_at: i64,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
+    pub ended_at: Option<i64>,
+}
+
+impl From<&RoutineRun> for RoutineRunView {
+    fn from(r: &RoutineRun) -> Self {
+        RoutineRunView {
+            id: r.id.to_hex(),
+            routine_id: r.routine_id.to_hex(),
+            session_id: r.session_id.map(|i| i.to_hex()),
+            trigger_kind: r.trigger_kind.clone(),
+            state: format!("{:?}", r.state),
+            summary: r.summary.clone(),
+            started_at: r.started_at,
+            ended_at: r.ended_at,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
+pub struct RoutineRunListView {
+    pub runs: Vec<RoutineRunView>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
+pub struct RoutineStandingApprovalView {
+    pub id: String,
+    pub routine_id: String,
+    pub gate_class: String,
+    pub gate_label: String,
+    pub granted_by: String,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub created_at: i64,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub expires_at: i64,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
+    pub revoked_at: Option<i64>,
+}
+
+impl From<&RoutineStandingApproval> for RoutineStandingApprovalView {
+    fn from(a: &RoutineStandingApproval) -> Self {
+        RoutineStandingApprovalView {
+            id: a.id.to_hex(),
+            routine_id: a.routine_id.to_hex(),
+            gate_class: gate_class_key(a.gate_class).to_string(),
+            gate_label: a.gate_class.label().to_string(),
+            granted_by: a.granted_by.to_hex(),
+            created_at: a.created_at,
+            expires_at: a.expires_at,
+            revoked_at: a.revoked_at,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
+pub struct RoutineStandingApprovalListView {
+    pub standing_approvals: Vec<RoutineStandingApprovalView>,
 }
 
 #[cfg(test)]

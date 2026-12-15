@@ -88,7 +88,7 @@ impl Client {
 }
 
 #[test]
-fn http_end_to_end_sign_in_workspace_inbox_layout() {
+fn http_end_to_end_sign_in_workspace_home_layout() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let app = Arc::new(App {
@@ -136,7 +136,7 @@ fn http_end_to_end_sign_in_workspace_inbox_layout() {
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["role"], "Owner");
 
-    // First-run layout opens the inbox.
+    // First-run layout opens the live floor (home).
     let (status, body) = client.call(
         "GET",
         "/api/layout?class=desktop",
@@ -145,7 +145,7 @@ fn http_end_to_end_sign_in_workspace_inbox_layout() {
         None,
     );
     assert_eq!(status, 200, "{body}");
-    assert_eq!(body["document"]["panes"][0]["surface"], "inbox");
+    assert_eq!(body["document"]["panes"][0]["surface"], "home");
 
     // Create a task through its surface endpoint (the generic
     // items route was removed in Phase A); the inbox starts

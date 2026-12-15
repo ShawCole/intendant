@@ -21,6 +21,7 @@ use crate::api::{self, LayoutDocument, PaneState, Session};
 use crate::components::CreateAffordance;
 use crate::icons::Icon as IconGlyph;
 use crate::panes::*;
+use crate::agents::{AgentsPane, ApprovalsPane, FloorPane, RoutinesPane, SessionPane};
 use crate::shell::{
     CreateMenuModal, CreateType, IconRail, RailItem, SidebarGroup, SidebarGroups, SidebarListItem,
     TopBar, WorkspaceSwitcher,
@@ -62,7 +63,11 @@ pub struct ShellSurface {
 }
 
 pub const SHELL_SURFACES: &[ShellSurface] = &[
+    ShellSurface { surface: "home", label: "Home", icon: "home", arg: None },
     ShellSurface { surface: "inbox", label: "Inbox", icon: "inbox", arg: Some("default") },
+    ShellSurface { surface: "approvals", label: "Approvals", icon: "check", arg: None },
+    ShellSurface { surface: "agents", label: "Agents", icon: "spark", arg: None },
+    ShellSurface { surface: "routines", label: "Routines", icon: "clock", arg: None },
     ShellSurface { surface: "files", label: "Files", icon: "folder", arg: None },
     ShellSurface { surface: "tasks", label: "Tasks", icon: "tasks", arg: None },
     ShellSurface { surface: "documents", label: "Documents", icon: "document", arg: None },
@@ -1106,7 +1111,7 @@ fn Shell(
         layout
             .get()
             .and_then(|l| l.panes.get(l.focused).cloned())
-            .unwrap_or_else(|| PaneState::with_arg("inbox", "default"))
+            .unwrap_or_else(|| PaneState::surface("home"))
     });
     let counts_signal: Signal<Option<InboxCountsView>> = counts.into();
 
@@ -1628,6 +1633,107 @@ async fn surface_pane_groups(session: &Session, surface: &str) -> Vec<SidebarGro
     // A failed list leaves the pane empty, never an error wall:
     // the surface itself reports its own load failures.
     match surface {
+        "home" => {
+            let approvals = api::list_approvals(session)
+                .await
+                .map(|v| v.approvals.len())
+                .unwrap_or(0);
+            let sessions = api::list_agent_sessions(session)
+                .await
+                .map(|v| v.sessions)
+                .unwrap_or_default();
+            let working = sessions
+                .iter()
+                .filter(|s| matches!(s.state.as_str(), "Queued" | "Running" | "AwaitingApproval"))
+                .count();
+            let finished = sessions.len() - working;
+            let standing = api::list_routines(session)
+                .await
+                .map(|v| v.routines.iter().filter(|r| r.enabled).count())
+                .unwrap_or(0);
+            vec![SidebarGroup::titled(
+                    "Home",
+                    vec![
+                        SidebarListItem::new("all", "Live floor").icon("home"),
+                        SidebarListItem::new("needs", &format!("Needs you ({approvals})"))
+                            .icon("check"),
+                        SidebarListItem::new("working", &format!("Working now ({working})"))
+                            .icon("spark"),
+                        SidebarListItem::new("finished", &format!("Just finished ({finished})"))
+                            .icon("clock"),
+                        SidebarListItem::new("standing", &format!("Standing work ({standing})"))
+                            .icon("clock"),
+                    ],
+                )
+                .empty_text("The floor is quiet.")]
+        }
+        "routines" => {
+            let routines = api::list_routines(session)
+                .await
+                .map(|v| v.routines)
+                .unwrap_or_default();
+            vec![
+                SidebarGroup::titled(
+                    "Routines",
+                    routines
+                        .iter()
+                        .map(|r| SidebarListItem::new(&r.id, &r.name).icon("clock"))
+                        .collect(),
+                )
+                .empty_text("No routines yet"),
+            ]
+        }
+        "agents" => {
+            let creds = api::list_agent_credentials(session).await;
+            let personas = api::list_personas(session).await;
+            let mut groups = Vec::new();
+            if let Ok(creds) = creds {
+                groups.push(
+                    SidebarGroup::titled(
+                        "Agents",
+                        creds
+                            .credentials
+                            .iter()
+                            .map(|c| SidebarListItem::new(&c.id, &c.label).icon("spark"))
+                            .collect(),
+                    )
+                    .empty_text("No agents yet"),
+                );
+            }
+            if let Ok(personas) = personas {
+                groups.push(
+                    SidebarGroup::titled(
+                        "Personas",
+                        personas
+                            .personas
+                            .iter()
+                            .map(|p| SidebarListItem::new(&p.id, &p.name).icon("user"))
+                            .collect(),
+                    )
+                    .empty_text("No personas yet"),
+                );
+            }
+            groups
+        }
+        "approvals" => {
+            let Ok(list) = api::list_approvals(session).await else {
+                return Vec::new();
+            };
+            vec![SidebarGroup::titled(
+                "Pending",
+                list.approvals
+                    .iter()
+                    .map(|a| {
+                        SidebarListItem::new(
+                            &a.id,
+                            &format!("{} — {}", a.gate_label, a.target),
+                        )
+                        .icon("check")
+                    })
+                    .collect(),
+            )
+            .empty_text("Nothing needs you")]
+        }
         "messages" => {
             let Ok(result) = api::messaging_spaces(session).await else {
                 return Vec::new();
@@ -1913,7 +2019,7 @@ fn SurfacePane(
             if prev.as_deref() == Some(surface.as_str()) {
                 return surface;
             }
-            if surface != "inbox" && surface != "search" && surface != "imports" {
+            if surface != "inbox" && surface != "search" && surface != "imports" && surface != "session" {
                 set_groups.set(None);
                 let session = session.clone();
                 let fetch_surface = surface.clone();
@@ -1930,7 +2036,7 @@ fn SurfacePane(
         {move || {
             let pane = current.get();
             let surface = pane.surface.clone();
-            if surface == "search" || surface == "imports" {
+            if surface == "search" || surface == "imports" || surface == "session" {
                 // No secondary structure: the pane collapses.
                 return view! { <></> }.into_any();
             }
@@ -2099,6 +2205,14 @@ fn PaneBody(pane: PaneState, active: Signal<bool>, nav: Nav) -> impl IntoView {
         "imports" => view! { <ImportsPane /> }.into_any(),
         "export" => view! { <ExportPane /> }.into_any(),
         "search" => view! { <SearchPane nav=nav /> }.into_any(),
+        "home" => view! { <FloorPane initial_arg=arg nav=nav /> }.into_any(),
+        "agents" => view! { <AgentsPane initial_arg=arg nav=nav /> }.into_any(),
+        "routines" => view! { <RoutinesPane initial_arg=arg nav=nav /> }.into_any(),
+        "approvals" => view! { <ApprovalsPane nav=nav /> }.into_any(),
+        "session" => {
+            let session_id = arg.unwrap_or_default();
+            view! { <SessionPane session_id=session_id nav=nav /> }.into_any()
+        }
         _ => {
             let title = pane_title(&pane);
             view! {

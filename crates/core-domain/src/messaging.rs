@@ -425,6 +425,16 @@ impl<S: Store> Domain<S> {
         self.save(coll::MSG_AGENTS, &agent_id.to_hex(), &workspace_id)
     }
 
+    /// Register a new agent actor in the caller's workspace and
+    /// return its id (Phase B: the Agents surface's create path;
+    /// registration is the same record the messaging paths
+    /// write when an agent is first added to a space).
+    pub fn register_agent_actor(&self, ctx: &crate::ActorContext) -> DomainResult<crate::Id> {
+        let agent_id = self.new_id();
+        self.register_agent(ctx.workspace_id, agent_id)?;
+        Ok(agent_id)
+    }
+
     // ------------------------------------------------ space creation
 
     fn create_space_record(

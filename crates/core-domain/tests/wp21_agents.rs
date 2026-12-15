@@ -466,3 +466,76 @@ fn member_role_and_invoker_rules_hold_for_stop() {
     let session = rig.domain.run_session(session.id).unwrap();
     assert!(rig.domain.stop_session(&other_ctx, session.id).is_err());
 }
+
+#[test]
+fn session_run_never_clobbers_the_agents_credential() {
+    // Regression (Phase B, 2026-12-15): dispatch_as touched the
+    // credential by saving the caller's object. Session
+    // execution passes a SYNTHETIC credential (label "session",
+    // the session's effective scope, an empty secret hash)
+    // under the real credential's id, so one session run
+    // overwrote the agent's stored credential — label, granted
+    // scope and secret hash — on the first dispatched call.
+    let rig = rig();
+    let issued = rig
+        .domain
+        .issue_credential(
+            &rig.owner_ctx,
+            rig.agent,
+            true,
+            "agent key",
+            Scope::read_and_write(),
+            None,
+        )
+        .unwrap();
+    let cred = issued.credential.clone();
+    let persona = rig
+        .domain
+        .create_persona(
+            &rig.owner_ctx,
+            "Reader",
+            Scope::custom(&[("Tasks", ScopeLevel::Read)]).unwrap(),
+        )
+        .unwrap();
+    let plan = vec![call("task.list", json!({}))];
+    let session = rig
+        .domain
+        .invoke_agent(
+            &rig.owner_ctx,
+            cred.id,
+            Some(persona.id),
+            "look",
+            plan,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+    let session = rig.domain.run_session(session.id).unwrap();
+    assert_eq!(session.state, AgentSessionState::Completed);
+    let stored = rig
+        .domain
+        .list_credentials(&rig.owner_ctx)
+        .unwrap()
+        .into_iter()
+        .find(|c| c.id == cred.id)
+        .expect("the credential is still listed");
+    assert_eq!(
+        stored.label, "agent key",
+        "the label survives a session run"
+    );
+    assert_eq!(
+        stored.scope.level("Tasks"),
+        ScopeLevel::Write,
+        "the granted scope is not narrowed by a persona-capped session"
+    );
+    assert_eq!(
+        stored.secret_hash, cred.secret_hash,
+        "the secret hash survives, so the secret keeps working"
+    );
+    let who = rig
+        .domain
+        .dispatch(&issued.secret, "session.whoami", &json!({}))
+        .expect("external dispatch with the secret still authenticates");
+    assert_eq!(who["holder_is_agent"], json!(true));
+}

@@ -1331,3 +1331,286 @@ impl Default for LiveConnection {
         Self::new(30_000.0)
     }
 }
+
+// ----------------------------------------------------------------
+// Agents, sessions, approvals, routines (Phase B, the witness
+// layer). One function per transport route; wire types are the
+// protocol views, as everywhere in this client.
+
+pub async fn list_personas(session: &Session) -> Result<PersonaListView, ApiError> {
+    call(Some(session), "GET", "/api/agents/personas", None).await
+}
+
+pub async fn create_persona(
+    session: &Session,
+    name: &str,
+    scope_preset: &str,
+) -> Result<PersonaView, ApiError> {
+    call(
+        Some(session),
+        "POST",
+        "/api/agents/personas",
+        Some(json!({ "name": name, "scope_preset": scope_preset })),
+    )
+    .await
+}
+
+pub async fn list_agent_credentials(
+    session: &Session,
+) -> Result<AgentCredentialListView, ApiError> {
+    call(Some(session), "GET", "/api/agents/credentials", None).await
+}
+
+pub async fn create_agent(
+    session: &Session,
+    label: &str,
+    scope_preset: &str,
+) -> Result<IssuedAgentView, ApiError> {
+    call(
+        Some(session),
+        "POST",
+        "/api/agents",
+        Some(json!({ "label": label, "scope_preset": scope_preset })),
+    )
+    .await
+}
+
+pub async fn revoke_agent_credential(
+    session: &Session,
+    credential_id: &str,
+) -> Result<AgentCredentialView, ApiError> {
+    call(
+        Some(session),
+        "POST",
+        &format!("/api/agents/credentials/{credential_id}/revoke"),
+        Some(json!({})),
+    )
+    .await
+}
+
+pub async fn invoke_agent(
+    session: &Session,
+    credential_id: &str,
+    persona_id: Option<&str>,
+    instruction: &str,
+) -> Result<AgentSessionView, ApiError> {
+    call(
+        Some(session),
+        "POST",
+        "/api/agents/invoke",
+        Some(json!({
+            "credential_id": credential_id,
+            "persona_id": persona_id,
+            "instruction": instruction,
+        })),
+    )
+    .await
+}
+
+pub async fn list_agent_sessions(
+    session: &Session,
+) -> Result<AgentSessionListView, ApiError> {
+    call(Some(session), "GET", "/api/agents/sessions", None).await
+}
+
+pub async fn get_agent_session(
+    session: &Session,
+    id: &str,
+) -> Result<AgentSessionView, ApiError> {
+    call(
+        Some(session),
+        "GET",
+        &format!("/api/agents/sessions/{id}"),
+        None,
+    )
+    .await
+}
+
+pub async fn run_agent_session(
+    session: &Session,
+    id: &str,
+) -> Result<AgentSessionView, ApiError> {
+    call(
+        Some(session),
+        "POST",
+        &format!("/api/agents/sessions/{id}/run"),
+        Some(json!({})),
+    )
+    .await
+}
+
+pub async fn stop_agent_session(
+    session: &Session,
+    id: &str,
+) -> Result<AgentSessionView, ApiError> {
+    call(
+        Some(session),
+        "POST",
+        &format!("/api/agents/sessions/{id}/stop"),
+        Some(json!({})),
+    )
+    .await
+}
+
+pub async fn steer_agent_session(
+    session: &Session,
+    id: &str,
+    text: &str,
+) -> Result<AgentSessionView, ApiError> {
+    call(
+        Some(session),
+        "POST",
+        &format!("/api/agents/sessions/{id}/steer"),
+        Some(json!({ "text": text })),
+    )
+    .await
+}
+
+pub async fn list_approvals(session: &Session) -> Result<ApprovalListView, ApiError> {
+    call(Some(session), "GET", "/api/approvals", None).await
+}
+
+pub async fn decide_approval(
+    session: &Session,
+    id: &str,
+    approve: bool,
+) -> Result<AgentSessionView, ApiError> {
+    call(
+        Some(session),
+        "POST",
+        &format!("/api/approvals/{id}/decide"),
+        Some(json!({ "approve": approve })),
+    )
+    .await
+}
+
+pub async fn list_agent_standing(
+    session: &Session,
+    agent_id: &str,
+) -> Result<AgentStandingApprovalListView, ApiError> {
+    call(
+        Some(session),
+        "GET",
+        &format!("/api/agents/{agent_id}/standing-approvals"),
+        None,
+    )
+    .await
+}
+
+pub async fn grant_agent_standing(
+    session: &Session,
+    agent_id: &str,
+    gate_class: &str,
+    days: i64,
+) -> Result<AgentStandingApprovalView, ApiError> {
+    call(
+        Some(session),
+        "POST",
+        &format!("/api/agents/{agent_id}/standing-approvals"),
+        Some(json!({ "gate_class": gate_class, "days": days })),
+    )
+    .await
+}
+
+pub async fn revoke_agent_standing(
+    session: &Session,
+    id: &str,
+) -> Result<AgentStandingApprovalView, ApiError> {
+    call(
+        Some(session),
+        "POST",
+        &format!("/api/agents/standing-approvals/{id}/revoke"),
+        Some(json!({})),
+    )
+    .await
+}
+
+pub async fn list_routines(session: &Session) -> Result<RoutineListView, ApiError> {
+    call(Some(session), "GET", "/api/routines", None).await
+}
+
+pub async fn create_routine(
+    session: &Session,
+    body: Value,
+) -> Result<RoutineView, ApiError> {
+    call(Some(session), "POST", "/api/routines", Some(body)).await
+}
+
+pub async fn set_routine_enabled(
+    session: &Session,
+    id: &str,
+    enabled: bool,
+) -> Result<RoutineView, ApiError> {
+    let verb = if enabled { "enable" } else { "disable" };
+    call(
+        Some(session),
+        "POST",
+        &format!("/api/routines/{id}/{verb}"),
+        Some(json!({})),
+    )
+    .await
+}
+
+pub async fn run_routine(session: &Session, id: &str) -> Result<RoutineRunView, ApiError> {
+    call(
+        Some(session),
+        "POST",
+        &format!("/api/routines/{id}/run"),
+        Some(json!({})),
+    )
+    .await
+}
+
+pub async fn list_routine_runs(
+    session: &Session,
+    id: &str,
+) -> Result<RoutineRunListView, ApiError> {
+    call(
+        Some(session),
+        "GET",
+        &format!("/api/routines/{id}/runs"),
+        None,
+    )
+    .await
+}
+
+pub async fn list_routine_standing(
+    session: &Session,
+    routine_id: &str,
+) -> Result<RoutineStandingApprovalListView, ApiError> {
+    call(
+        Some(session),
+        "GET",
+        &format!("/api/routines/{routine_id}/standing-approvals"),
+        None,
+    )
+    .await
+}
+
+pub async fn grant_routine_standing(
+    session: &Session,
+    routine_id: &str,
+    gate_class: &str,
+    days: i64,
+) -> Result<RoutineStandingApprovalView, ApiError> {
+    call(
+        Some(session),
+        "POST",
+        &format!("/api/routines/{routine_id}/standing-approvals"),
+        Some(json!({ "gate_class": gate_class, "days": days })),
+    )
+    .await
+}
+
+pub async fn revoke_routine_standing(
+    session: &Session,
+    id: &str,
+) -> Result<RoutineStandingApprovalView, ApiError> {
+    call(
+        Some(session),
+        "POST",
+        &format!("/api/routines/standing-approvals/{id}/revoke"),
+        Some(json!({})),
+    )
+    .await
+}

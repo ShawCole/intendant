@@ -2524,3 +2524,155 @@ code lands, not retrospectively.
      measured at this landing: wasm 699,084 B gzipped + JS
      glue 8,601 B gzipped, about 708 KB gzipped total
      (reported, not gated, per entry 235).
+
+241. Phase B transport — the agent layer's first wire
+     (2026-12-15). The M4 domain (personas, sessions, gates,
+     approvals, standing approvals, routines) had no transport;
+     this entry records its HTTP surface. (a) Protocol views:
+     Persona, AgentCredential, IssuedAgent (the one-time secret
+     rides only this response; the domain stores its hash),
+     AgentSession (plan, transcript, changed items), Approval
+     Request, both Standing Approval kinds, Routine, Routine
+     Run. A scope renders as its surface map with level names;
+     plan params stay serde_json::Value with an explicit TS
+     type, following the RowView precedent. (b) Routes live in
+     the M5 router; its dispatch set gains agents, approvals
+     and routines. Route shapes mirror domain functions one to
+     one; invoke derives the plan server-side from the
+     instruction via plan_from_instruction, the runner
+     contract's template language. (c) Creating an agent mints
+     and registers an agent actor (a new public domain fn
+     wrapping the messaging registry's private path) and
+     issues its credential in one call. (d) Scope presets on
+     create bodies resolve unknown or absent names to Read
+     Only — a malformed body narrows, never widens. (e) Two
+     transport-side values are computed from the transport's
+     clock because the domain takes them as parameters:
+     standing-approval expiry (days, default 30) and a
+     schedule trigger's first run. (f) call_target gains a
+     fallback set (to, path, title, name) after the original
+     id-shaped keys: a mail send's Approval Request previously
+     presented an empty target, and the approval card's
+     contract is action, target and reason. (g) Approval
+     expiry stays at the domain's recorded one hour; the
+     design brief's 72-hour recommendation is NOT adopted —
+     recorded here as an open divergence for the owner.
+     Verified end to end against the live deployment
+     (verify-phaseB-api.py): agent creation and credential
+     listing, a Read Only persona cap refusing a write and the
+     refusal recorded as a tool error while the session
+     completes, a gated mail send parking and resuming on
+     approval, a decline skipping the call, standing cover
+     running a session without parking, steer and stop, and a
+     routine running, logging, taking cover and disabling.
+
+## 242. Phase B pass 2: the witness surfaces in the UI — and a credential-clobbering bug they caught (2026-12-15)
+
+The Agents surface, the Session view and the Approvals queue
+are built in the Leptos UI and verified live (Playwright,
+zero page errors): an approval decided in the queue
+completes the session it parked; the session view shows the
+step trail as the primary column with the plan, changed
+items and any pending approval in place; the Agents surface
+carries agent creation (the secret is shown once), standing
+approvals per gate class, personas, invocation and the
+session list. Bundle: 808 KB gz of wasm (708 KB at Phase A)
+— reported, not gated (ledger 235).
+
+The verification caught a pre-existing M5 domain bug of the
+serious kind. `dispatch_as` ended by saving the caller's
+credential object as the "touch" that updates last use.
+Session execution dispatches under a SYNTHETIC credential
+— label "session", the session's effective scope, an empty
+secret hash — that shares the real credential's id, so the
+first call of the first session run overwrote the agent's
+stored credential: the label became "session", the granted
+scope was replaced by that session's effective scope (a
+persona-capped run would have narrowed the agent
+permanently), and the secret hash was wiped, after which
+the agent's secret could no longer authenticate an external
+call. The Agents list showing every exercised agent as
+"session" is what surfaced it. Fix: the touch now loads
+the stored record and updates only its last_used_at;
+regression test `session_run_never_clobbers_the_agents_credential`
+(wp21). Workspaces where sessions ran under the old code
+may already hold clobbered records; on this box those are
+only the programme's own verification workspaces, swept at
+landing.
+
+## 243. Phase B pass 3: the live floor is Home (2026-12-15)
+
+The floor (brief section 2) is built and is what the app
+opens on: the first-run layout's single pane is now Home
+(saved layouts restore as saved — the layout contract is
+unchanged), Home sits first on the rail, and its structure
+pane carries the four zones with live counts. The floor
+itself shows Needs you (approval cards, decidable in
+place), Working now (live sessions with their latest
+step), Just finished (the last eight settled sessions with
+their result or failure), and Standing work (routines with
+their trigger and last run; a row opens the run's session).
+It refreshes every five seconds while mounted. Verified
+live with a fresh account: opens on the floor, zones and
+empty states render, seeded work appears by poll, a
+decision taken on the floor completes the session and the
+session lands under Just finished — zero page errors.
+
+## 244. Phase B pass 4: presence and the visible cursor (2026-12-15)
+
+Attribution first: sessions now name their agent by its
+credential label everywhere they appear — the session view's
+header and the floor's session rows (falling back to a
+shortened id when no credential matches). The cursor
+(brief section 3, recommended default: on, with a
+per-member mute) rides the latest step of a live session in
+its session view: a flag reading "<agent> is here" under
+the current trail entry, moving as the session advances on
+the existing three-second refresh. The mute is a header
+toggle stored per browser profile; the flag is gone when
+muted and the toggle offers it back. Verified live on a
+gate-parked session: flag present with the agent's label,
+header attribution correct, mute hides it — zero page
+errors. The item-scoped collaborative presence from M5
+(documents, canvases, calls) is untouched; the floor's
+Working now zone is the witness-side presence surface.
+
+## 245. Phase B pass 5: replay and the why-panel (2026-12-15)
+
+Two brief section 3/6 deliverables in the session view.
+Replay (recommended default: act-level step-through): a
+settled session offers Replay; the trail then reveals one
+entry at a time with Prev/Next and a step counter, the
+plan column counts acts applied up to the current step,
+and Exit replay restores the full record. Why-panel: the
+session view's side column now answers, from the record
+alone, why the work ran (invoked directly, for a task, or
+started by a named routine), under what boundaries (the
+persona cap by name, and the effective scope the session
+was invoked with — AgentSessionView gained effective_scope
+for this), and what was decided on the way (every gate,
+approval request, decision and steering entry from the
+transcript, verbatim). Verified live on a session with a
+real gate decision: origin, scope line and the approval
+decision all render; replay hides later entries, advances
+one step at a time, and exits clean — zero page errors.
+
+## 246. Phase B pass 6: the Routines surface (2026-12-15)
+
+The witness cluster is complete on the rail: Home,
+Approvals, Agents, Routines. The Routines pane follows
+the brief section 5 creation order — name, agent and
+optional persona cap (define), instruction (content),
+trigger and grant scope (boundaries) — and each routine's
+detail carries pause/resume, Run now, its standing
+approvals with grant/revoke, and the run log; a run row
+opens the run's session view. The floor's Standing work
+zone now has its full surface behind it. Verified live
+end to end in the browser: routine created through the
+form on an hourly schedule, standing cover granted for
+the mail gate, a manual run completed and logged, the
+routine paused from the list — zero page errors. (One
+check in the first verification run read the page before
+the post-grant reload landed and reported the grant
+missing; a slower diagnostic pass confirmed the grant in
+place — a script timing artifact, not a product defect.)

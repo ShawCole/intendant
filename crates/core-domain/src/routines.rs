@@ -256,6 +256,25 @@ impl<S: Store + BlobStore> Domain<S> {
 
     /// Standing approvals expiring within the warning window —
     /// the expiry warnings the owner sees before cover lapses.
+    /// All standing approvals recorded for one Routine,
+    /// newest first (Phase B: the Routines surface's cover
+    /// list; the warnings list below is the expiring subset
+    /// across the workspace).
+    pub fn list_routine_standing_approvals(
+        &self,
+        ctx: &ActorContext,
+        routine_id: Id,
+    ) -> DomainResult<Vec<StandingApproval>> {
+        let _ = self.require_routine(ctx, routine_id)?;
+        let all: Vec<StandingApproval> = self.scan(crate::coll::STANDING_APPROVALS, "")?;
+        let mut out: Vec<_> = all
+            .into_iter()
+            .filter(|a| a.routine_id == routine_id)
+            .collect();
+        out.sort_by_key(|a| std::cmp::Reverse(a.created_at));
+        Ok(out)
+    }
+
     pub fn standing_approval_warnings(
         &self,
         ctx: &ActorContext,

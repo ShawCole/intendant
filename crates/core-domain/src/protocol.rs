@@ -504,13 +504,24 @@ impl<S: Store + BlobStore> Domain<S> {
     }
 
     fn touch_credential(&self, credential: &ProtocolCredential) -> DomainResult<()> {
-        let mut updated = credential.clone();
-        updated.last_used_at = Some(self.now());
-        self.save(
-            crate::coll::PROTOCOL_CREDENTIALS,
-            &updated.id.to_hex(),
-            &updated,
-        )
+        // Touch the STORED record, never the caller's object:
+        // session execution dispatches under a synthetic
+        // credential that shares the real credential's id
+        // (label "session", the session's effective scope, no
+        // secret hash). Saving the passed object would clobber
+        // the real record — label, granted scope and secret
+        // hash — on every session call.
+        let stored: Option<ProtocolCredential> =
+            self.load(crate::coll::PROTOCOL_CREDENTIALS, &credential.id.to_hex())?;
+        if let Some(mut updated) = stored {
+            updated.last_used_at = Some(self.now());
+            self.save(
+                crate::coll::PROTOCOL_CREDENTIALS,
+                &updated.id.to_hex(),
+                &updated,
+            )?;
+        }
+        Ok(())
     }
 
     // -------------------------------------------------- catalogue

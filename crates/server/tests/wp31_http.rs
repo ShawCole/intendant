@@ -156,5 +156,5 @@ fn resolve_and_restore_over_http() {
         None,
     );
     assert_eq!(status, 200, "restore: {body}");
-    assert_eq!(body["document"]["panes"][0]["surface"], "inbox");
+    assert_eq!(body["document"]["panes"][0]["surface"], "home");
 }

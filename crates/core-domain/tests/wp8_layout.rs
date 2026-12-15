@@ -58,7 +58,7 @@ fn add_member(rig: &Rig, email: &str) -> intendant_core_domain::ActorContext {
 }
 
 #[test]
-fn first_run_opens_the_unified_inbox_as_the_single_pane() {
+fn first_run_opens_the_live_floor_as_the_single_pane() {
     let rig = rig();
     let layout = rig
         .domain
@@ -66,7 +66,7 @@ fn first_run_opens_the_unified_inbox_as_the_single_pane() {
         .unwrap();
     let panes = layout.document["panes"].as_array().unwrap();
     assert_eq!(panes.len(), 1);
-    assert_eq!(panes[0]["surface"], "inbox");
+    assert_eq!(panes[0]["surface"], "home");
     assert_eq!(layout.document["focused"], 0);
 }
 
@@ -102,13 +102,13 @@ fn layout_is_keyed_by_member_workspace_and_device_class() {
         .unwrap();
     // Another member, same class: first-run layout, not the owner's.
     let theirs = rig.domain.get_layout(&member_ctx, DEVICE_DESKTOP).unwrap();
-    assert_eq!(theirs.document["panes"][0]["surface"], "inbox");
+    assert_eq!(theirs.document["panes"][0]["surface"], "home");
     // Same member, mobile class: independent.
     let mobile = rig
         .domain
         .get_layout(&rig.owner_ctx, DEVICE_MOBILE)
         .unwrap();
-    assert_eq!(mobile.document["panes"][0]["surface"], "inbox");
+    assert_eq!(mobile.document["panes"][0]["surface"], "home");
     // Same member, desktop class: the saved document (D9 within-class sync).
     let mine = rig
         .domain
@@ -201,5 +201,5 @@ fn test14_sign_out_clears_stored_layouts() {
         .domain
         .get_layout(&rig.owner_ctx, DEVICE_DESKTOP)
         .unwrap();
-    assert_eq!(after.document["panes"][0]["surface"], "inbox");
+    assert_eq!(after.document["panes"][0]["surface"], "home");
 }

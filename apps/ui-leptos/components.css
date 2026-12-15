@@ -2995,3 +2995,278 @@
   padding: var(--space-2) var(--space-3);
   font-size: var(--text-sm);
 }
+
+/* ------------------------------------------------ witness layer
+   (Phase B): agents, sessions, approvals, the floor, routines.
+   The trail is the primary column of the session view; every
+   other surface here is a list of cards or rows in the house
+   idiom. */
+.wit-error {
+  color: var(--color-status-danger);
+  background: var(--color-hover-wash);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-3);
+}
+.wit-toolbar {
+  display: flex;
+  gap: var(--space-2);
+  margin: var(--space-3) 0;
+}
+.wit-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 var(--space-4);
+  max-width: 560px;
+}
+.wit-form label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+.wit-form-inline {
+  flex-direction: row;
+  align-items: flex-end;
+  max-width: none;
+  flex-wrap: wrap;
+}
+.wit-secret {
+  border: 1px solid var(--color-status-warning);
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+  margin: var(--space-3) 0;
+  max-width: 640px;
+}
+.wit-secret-value {
+  word-break: break-all;
+  font-size: 13px;
+}
+.wit-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: var(--space-2) 0 var(--space-4);
+}
+.wit-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+}
+.wit-row-selected {
+  border-color: var(--color-accent-primary);
+  background: var(--color-selected-wash);
+}
+.wit-row-link {
+  cursor: pointer;
+}
+.wit-row-link:hover {
+  background: var(--color-hover-wash);
+}
+.wit-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.wit-row-title {
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+.wit-detail {
+  border-top: 1px solid var(--color-border-default);
+  margin-top: var(--space-3);
+  padding-top: var(--space-2);
+}
+.wit-chip {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--color-border-default);
+  white-space: nowrap;
+}
+.wit-chip-running {
+  color: var(--color-status-info);
+  border-color: var(--color-status-info);
+}
+.wit-chip-waiting {
+  color: var(--color-status-warning);
+  border-color: var(--color-status-warning);
+}
+.wit-chip-done {
+  color: var(--color-status-success);
+  border-color: var(--color-status-success);
+}
+.wit-chip-failed {
+  color: var(--color-status-danger);
+  border-color: var(--color-status-danger);
+}
+.wit-chip-queued,
+.wit-chip-stopped {
+  color: var(--color-text-secondary);
+}
+.wit-card {
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-raised);
+  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-width: 640px;
+}
+.wit-card-gate {
+  border-color: var(--color-status-warning);
+}
+.wit-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+.wit-gate-label {
+  font-weight: 700;
+  text-transform: capitalize;
+}
+.wit-card-action {
+  font-size: 13px;
+}
+.wit-card-reason {
+  color: var(--color-text-secondary);
+  margin: 0;
+  white-space: pre-line;
+}
+.wit-card-actions {
+  display: flex;
+  gap: var(--space-2);
+}
+.wit-session-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.wit-session-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: var(--space-4);
+  align-items: start;
+}
+.wit-trail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.wit-step {
+  border-left: 3px solid var(--color-border-default);
+  padding: var(--space-1) var(--space-3);
+}
+.wit-step-act {
+  border-left-color: var(--color-accent-primary);
+}
+.wit-step-error {
+  border-left-color: var(--color-status-danger);
+}
+.wit-step-gate {
+  border-left-color: var(--color-status-warning);
+}
+.wit-step-steer {
+  border-left-color: var(--color-status-info);
+}
+.wit-step-outcome {
+  border-left-color: var(--color-status-success);
+}
+.wit-step-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+}
+.wit-step-label {
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--color-text-secondary);
+}
+.wit-step-text {
+  font-size: 12.5px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--color-text-primary);
+}
+.wit-side {
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-lg);
+  padding: var(--space-3);
+  background: var(--color-surface-raised);
+}
+.wit-plan {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.wit-plan-row {
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+}
+.wit-plan-done {
+  color: var(--color-text-tertiary);
+  text-decoration: line-through;
+}
+.wit-plan-current {
+  background: var(--color-accent-wash);
+  color: var(--color-text-primary);
+  font-weight: 600;
+}
+.wit-zones {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: var(--space-4);
+  align-items: start;
+}
+.wit-zone {
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-lg);
+  padding: var(--space-3);
+  background: var(--color-surface-base);
+}
+
+/* The agent cursor (brief section 3): a labeled flag on the
+   latest step of a live session — where the agent is now. */
+.wit-cursor {
+  margin: var(--space-1) 0 var(--space-2);
+}
+.wit-cursor-flag {
+  display: inline-block;
+  background: var(--color-accent-primary);
+  color: var(--color-accent-on-primary);
+  border-radius: 999px;
+  padding: 1px 10px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* Replay controls + the why-panel (brief sections 3, 6). */
+.wit-replay-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-2) 0;
+}
+.wit-why-line {
+  font-size: 12px;
+  color: var(--color-text-secondary, inherit);
+  margin: var(--space-1) 0;
+}
+
+.wit-row-selected {
+  outline: 2px solid var(--color-accent-primary);
+  outline-offset: -2px;
+}
