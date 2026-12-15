@@ -2676,3 +2676,31 @@ check in the first verification run read the page before
 the post-grant reload landed and reported the grant
 missing; a slower diagnostic pass confirmed the grant in
 place — a script timing artifact, not a product defect.)
+
+## 247. Phase B landing (2026-12-15)
+
+Phase B (path items 9-16) is landed: publish repo main
+720bb25. Gates: scripts/check.sh exit 0 on BOTH toolchains
+(VM Nix 1.94.0 and rustup stable 1.100.1), 574 tests
+passed, 0 failed — the count reconciles as Phase A's 573
+plus the wp21 credential-clobber regression test. Getting
+there took a formatting pass over the Phase B edits and
+four test updates for the B13 default change (wp8 in
+entry 243; wp31_shell, server_smoke and wp31_http at
+landing — each asserted the old inbox first-run layout;
+the product change stands, the tests now encode it).
+Housekeeping: the Phase B verification accounts are swept
+(backup table records_backup_phaseb_20261215; 503 records
+deleted; the box is back to Shaw's three accounts plus
+the kept demo workspace — 4 users, 4 workspaces, 1,129
+records), and a post-sweep smoke against the demo account
+reads every witness endpoint at 200. Live bundle: 853 KB
+gzipped wasm, up from Phase A's ~708 KB — reported, not
+gated, per the standing rule. CI: runs 47 (Wave 1) and 48
+(Phase A) are now CONFIRMED success — the unauthenticated
+API answered this time; run 49 for this landing was still
+in progress when this entry was written. The runner
+remains the deterministic simulated one and the surfaces
+say so; no live model wire is claimed. Approval expiry
+stays at the domain's one hour (entry 241) until Shaw
+rules otherwise.
