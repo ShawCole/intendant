@@ -6974,8 +6974,7 @@ pub fn CrmPane(
                         if let Some(eid) = field_id_by_name(&objs.contacts, "emails") {
                             let emails = record
                                 .get(&eid)
-                                .get("value")
-                                .and_then(|v| v.as_array())
+                                .as_array()
                                 .map(|arr| {
                                     arr.iter()
                                         .filter_map(|e| e.as_str())
@@ -7004,7 +7003,7 @@ pub fn CrmPane(
                         }
                         if let Some(vid) = field_id_by_name(&objs.opportunities, "value") {
                             let v = record.get(&vid);
-                            if v.get("type").and_then(|t| t.as_str()) == Some("Currency") {
+                            if v.is_object() {
                                 parts.push(crate::crm::format_currency(&v));
                             }
                         }
@@ -7092,6 +7091,39 @@ pub fn CrmPane(
                 let tab_opps = section2_records.clone();
                 let tab_people_title = section1_title.clone();
                 let tab_opps_title = section2_title.clone();
+                // Wrong Guess (a record action, not a
+                // routine): the recipient is the contact's
+                // own first email, or for a company its
+                // first person's.
+                let (wg_email, wg_name): (Option<String>, Option<String>) = {
+                    let email_of = |rec: &crate::crm::RecordData| -> Option<String> {
+                        let fid = field_id_by_name(&objs.contacts, "emails")?;
+                        let v = rec.get(&fid);
+                        v.as_array()?.first()?.as_str().map(str::to_string)
+                    };
+                    if kind == "contact" {
+                        (email_of(&record), Some(title.clone()))
+                    } else if kind == "company" {
+                        match section1_records.first() {
+                            Some(person) => {
+                                match objs.contacts.rows.iter().find(|r| r.id == person.id) {
+                                    Some(row) => {
+                                        let rd = crate::crm::RecordData {
+                                            id: row.id.clone(),
+                                            values: row.values.clone(),
+                                        };
+                                        (email_of(&rd), Some(person.name.clone()))
+                                    }
+                                    None => (None, None),
+                                }
+                            }
+                            None => (None, None),
+                        }
+                    } else {
+                        (None, None)
+                    }
+                };
+                let wg_title = title.clone();
                 let call_names: Vec<String> = {
                     let mut v = vec![title.clone()];
                     v.extend(section1_records.iter().map(|r| r.name.clone()));
@@ -7333,8 +7365,146 @@ pub fn CrmPane(
                                 }
                                     .into_any()
                             };
+                            let wg_block = if kind == "company" || kind == "contact" {
+                                let guesses: Vec<&DiscussionCommentView> = comments_now
+                                    .iter()
+                                    .filter(|c| c.text.starts_with("Wrong guess sent"))
+                                    .collect();
+                                let count = guesses.len();
+                                let latest = guesses
+                                    .iter()
+                                    .map(|c| c.created_at)
+                                    .max()
+                                    .unwrap_or(0);
+                                let now_ms = js_sys::Date::now() as i64;
+                                let capped =
+                                    count > 0 && now_ms - latest < 7 * 24 * 3600 * 1000;
+                                let causes = [
+                                    "the pricing page was confusing",
+                                    "onboarding took too long",
+                                    "you were waiting on a feature we have not shipped yet",
+                                    "the timing was wrong for the team",
+                                ];
+                                let cause = causes[count % causes.len()].to_string();
+                                let session_wg = session_tab.clone();
+                                let rid_wg = record_id_now.clone();
+                                let act_wg = act_tab.clone();
+                                let session_fix = session_tab.clone();
+                                let rid_fix = record_id_now.clone();
+                                let act_fix = act_tab.clone();
+                                let email_wg = wg_email.clone();
+                                let name_wg = wg_name.clone();
+                                let title_fix = wg_title.clone();
+                                view! {
+                                    <div>
+                                        <p class="muted">
+                                            {format!(
+                                                "Wrong Guess \u{00b7} {count} sent \u{00b7} a deliberately wrong guess about why they went quiet, drafted in Mail for your approval; corrections land here as comments."
+                                            )}
+                                        </p>
+                                        {if capped {
+                                            view! {
+                                                <p class="muted">
+                                                    "One per week \u{2014} the last guess is still fresh."
+                                                </p>
+                                            }
+                                                .into_any()
+                                        } else if email_wg.is_none() {
+                                            view! {
+                                                <p class="muted">
+                                                    "No email on this record to guess at."
+                                                </p>
+                                            }
+                                                .into_any()
+                                        } else {
+                                            view! {
+                                                <crate::components::SecondaryButton
+                                                    on_click=Callback::new(move |_| {
+                                                        let session = session_wg.clone();
+                                                        let rid = rid_wg.clone();
+                                                        let act = act_wg.clone();
+                                                        let email = email_wg.clone().unwrap_or_default();
+                                                        let first = name_wg
+                                                            .clone()
+                                                            .unwrap_or_default()
+                                                            .split_whitespace()
+                                                            .next()
+                                                            .unwrap_or("there")
+                                                            .to_string();
+                                                        let cause = cause.clone();
+                                                        act(Box::pin(async move {
+                                                            let conns = api::provider_connections(
+                                                                    &session,
+                                                                )
+                                                                .await?;
+                                                            let first_conn = conns
+                                                                .connections
+                                                                .first()
+                                                                .ok_or_else(|| api::ApiError {
+                                                                    status: 0,
+                                                                    class: "local".to_string(),
+                                                                    message: "Connect mail before sending a wrong guess."
+                                                                        .to_string(),
+                                                                })?;
+                                                            let body = serde_json::json!({
+                                                                "connection_id": first_conn.id.to_hex(),
+                                                                "to": [email],
+                                                                "subject": format!("Quick question, {first}"),
+                                                                "body": format!("Hi {first} \u{2014} quick guess from my side: most teams go quiet on us because {cause}. If that is off, it probably is \u{2014} what actually got in the way?"),
+                                                            });
+                                                            api::create_draft(&session, body).await?;
+                                                            api::crm_add_record_comment(
+                                                                    &session,
+                                                                    &rid,
+                                                                    &format!("Wrong guess sent \u{2014} guessed: {cause}. The draft is waiting in Mail for approval."),
+                                                                )
+                                                                .await?;
+                                                            set_record_refresh.update(|n| *n += 1);
+                                                            Ok(())
+                                                        }));
+                                                    })
+                                                >
+                                                    "Draft a wrong guess"
+                                                </crate::components::SecondaryButton>
+                                            }
+                                                .into_any()
+                                        }}
+                                        {if count >= 3 {
+                                            view! {
+                                                <crate::components::SecondaryButton
+                                                    on_click=Callback::new(move |_| {
+                                                        let session = session_fix.clone();
+                                                        let rid = rid_fix.clone();
+                                                        let act = act_fix.clone();
+                                                        let task_title = format!("Fix what the corrections point at \u{2014} {title_fix}");
+                                                        act(Box::pin(async move {
+                                                            api::create_task_for_record(
+                                                                    &session,
+                                                                    &rid,
+                                                                    &task_title,
+                                                                )
+                                                                .await?;
+                                                            set_record_refresh.update(|n| *n += 1);
+                                                            Ok(())
+                                                        }));
+                                                    })
+                                                >
+                                                    "Propose fix task"
+                                                </crate::components::SecondaryButton>
+                                            }
+                                                .into_any()
+                                        } else {
+                                            view! { <span></span> }.into_any()
+                                        }}
+                                    </div>
+                                }
+                                    .into_any()
+                            } else {
+                                view! { <span></span> }.into_any()
+                            };
                             return view! {
                                 <div>
+                                    {wg_block}
                                     {list}
                                     <div class="row">
                                         <input

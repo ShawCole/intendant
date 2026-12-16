@@ -3220,3 +3220,53 @@ I do next?" shows all three calls, and the results
 carry the company's domain, a discussion note posted
 to the record, and the file linked to it; zero page
 errors.
+
+## 265. Phase D templates pass (2026-12-16)
+
+The routines form and the record page gained the two
+template behaviours. The routines create form now sends
+the routine's "only run if" condition (the field existed
+in the domain since ledger 258; the form had no input
+for it) and offers the event trigger as a picker over
+the three event kinds the domain emits (call ended,
+mail received, task created) with the free-text field
+kept for custom kinds. A Templates row prefills the
+whole form with the "Move deals after calls" routine
+(the acceptance configuration verbatim). A template is
+a prefill, not a new routine kind: what is stored is an
+ordinary routine, editable before and after creation.
+
+The Wrong Guess is a record action, not a routine (the
+loop it comes from is a human habit, not a schedule).
+On a company or contact record's Discussion tab it
+drafts the deliberately-wrong-cause email through
+Mail's existing draft flow — the draft waits for the
+owner's approval and is never auto-sent — and records
+a marker comment on the record ("Wrong guess sent —").
+The count of markers is the state: causes rotate by
+count from a fixed list of four, the weekly cap reads
+the newest marker's timestamp (at most one guess per
+record per week), and at three or more markers the tab
+offers "Propose fix task", filing a task against the
+record. The recipient is the contact's own first email,
+or for a company its first person's. Corrections are
+expected back as replies and land on the record as
+discussion comments, where the count of guesses and
+the corrections sit side by side.
+
+Verification found a real defect class in the record
+page, fixed in the same pass: the UI's record values
+are the unwrapped cell values (the row conversion
+strips the tagged wrapper), and three extractions
+written against the wrapped shape silently found
+nothing — the contact summary's email line, the
+opportunity summary's value line, and the Wrong Guess
+recipient lookup. All three now read the unwrapped
+shape, and the contact summary shows its email.
+
+Verified live: the template fills name, trigger,
+condition and plan; the created routine stores the
+event trigger and the condition verbatim; a wrong
+guess produces the Mail draft, the marker comment and
+count, and the engaged weekly cap; the record
+verification suite still passes in full.

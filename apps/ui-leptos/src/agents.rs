@@ -1979,6 +1979,7 @@ pub fn RoutinesPane(initial_arg: Option<String>, nav: Nav) -> impl IntoView {
     let (trigger_kind, set_trigger_kind) = signal("schedule".to_string());
     let (interval_mins, set_interval_mins) = signal("60".to_string());
     let (event_kind, set_event_kind) = signal(String::new());
+    let (condition, set_condition) = signal(String::new());
     let (scope_preset, set_scope_preset) = signal("Read and Write".to_string());
     // Standing grant form.
     let (gate, set_gate) = signal("send_mail".to_string());
@@ -2085,6 +2086,24 @@ pub fn RoutinesPane(initial_arg: Option<String>, nav: Nav) -> impl IntoView {
             }}
 
             <h3>"New routine"</h3>
+            <div class="row">
+                <span class="muted">"Templates:"</span>
+                <button
+                    type="button"
+                    on:click=move |_| {
+                        set_name.set("Move deals after calls".to_string());
+                        set_trigger_kind.set("event".to_string());
+                        set_event_kind.set("call.ended".to_string());
+                        set_condition.set("Was this a call with a customer?".to_string());
+                        set_instruction.set(
+                            "When a call ends, read its transcript and move the company's deal to the stage the call reached.\nDO call.transcript {\"call_id\": \"$event.object_id\"}\nDO crm.apply_call_outcome {\"call_id\": \"$event.object_id\"}"
+                                .to_string(),
+                        );
+                    }
+                >
+                    "Move deals after calls"
+                </button>
+            </div>
             <div class="wit-form">
                 <label>
                     "Name"
@@ -2159,11 +2178,42 @@ pub fn RoutinesPane(initial_arg: Option<String>, nav: Nav) -> impl IntoView {
                         view! {
                             <label>
                                 "Event kind"
+                                <select
+                                    prop:value=move || {
+                                        let k = event_kind.get();
+                                        if ["call.ended", "mail.received", "task.created"]
+                                            .contains(&k.as_str())
+                                        {
+                                            k
+                                        } else {
+                                            String::new()
+                                        }
+                                    }
+                                    on:change=move |ev| {
+                                        set_event_kind.set(event_target_value(&ev))
+                                    }
+                                >
+                                    <option value="">"Custom kind (type below)"</option>
+                                    <option value="call.ended">"Call ended"</option>
+                                    <option value="mail.received">"Mail received"</option>
+                                    <option value="task.created">"Task created"</option>
+                                </select>
                                 <input
                                     type="text"
-                                    placeholder="e.g. task.created"
+                                    placeholder="or a custom event kind, e.g. call.ended"
                                     prop:value=move || event_kind.get()
-                                    on:input=move |ev| set_event_kind.set(event_target_value(&ev))
+                                    on:input=move |ev| {
+                                        set_event_kind.set(event_target_value(&ev))
+                                    }
+                                />
+                            </label>
+                            <label>
+                                "Only run if (optional)"
+                                <input
+                                    type="text"
+                                    placeholder="e.g. Was this a call with a customer?"
+                                    prop:value=move || condition.get()
+                                    on:input=move |ev| set_condition.set(event_target_value(&ev))
                                 />
                             </label>
                         }
@@ -2221,9 +2271,15 @@ pub fn RoutinesPane(initial_arg: Option<String>, nav: Nav) -> impl IntoView {
                                 "interval_millis": mins * 60_000,
                             })
                         };
+                        let condition_v = condition.get_untracked();
                         let body = serde_json::json!({
                             "name": name_v,
                             "credential_id": cred_v,
+                            "condition": if condition_v.trim().is_empty() {
+                                serde_json::Value::Null
+                            } else {
+                                serde_json::Value::String(condition_v)
+                            },
                             "persona_id": if persona_v.is_empty() {
                                 serde_json::Value::Null
                             } else {
