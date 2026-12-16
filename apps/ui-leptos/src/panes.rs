@@ -17,6 +17,7 @@ use wasm_bindgen::JsCast;
 
 use crate::api::{self, PaneState, Session};
 use crate::keymap::{GO_TO, INBOX_BINDINGS, SHELL_BINDINGS};
+use crate::crm2::Composer;
 
 fn session() -> Session {
     use_context::<Session>().expect("session context")
@@ -43,6 +44,27 @@ fn err_text(e: &api::ApiError, fallback: &str) -> String {
 }
 
 /* ------------------------------------------------ inbox */
+
+fn inbox_rel_time(millis: i64) -> String {
+    let diff = (js_sys::Date::now() as i64 - millis).max(0);
+    let mins = diff / 60_000;
+    if mins < 1 {
+        "just now".to_string()
+    } else if mins < 60 {
+        format!("{mins}m ago")
+    } else if mins < 1440 {
+        format!("{}h ago", mins / 60)
+    } else {
+        format!("{}d ago", mins / 1440)
+    }
+}
+
+fn inbox_wake_label(millis: i64) -> String {
+    js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(millis as f64))
+        .to_date_string()
+        .as_string()
+        .unwrap_or_default()
+}
 
 #[component]
 pub fn InboxPane(initial_view: String, active: Signal<bool>, nav: crate::app::Nav) -> impl IntoView {
@@ -218,6 +240,18 @@ pub fn InboxPane(initial_view: String, active: Signal<bool>, nav: crate::app::Na
             </div>
             {move || error.get().map(|e| view! { <p class="error">{e}</p> })}
             {move || {
+                let list = entries.get();
+                if list.is_empty() {
+                    return None;
+                }
+                let unseen = list.iter().filter(|e| e.seen == "Unseen").count();
+                Some(view! {
+                    <p class="muted inbox-summary">
+                        {format!("{} entries · {} unseen", list.len(), unseen)}
+                    </p>
+                })
+            }}
+            {move || {
                 entries
                     .get()
                     .is_empty()
@@ -240,12 +274,16 @@ pub fn InboxPane(initial_view: String, active: Signal<bool>, nav: crate::app::Na
                                 .target_title
                                 .clone()
                                 .unwrap_or_else(|| "(untitled)".to_string());
-                            let meta = format!(
-                                "{} · {} · {}",
+                            let mut meta = format!(
+                                "{} · {} · {} · {}",
                                 entry.target_type.clone().unwrap_or_default(),
                                 entry.reasons.join(", "),
-                                entry.classification
+                                entry.classification,
+                                inbox_rel_time(entry.activity_at)
                             );
+                            if let Some(wake) = entry.snooze_wake_at {
+                                meta.push_str(&format!(" · wakes {}", inbox_wake_label(wake)));
+                            }
                             let unseen = entry.seen == "Unseen";
                             let drag_pane = PaneState::item(&target_id);
                             let drag_title = title.clone();
@@ -352,18 +390,32 @@ fn base64_encode(bytes: &[u8]) -> String {
     out
 }
 
+fn truncate_chars(s: &str, n: usize) -> String {
+    let mut out: String = s.chars().take(n).collect();
+    if s.chars().count() > n {
+        out.push_str("…");
+    }
+    out
+}
+
+/// Files (path item 23): the list, and a detail view with
+/// a real preview — images render from the download route,
+/// text shows the extracted text — plus the file's sharing
+/// posture stated from its record (this domain has no
+/// per-file grant route; a file is shared with the
+/// workspace, or inherits its source item's sharing).
 #[component]
 pub fn FilesPane(initial_file_id: Option<String>) -> impl IntoView {
     let session = session();
     let (files, set_files) = signal(Vec::<intendant_core_domain::FileRecord>::new());
+    let (selected, set_selected) = signal(initial_file_id.clone());
+    let (preview, set_preview) = signal(Option::<String>::None);
     let (error, set_error) = signal(Option::<String>::None);
 
-    // Futures this pane spawns may complete after the pane has
-    // been swapped away; their completions must not touch this
-    // pane's state once it is gone (a read of disposed state
-    // traps the wasm runtime). The load entry points check this
-    // flag first — the same discipline as the listener rule in
-    // entry 230.
+    // Futures this pane spawns may complete after the pane
+    // has been swapped away; their completions must not
+    // touch this pane's state once it is gone (a read of
+    // disposed state traps the wasm runtime).
     let alive = Arc::new(AtomicBool::new(true));
     {
         let alive = alive.clone();
@@ -388,6 +440,40 @@ pub fn FilesPane(initial_file_id: Option<String>) -> impl IntoView {
     {
         let load = load.clone();
         Effect::new(move |_| load());
+    }
+
+    // Load an image preview whenever the selection lands
+    // on an image file.
+    {
+        let session = session.clone();
+        let alive = alive.clone();
+        Effect::new(move |_| {
+            let Some(id) = selected.get() else { return };
+            let Some(record) = files
+                .get()
+                .into_iter()
+                .find(|f| f.item_id.to_hex() == id)
+            else {
+                return;
+            };
+            if !record.content_type.starts_with("image/") {
+                set_preview.set(None);
+                return;
+            }
+            let session = session.clone();
+            let alive = alive.clone();
+            spawn_local(async move {
+                if let Ok(bytes) = api::download_file_bytes(&session, &id).await {
+                    if alive.load(Ordering::Relaxed) {
+                        let encoded = base64_encode(&bytes);
+                        set_preview.set(Some(format!(
+                            "data:{};base64,{}",
+                            record.content_type, encoded
+                        )));
+                    }
+                }
+            });
+        });
     }
 
     let on_upload = {
@@ -427,71 +513,212 @@ pub fn FilesPane(initial_file_id: Option<String>) -> impl IntoView {
     };
 
     view! {
-        <div class="surface">
+        <div class="surface files">
             {move || error.get().map(|e| view! { <p class="error">{e}</p> })}
             <label class="upload">
-                Upload a file
+                "Upload a file"
                 <input type="file" on:change=on_upload />
             </label>
-            {move || {
-                files
-                    .get()
-                    .is_empty()
-                    .then(|| view! { <p class="pane-empty">No files yet.</p> })
-            }}
-            <ul class="entries">
-                {move || {
-                    files
-                        .get()
-                        .into_iter()
-                        .map(|f| {
-                            let id = f.item_id.to_hex();
-                            let selected = initial_file_id.as_deref() == Some(id.as_str());
-                            let meta = format!(
-                                "{} · {} bytes · {:?}",
-                                f.content_type, f.size, f.state
-                            );
-                            view! {
-                                <li class=if selected { "entry selected" } else { "entry" }>
-                                    <div class="entry-main">
-                                        <span>{f.name.clone()}</span>
-                                        <span class="muted">{meta}</span>
-                                    </div>
-                                </li>
+            <div class="files-layout">
+                <div class="files-list">
+                    {move || {
+                        let items = files.get();
+                        if items.is_empty() {
+                            return view! {
+                                <p class="muted">"No files yet. Upload the first one above."</p>
                             }
-                        })
-                        .collect::<Vec<_>>()
-                }}
-            </ul>
+                                .into_any();
+                        }
+                        items
+                            .into_iter()
+                            .map(|f| {
+                                let id = f.item_id.to_hex();
+                                let is_sel = selected.get_untracked().as_deref()
+                                    == Some(id.as_str());
+                                let meta = format!(
+                                    "{} · {} bytes · {:?}",
+                                    f.content_type, f.size, f.state
+                                );
+                                view! {
+                                    <button
+                                        type="button"
+                                        class=if is_sel {
+                                            "msg-channel-row msg-channel-selected"
+                                        } else {
+                                            "msg-channel-row"
+                                        }
+                                        on:click=move |_| set_selected.set(Some(id.clone()))
+                                    >
+                                        <span class="doc-row-main">
+                                            <span>{f.name.clone()}</span>
+                                            <span class="muted">{meta}</span>
+                                        </span>
+                                    </button>
+                                }
+                                    .into_any()
+                            })
+                            .collect::<Vec<_>>()
+                            .into_any()
+                    }}
+                </div>
+                <section class="files-detail">
+                    {move || {
+                        let id = selected.get()?;
+                        let f = files.get().into_iter().find(|f| f.item_id.to_hex() == id)?;
+                        let sharing = if f.inherits_source_sharing {
+                            "Inherits its source item's sharing".to_string()
+                        } else {
+                            "Shared with the workspace".to_string()
+                        };
+                        Some(
+                            view! {
+                                <div class="file-detail">
+                                    <h3>{f.name.clone()}</h3>
+                                    <dl class="file-meta">
+                                        <div><dt>"Type"</dt><dd>{f.content_type.clone()}</dd></div>
+                                        <div><dt>"Size"</dt><dd>{format!("{} bytes", f.size)}</dd></div>
+                                        <div><dt>"State"</dt><dd>{format!("{:?}", f.state)}</dd></div>
+                                        <div><dt>"Origin"</dt><dd>{format!("{:?}", f.origin)}</dd></div>
+                                        <div><dt>"Version"</dt><dd>{f.version.to_string()}</dd></div>
+                                        <div>
+                                            <dt>"Uploaded"</dt>
+                                            <dd>{msg_time(f.created_at)}</dd>
+                                        </div>
+                                        <div>
+                                            <dt>"Fingerprint"</dt>
+                                            <dd class="mono">
+                                                {f.fingerprint.chars().take(16).collect::<String>()}
+                                            </dd>
+                                        </div>
+                                        <div><dt>"Sharing"</dt><dd>{sharing}</dd></div>
+                                    </dl>
+                                    {move || {
+                                        preview.get().map(|src| {
+                                            view! {
+                                                <img
+                                                    class="file-preview-img"
+                                                    src=src
+                                                    alt="File preview"
+                                                />
+                                            }
+                                        })
+                                    }}
+                                    {f
+                                        .extracted_text
+                                        .clone()
+                                        .map(|text| {
+                                            view! {
+                                                <div class="file-preview-text">
+                                                    <div class="msg-side-head">
+                                                        "Extracted text"
+                                                    </div>
+                                                    <pre>{truncate_chars(&text, 4000)}</pre>
+                                                </div>
+                                            }
+                                        })}
+                                    {f
+                                        .extraction_failed
+                                        .then(|| {
+                                            view! {
+                                                <p class="muted">
+                                                    "Text extraction failed for this file."
+                                                </p>
+                                            }
+                                        })}
+                                </div>
+                            }
+                                .into_any(),
+                        )
+                    }}
+                </section>
+            </div>
         </div>
     }
 }
 
 /* ------------------------------------------------ search */
 
+fn recent_searches() -> Vec<String> {
+    let Some(storage) = web_sys::window()
+        .and_then(|w| w.local_storage().ok())
+        .flatten()
+    else {
+        return Vec::new();
+    };
+    let Some(raw) = storage.get_item("intendant.recentSearches").ok().flatten() else {
+        return Vec::new();
+    };
+    serde_json::from_str(&raw).unwrap_or_default()
+}
+
+fn save_recent_search(query: &str) {
+    let query = query.trim();
+    if query.is_empty() {
+        return;
+    }
+    let Some(storage) = web_sys::window()
+        .and_then(|w| w.local_storage().ok())
+        .flatten()
+    else {
+        return;
+    };
+    let mut list = recent_searches();
+    list.retain(|q| q != query);
+    list.insert(0, query.to_string());
+    list.truncate(8);
+    if let Ok(raw) = serde_json::to_string(&list) {
+        let _ = storage.set_item("intendant.recentSearches", &raw);
+    }
+}
+
 #[component]
 pub fn SearchPane(nav: crate::app::Nav) -> impl IntoView {
     let session = session();
     let (text, set_text) = signal(String::new());
+    let (scope, set_scope) = signal("all".to_string());
     let (results, set_results) = signal(Vec::<SearchResultView>::new());
     let (error, set_error) = signal(Option::<String>::None);
+    let (searched, set_searched) = signal(false);
+    let (recents, set_recents) = signal(recent_searches());
 
     let run = {
         let session = session.clone();
         Arc::new(move || {
             let session = session.clone();
-            let text_now = text.get_untracked();
+            let raw = text.get_untracked();
+            let scope_now = scope.get_untracked();
+            let query = if scope_now != "all" && !raw.contains("type:") {
+                format!("type:{scope_now} {raw}")
+            } else {
+                raw.clone()
+            };
             spawn_local(async move {
-                match api::search(&session, &text_now).await {
+                match api::search(&session, &query).await {
                     Ok(result) => {
                         set_results.set(result.results);
                         set_error.set(None);
+                        set_searched.set(true);
+                        save_recent_search(&raw);
+                        set_recents.set(recent_searches());
                     }
                     Err(e) => set_error.set(Some(err_text(&e, "search failed"))),
                 }
             });
         })
     };
+
+    const SCOPES: [(&str, &str); 10] = [
+        ("all", "All"),
+        ("Task", "Tasks"),
+        ("Document", "Documents"),
+        ("Message", "Messages"),
+        ("File", "Files"),
+        ("Company", "Companies"),
+        ("Contact", "Contacts"),
+        ("Opportunity", "Opportunities"),
+        ("CalendarEvent", "Events"),
+        ("MailThread", "Mail"),
+    ];
 
     view! {
         <div class="surface">
@@ -514,50 +741,141 @@ pub fn SearchPane(nav: crate::app::Nav) -> impl IntoView {
                     move |_| run()
                 }>Search</button>
             </div>
-            {move || error.get().map(|e| view! { <p class="error">{e}</p> })}
-            <ul class="entries">
-                {move || {
-                    results
-                        .get()
-                        .into_iter()
-                        .map(|r| {
-                            let nav_row = nav.clone();
-                            let drag_pane = PaneState::item(&r.item_id);
-                            let drag_title = r.title.clone();
-                            let begin_drag = nav_row.begin_drag.clone();
-                            let open_id = r.item_id.clone();
-                            let mut meta = r.item_type.clone();
-                            if r.related {
-                                meta.push_str(" · related");
-                            }
-                            if let Some(snippet) = &r.snippet {
-                                meta.push_str(&format!(" — {snippet}"));
-                            }
-                            view! {
-                                <li class="entry">
-                                    <div
-                                        class="entry-main"
-                                        on:pointerdown=move |ev| {
-                                            (begin_drag)(
-                                                drag_pane.clone(),
-                                                drag_title.clone(),
-                                                ev,
-                                            )
+            <div class="search-scopes">
+                {SCOPES
+                    .into_iter()
+                    .map(|(value, label)| {
+                        view! {
+                            <button
+                                class=move || {
+                                    if scope.get() == value {
+                                        "chip active"
+                                    } else {
+                                        "chip"
+                                    }
+                                }
+                                on:click=move |_| set_scope.set(value.to_string())
+                            >
+                                {label}
+                            </button>
+                        }
+                    })
+                    .collect::<Vec<_>>()}
+            </div>
+            {move || {
+                let list = recents.get();
+                if list.is_empty() {
+                    return None;
+                }
+                let run = run.clone();
+                Some(view! {
+                    <div class="search-recents">
+                        <span class="muted">Recent:</span>
+                        {list
+                            .into_iter()
+                            .map(|q| {
+                                let run = run.clone();
+                                let q_set = q.clone();
+                                view! {
+                                    <button
+                                        class="chip"
+                                        on:click=move |_| {
+                                            set_text.set(q_set.clone());
+                                            run();
                                         }
                                     >
-                                        <span>{r.title.clone()}</span>
-                                        <span class="muted">{meta}</span>
+                                        {q}
+                                    </button>
+                                }
+                            })
+                            .collect::<Vec<_>>()}
+                    </div>
+                })
+            }}
+            {move || error.get().map(|e| view! { <p class="error">{e}</p> })}
+            {move || {
+                if !searched.get() {
+                    return view! {
+                        <p class="muted search-hint">
+                            "Operators: type: status: priority: assignee: author: tag: from: to: due: created: — quote a phrase to match it exactly, prefix a term with - to exclude it."
+                        </p>
+                    }
+                        .into_any();
+                }
+                let all = results.get();
+                if all.is_empty() {
+                    return view! { <p class="pane-empty">No results.</p> }.into_any();
+                }
+                // Group by item type, in first-appearance
+                // order, keeping the server's ranking inside
+                // each group.
+                let mut groups: Vec<(String, Vec<SearchResultView>)> = Vec::new();
+                for r in all {
+                    match groups.iter_mut().find(|(t, _)| *t == r.item_type) {
+                        Some((_, rows)) => rows.push(r),
+                        None => groups.push((r.item_type.clone(), vec![r])),
+                    }
+                }
+                view! {
+                    <>
+                        {groups
+                            .into_iter()
+                            .map(|(item_type, rows)| {
+                                let count = rows.len();
+                                view! {
+                                    <div class="search-group">
+                                        <h3>{format!("{item_type} · {count}")}</h3>
+                                        <ul class="entries">
+                                            {rows
+                                                .into_iter()
+                                                .map(|r| {
+                                                    let nav_row = nav.clone();
+                                                    let drag_pane = PaneState::item(&r.item_id);
+                                                    let drag_title = r.title.clone();
+                                                    let begin_drag = nav_row.begin_drag.clone();
+                                                    let open_id = r.item_id.clone();
+                                                    let mut meta = String::new();
+                                                    if r.related {
+                                                        meta.push_str("related");
+                                                    }
+                                                    if let Some(snippet) = &r.snippet {
+                                                        if !meta.is_empty() {
+                                                            meta.push_str(" · ");
+                                                        }
+                                                        meta.push_str(snippet);
+                                                    }
+                                                    view! {
+                                                        <li class="entry">
+                                                            <div
+                                                                class="entry-main"
+                                                                on:pointerdown=move |ev| {
+                                                                    (begin_drag)(
+                                                                        drag_pane.clone(),
+                                                                        drag_title.clone(),
+                                                                        ev,
+                                                                    )
+                                                                }
+                                                            >
+                                                                <span>{r.title.clone()}</span>
+                                                                <span class="muted">{meta}</span>
+                                                            </div>
+                                                            <button on:click={
+                                                                let nav_b = nav.clone();
+                                                                move |_| (nav_b.open)(PaneState::item(&open_id))
+                                                            }>Open</button>
+                                                        </li>
+                                                    }
+                                                })
+                                                .collect::<Vec<_>>()}
+                                        </ul>
                                     </div>
-                                    <button on:click={
-                                        let nav_b = nav.clone();
-                                        move |_| (nav_b.open)(PaneState::item(&open_id))
-                                    }>Open</button>
-                                </li>
-                            }
-                        })
-                        .collect::<Vec<_>>()
-                }}
-            </ul>
+                                }
+                            })
+                            .collect::<Vec<_>>()}
+                    </>
+                }
+                    .into_any()
+            }}
         </div>
     }
 }
@@ -863,23 +1181,30 @@ pub fn KeymapOverlay(close: Callback<()>) -> impl IntoView {
 
 /* ------------------------------------------------ documents */
 
+/// Documents (card 41): a document list, a composed editor
+/// header (title, updated line, fork provenance), the
+/// append-only history panel with restore and fork, a
+/// markdown export view, and the discussion on the library
+/// Composer. Sharing rides workspace membership in this
+/// domain — there is no per-document grant route, and the
+/// header says so rather than inventing one.
 #[component]
 pub fn DocumentsPane(initial_document_id: Option<String>) -> impl IntoView {
     let session = session();
     let (documents, set_documents) = signal(Vec::<DocumentView>::new());
     let (open_id, set_open_id) = signal(Option::<String>::None);
     let (draft, set_draft) = signal(String::new());
-    let (comment, set_comment) = signal(String::new());
     let (comments, set_comments) = signal(Vec::<DocumentCommentView>::new());
+    let (versions, set_versions) = signal(Vec::<VersionView>::new());
+    let (show_history, set_show_history) = signal(false);
+    let (export_md, set_export_md) = signal(Option::<String>::None);
     let (notice, set_notice) = signal(Option::<String>::None);
     let (opened_from_pane, set_opened_from_pane) = signal(Option::<String>::None);
 
-    // Futures this pane spawns may complete after the pane has
-    // been swapped away; their completions must not touch this
-    // pane's state once it is gone (a read of disposed state
-    // traps the wasm runtime). The load entry points check this
-    // flag first — the same discipline as the listener rule in
-    // entry 230.
+    // Futures this pane spawns may complete after the pane
+    // has been swapped away; their completions must not
+    // touch this pane's state once it is gone (a read of
+    // disposed state traps the wasm runtime).
     let alive = Arc::new(AtomicBool::new(true));
     {
         let alive = alive.clone();
@@ -902,16 +1227,35 @@ pub fn DocumentsPane(initial_document_id: Option<String>) -> impl IntoView {
         })
     };
 
+    let load_history: Arc<dyn Fn() + Send + Sync> = {
+        let session = session.clone();
+        Arc::new(move || {
+            let Some(id) = open_id.get_untracked() else { return };
+            let session = session.clone();
+            spawn_local(async move {
+                if let Ok(result) = api::document_history(&session, &id).await {
+                    set_versions.set(result.versions);
+                }
+            });
+        })
+    };
+
     let open: Arc<dyn Fn(String) + Send + Sync> = {
         let session = session.clone();
+        let load_history = load_history.clone();
         Arc::new(move |id: String| {
             let session = session.clone();
+            let load_history = load_history.clone();
             spawn_local(async move {
                 if let Ok(read) = api::get_document(&session, &id).await {
                     set_open_id.set(Some(id.clone()));
                     set_draft.set(read.document.body_text);
+                    set_export_md.set(None);
                     if let Ok(list) = api::document_comments(&session, &id).await {
                         set_comments.set(list.comments);
+                    }
+                    if show_history.get_untracked() {
+                        load_history();
                     }
                 }
             });
@@ -963,31 +1307,31 @@ pub fn DocumentsPane(initial_document_id: Option<String>) -> impl IntoView {
     let save: Arc<dyn Fn() + Send + Sync> = {
         let session = session.clone();
         let load = load.clone();
+        let load_history = load_history.clone();
         Arc::new(move || {
             let Some(id) = open_id.get_untracked() else { return };
             let session = session.clone();
             let load = load.clone();
+            let load_history = load_history.clone();
             let body = draft.get_untracked();
             spawn_local(async move {
                 if api::edit_document(&session, &id, &body).await.is_ok() {
                     load();
+                    if show_history.get_untracked() {
+                        load_history();
+                    }
                 }
             });
         })
     };
 
-    let add_comment: Arc<dyn Fn() + Send + Sync> = {
+    let add_comment: Arc<dyn Fn(String) + Send + Sync> = {
         let session = session.clone();
-        Arc::new(move || {
+        Arc::new(move |text: String| {
             let Some(id) = open_id.get_untracked() else { return };
-            let text = comment.get_untracked().trim().to_string();
-            if text.is_empty() {
-                return;
-            }
             let session = session.clone();
             spawn_local(async move {
                 if api::add_document_comment(&session, &id, &text).await.is_ok() {
-                    set_comment.set(String::new());
                     if let Ok(list) = api::document_comments(&session, &id).await {
                         set_comments.set(list.comments);
                     }
@@ -996,103 +1340,362 @@ pub fn DocumentsPane(initial_document_id: Option<String>) -> impl IntoView {
         })
     };
 
+    let open_v = open.clone();
+    let hist_load_history = load_history.clone();
+    let hist_open = open.clone();
+    let hist_load = load.clone();
+    let hist_session = session.clone();
+    let save_v = save.clone();
+    let create_v = create.clone();
+    let load_history_v = load_history.clone();
+    let load_v = load.clone();
+    let add_comment_v = add_comment.clone();
+    let session_exp = session.clone();
+
     view! {
-        <div class="surface">
-            <h2>Documents</h2>
+        <div class="surface doc">
             {move || notice.get().map(|n| view! { <p class="notice">{n}</p> })}
-            <button
-                class="nav primary"
-                on:click={
-                    let create = create.clone();
-                    move |_| create()
-                }
-            >
-                New document
-            </button>
-            <ul class="entries">
-                {move || {
-                    let open = open.clone();
-                    documents
-                        .get()
-                        .into_iter()
-                        .map(|entry| {
-                            let open = open.clone();
-                            let id = entry.id.clone();
-                            view! {
-                                <li class="entry">
-                                    <button
-                                        class="nav"
-                                        on:click=move |_| open(id.clone())
-                                    >
-                                        <span>
-                                            {if entry.name.is_empty() {
-                                                "(untitled)".to_string()
+            <div class="doc-layout">
+                <aside class="doc-list">
+                    <button
+                        class="primary"
+                        on:click={
+                            let create = create_v.clone();
+                            move |_| create()
+                        }
+                    >
+                        "New document"
+                    </button>
+                    <div class="msg-channel-list">
+                        {move || {
+                            let open = open_v.clone();
+                            let items = documents.get();
+                            if items.is_empty() {
+                                return view! {
+                                    <p class="muted">"No documents yet."</p>
+                                }
+                                    .into_any();
+                            }
+                            items
+                                .into_iter()
+                                .map(|entry| {
+                                    let open = open.clone();
+                                    let id = entry.id.clone();
+                                    let is_open = open_id.get_untracked().as_deref()
+                                        == Some(entry.id.as_str());
+                                    view! {
+                                        <button
+                                            type="button"
+                                            class=if is_open {
+                                                "msg-channel-row msg-channel-selected"
                                             } else {
-                                                entry.name.clone()
-                                            }}
-                                        </span>
-                                    </button>
-                                </li>
+                                                "msg-channel-row"
+                                            }
+                                            on:click=move |_| open(id.clone())
+                                        >
+                                            <span class="doc-row-main">
+                                                <span>
+                                                    {if entry.name.is_empty() {
+                                                        "(untitled)".to_string()
+                                                    } else {
+                                                        entry.name.clone()
+                                                    }}
+                                                </span>
+                                                <span class="muted">
+                                                    {msg_time(entry.updated_at)}
+                                                </span>
+                                            </span>
+                                        </button>
+                                    }
+                                        .into_any()
+                                })
+                                .collect::<Vec<_>>()
+                                .into_any()
+                        }}
+                    </div>
+                </aside>
+                <section class="doc-main">
+                    {move || {
+                        let oid = open_id.get()?;
+                        let doc = documents
+                            .get()
+                            .into_iter()
+                            .find(|d| d.id == oid);
+                        let save = save_v.clone();
+                        let save_click = save.clone();
+                        let load_history = load_history_v.clone();
+                        let load_main = load_v.clone();
+                        let add_comment = add_comment_v.clone();
+                        let add_comment_send = add_comment.clone();
+                        let session = session_exp.clone();
+                        let oid_export = oid.clone();
+                        let header = doc.map(|doc| {
+                            view! {
+                                <header class="doc-header">
+                                    <h3>
+                                        {if doc.name.is_empty() {
+                                            "(untitled)".to_string()
+                                        } else {
+                                            doc.name.clone()
+                                        }}
+                                    </h3>
+                                    <p class="muted">
+                                        {format!(
+                                            "Updated {} · owner {} · shared with the workspace",
+                                            msg_time(doc.updated_at),
+                                            author_short(&doc.owner_id),
+                                        )}
+                                        {doc
+                                            .forked_from
+                                            .map(|f| {
+                                                format!(
+                                                    " · forked from document {} at v{}",
+                                                    author_short(&f.document_id),
+                                                    f.version,
+                                                )
+                                            })}
+                                    </p>
+                                </header>
                             }
                         })
-                        .collect::<Vec<_>>()
-                }}
-            </ul>
-            {move || {
-                open_id.get().map(|_| {
-                    let save = save.clone();
-                    let add_comment = add_comment.clone();
-                    view! {
-                        <div>
-                            <textarea
-                                rows="12"
-                                cols="60"
-                                prop:value=move || draft.get()
-                                on:input=move |ev| set_draft.set(event_target_value(&ev))
-                            ></textarea>
-                            <button class="nav primary" on:click=move |_| save()>
-                                Save body
-                            </button>
-                            <h3>Discussion</h3>
-                            <ul class="entries">
-                                {move || {
-                                    comments
-                                        .get()
-                                        .into_iter()
-                                        .map(|c| {
+                        .map(|h| h.into_any())
+                        .unwrap_or_else(|| view! { <span></span> }.into_any());
+                        Some(
+                            view! {
+                                <>
+                                    {header}
+                                    <div class="row">
+                                        <button class="primary" on:click=move |_| save_click()>
+                                            "Save body"
+                                        </button>
+                                        <button
+                                            type="button"
+                                            on:click={
+                                                let load_history = load_history.clone();
+                                                move |_| {
+                                                    let now = !show_history.get_untracked();
+                                                    set_show_history.set(now);
+                                                    if now {
+                                                        load_history();
+                                                    }
+                                                }
+                                            }
+                                        >
+                                            "History"
+                                        </button>
+                                        <button
+                                            type="button"
+                                            on:click=move |_| {
+                                                if export_md.get_untracked().is_some() {
+                                                    set_export_md.set(None);
+                                                    return;
+                                                }
+                                                let session = session.clone();
+                                                let oid = oid_export.clone();
+                                                spawn_local(async move {
+                                                    if let Ok(md) = api::export_document(
+                                                            &session, &oid,
+                                                        )
+                                                        .await
+                                                    {
+                                                        set_export_md.set(Some(md.markdown));
+                                                    }
+                                                });
+                                            }
+                                        >
+                                            "Export"
+                                        </button>
+                                    </div>
+                                    <textarea
+                                        class="doc-editor"
+                                        rows="16"
+                                        prop:value=move || draft.get()
+                                        on:input=move |ev| {
+                                            set_draft.set(event_target_value(&ev))
+                                        }
+                                    ></textarea>
+                                    {move || {
+                                        export_md.get().map(|md| {
                                             view! {
-                                                <li class="entry">
-                                                    <span>{c.text.clone()}</span>
-                                                </li>
+                                                <div class="doc-export">
+                                                    <div class="msg-side-head">"Markdown export"</div>
+                                                    <pre>{md}</pre>
+                                                </div>
                                             }
                                         })
-                                        .collect::<Vec<_>>()
-                                }}
-                            </ul>
-                            <input
-                                prop:value=move || comment.get()
-                                on:input=move |ev| set_comment.set(event_target_value(&ev))
-                                placeholder="Add a document-level comment"
-                            />
-                            <button class="nav" on:click=move |_| add_comment()>
-                                Comment
-                            </button>
+                                    }}
+                                    <h3>"Discussion"</h3>
+                                    <div class="doc-comments">
+                                        {move || {
+                                            let items = comments.get();
+                                            if items.is_empty() {
+                                                return view! {
+                                                    <p class="muted">"No comments yet."</p>
+                                                }
+                                                    .into_any();
+                                            }
+                                            items
+                                                .into_iter()
+                                                .map(|c| {
+                                                    view! {
+                                                        <div class="msg-reply">
+                                                            <span class="msg-author">
+                                                                {author_short(&c.author_id)}
+                                                            </span> <span class="muted">
+                                                                {msg_time(c.created_at)}
+                                                            </span> " " <span>{c.text.clone()}</span>
+                                                            {c
+                                                                .resolved
+                                                                .then(|| {
+                                                                    view! {
+                                                                        <span class="badge">"resolved"</span>
+                                                                    }
+                                                                })}
+                                                        </div>
+                                                    }
+                                                        .into_any()
+                                                })
+                                                .collect::<Vec<_>>()
+                                                .into_any()
+                                        }}
+                                    </div>
+                                    <Composer
+                                        variant="discussion"
+                                        on_send=Callback::new(move |text: String| {
+                                            add_comment_send(text)
+                                        })
+                                    />
+                                </>
+                            }
+                                .into_any(),
+                        )
+                    }}
+                </section>
+                {move || {
+                    if !show_history.get() || open_id.get().is_none() {
+                        return view! { <span></span> }.into_any();
+                    }
+                    let load_history = hist_load_history.clone();
+                    let open = hist_open.clone();
+                    let load = hist_load.clone();
+                    let session = hist_session.clone();
+                    view! {
+                        <div class="doc-history">
+                            <div class="msg-side-head">"History"</div>
+                            {move || {
+                                let items = versions.get();
+                                if items.is_empty() {
+                                    return view! {
+                                        <p class="muted">"No versions yet."</p>
+                                    }
+                                        .into_any();
+                                }
+                                let load_history = load_history.clone();
+                                let open = open.clone();
+                                let load = load.clone();
+                                let session = session.clone();
+                                items
+                                    .into_iter()
+                                    .rev()
+                                    .map(|v| {
+                                        let load_history = load_history.clone();
+                                        let open_r = open.clone();
+                                        let open_f = open.clone();
+                                        let load_f = load.clone();
+                                        let session_r = session.clone();
+                                        let session_f = session.clone();
+                                        let oid = open_id
+                                            .get_untracked()
+                                            .unwrap_or_default();
+                                        let oid_r = oid.clone();
+                                        let oid_f = oid.clone();
+                                        let ordinal = v.ordinal;
+                                        view! {
+                                            <div class="doc-version">
+                                                <span class="doc-version-main">
+                                                    <span>
+                                                        {format!(
+                                                            "v{} · {}",
+                                                            v.ordinal,
+                                                            if v.name.is_empty() {
+                                                                "(untitled)".to_string()
+                                                            } else {
+                                                                v.name.clone()
+                                                            },
+                                                        )}
+                                                    </span>
+                                                    <span class="muted">
+                                                        {format!(
+                                                            "{} · {}",
+                                                            author_short(&v.primary_editor),
+                                                            msg_time(v.created_at),
+                                                        )}
+                                                        {v
+                                                            .restored_from
+                                                            .map(|r| {
+                                                                format!(" · restored from v{r}")
+                                                            })}
+                                                    </span>
+                                                </span>
+                                                <button
+                                                    type="button"
+                                                    on:click=move |_| {
+                                                        let session = session_r.clone();
+                                                        let load_history = load_history
+                                                            .clone();
+                                                        let open = open_r.clone();
+                                                        let oid = oid_r.clone();
+                                                        spawn_local(async move {
+                                                            if api::restore_document_version(
+                                                                    &session, &oid, ordinal,
+                                                                )
+                                                                .await
+                                                                .is_ok()
+                                                            {
+                                                                open(oid);
+                                                                load_history();
+                                                            }
+                                                        });
+                                                    }
+                                                >
+                                                    "Restore"
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    on:click=move |_| {
+                                                        let session = session_f.clone();
+                                                        let load = load_f.clone();
+                                                        let open = open_f.clone();
+                                                        let oid_f = oid_f.clone();
+                                                        spawn_local(async move {
+                                                            if let Ok(fork) = api::fork_document_version(
+                                                                    &session, &oid_f, ordinal,
+                                                                )
+                                                                .await
+                                                            {
+                                                                load();
+                                                                open(fork.id);
+                                                            }
+                                                        });
+                                                    }
+                                                >
+                                                    "Fork"
+                                                </button>
+                                            </div>
+                                        }
+                                            .into_any()
+                                    })
+                                    .collect::<Vec<_>>()
+                                    .into_any()
+                            }}
                         </div>
                     }
-                })
-            }}
+                        .into_any()
+                }}
+            </div>
         </div>
     }
 }
-
-/* ------------------------------------------- Stage 2 adapters
-   The database engine's views are the metadata registry the
-   Stage 2 components consume: field definitions carrying the
-   registry's type names, rows whose cells are typed values.
-   These adapters translate the wire shape into the component
-   library's FieldDef / RecordData model. Wire value types:
-   Text, TextArray, Phone, Select (values arrive typed
-   "Choice"), Relation, Currency, DateTime, Number, Boolean. */
 
 fn server_type_name(wire: &str) -> &'static str {
     match wire {
@@ -1271,7 +1874,6 @@ pub fn field_id_by_name(view: &DatabaseDetailView, name: &str) -> Option<String>
         .find(|f| f.name == name)
         .map(|f| f.id.clone())
 }
-
 fn err_string(e: &api::ApiError) -> String {
     // The React panes surface String(error) — "Error: " plus
     // the message.
@@ -1295,6 +1897,12 @@ pub fn DatabasesPane(initial_database_id: Option<String>) -> impl IntoView {
         hidden_field_ids: Vec::new(),
     });
     let (selected, set_selected) = signal(Vec::<String>::new());
+    let (draft_fields, set_draft_fields) = signal(Vec::<serde_json::Value>::new());
+    let (show_fields, set_show_fields) = signal(false);
+    let (rename_target, set_rename_target) = signal(Option::<String>::None);
+    let (rename_text, set_rename_text) = signal(String::new());
+    let (new_field_label, set_new_field_label) = signal(String::new());
+    let (new_field_type, set_new_field_type) = signal("text".to_string());
 
     // Futures this pane spawns may complete after the pane has
     // been swapped away; their completions must not touch this
@@ -1317,7 +1925,11 @@ pub fn DatabasesPane(initial_database_id: Option<String>) -> impl IntoView {
             let session = session.clone();
             spawn_local(async move {
                 match api::get_database(&session, &id).await {
-                    Ok(detail) => {
+                    Ok(mut detail) => {
+                        // db_fields carries soft-deleted
+                        // fields; the table and the fields
+                        // manager show live fields only.
+                        detail.fields.retain(|f| f.state != "Deleted");
                         set_data.set(Some(detail));
                         set_error.set(None);
                     }
@@ -1347,8 +1959,19 @@ pub fn DatabasesPane(initial_database_id: Option<String>) -> impl IntoView {
             }
             let session = session.clone();
             let load = load.clone();
+            let specs = draft_fields.get_untracked();
             spawn_local(async move {
-                match api::create_database(&session, &trimmed).await {
+                let result = if specs.is_empty() {
+                    api::create_database(&session, &trimmed).await
+                } else {
+                    api::create_database_with_fields(
+                        &session,
+                        &trimmed,
+                        serde_json::Value::Array(specs),
+                    )
+                    .await
+                };
+                match result {
                     Ok(created) => {
                         set_database_id.set(Some(created.id.clone()));
                         load(created.id);
@@ -1398,6 +2021,111 @@ pub fn DatabasesPane(initial_database_id: Option<String>) -> impl IntoView {
         })
     };
 
+    let add_field: Arc<dyn Fn() + Send + Sync> = {
+        let session = session.clone();
+        let load = load.clone();
+        Arc::new(move || {
+            let (Some(db_id), label) = (
+                database_id.get_untracked(),
+                new_field_label.get_untracked().trim().to_string(),
+            ) else {
+                return;
+            };
+            if label.is_empty() {
+                return;
+            }
+            let ty = new_field_type.get_untracked();
+            let slug = {
+                let mut out = String::new();
+                for (wi, word) in label
+                    .split(|c: char| !c.is_alphanumeric())
+                    .filter(|w| !w.is_empty())
+                    .enumerate()
+                {
+                    if wi == 0 {
+                        out.push_str(&word.to_lowercase());
+                    } else {
+                        let mut chars = word.chars();
+                        if let Some(first) = chars.next() {
+                            out.extend(first.to_uppercase());
+                            out.push_str(&chars.as_str().to_lowercase());
+                        }
+                    }
+                }
+                if out.is_empty() {
+                    out.push_str("field");
+                }
+                out
+            };
+            let mut spec = serde_json::json!({
+                "name": slug,
+                "label": label,
+                "type": ty,
+            });
+            if ty == "select" || ty == "multi_select" {
+                spec["options"] = serde_json::json!([
+                    { "value": "open", "label": "Open" },
+                    { "value": "done", "label": "Done" },
+                ]);
+            }
+            let session = session.clone();
+            let load = load.clone();
+            spawn_local(async move {
+                match api::add_database_field(&session, &db_id, spec).await {
+                    Ok(_) => {
+                        set_new_field_label.set(String::new());
+                        load(db_id);
+                    }
+                    Err(e) => set_error.set(Some(err_string(&e))),
+                }
+            });
+        })
+    };
+
+    let rename_field: Arc<dyn Fn() + Send + Sync> = {
+        let session = session.clone();
+        let load = load.clone();
+        Arc::new(move || {
+            let (Some(db_id), Some(field_id), label) = (
+                database_id.get_untracked(),
+                rename_target.get_untracked(),
+                rename_text.get_untracked().trim().to_string(),
+            ) else {
+                return;
+            };
+            if label.is_empty() {
+                return;
+            }
+            let session = session.clone();
+            let load = load.clone();
+            spawn_local(async move {
+                match api::rename_database_field(&session, &field_id, &label).await {
+                    Ok(_) => {
+                        set_rename_target.set(None);
+                        load(db_id);
+                    }
+                    Err(e) => set_error.set(Some(err_string(&e))),
+                }
+            });
+        })
+    };
+
+    let delete_field: Arc<dyn Fn(String) + Send + Sync> = {
+        let session = session.clone();
+        let load = load.clone();
+        Arc::new(move |field_id: String| {
+            let Some(db_id) = database_id.get_untracked() else { return };
+            let session = session.clone();
+            let load = load.clone();
+            spawn_local(async move {
+                match api::delete_database_field(&session, &field_id).await {
+                    Ok(_) => load(db_id),
+                    Err(e) => set_error.set(Some(err_string(&e))),
+                }
+            });
+        })
+    };
+
     let view_sig: Signal<crate::crm::ViewState> = view_state.into();
     let selected_sig: Signal<Vec<String>> = selected.into();
 
@@ -1413,18 +2141,177 @@ pub fn DatabasesPane(initial_database_id: Option<String>) -> impl IntoView {
                 let create = create.clone();
                 let create_enter = create.clone();
                 view! {
-                    <div class="row">
+                    <div class="db-create">
+                        <div class="msg-side-head">"1 · Start from a template or blank"</div>
+                        <div class="row">
+                            <button
+                                type="button"
+                                on:click=move |_| {
+                                    set_draft_fields.set(vec![
+                                        serde_json::json!({"name": "name", "label": "Name", "type": "text"}),
+                                    ]);
+                                }
+                            >
+                                "Blank"
+                            </button>
+                            <button
+                                type="button"
+                                on:click=move |_| {
+                                    set_draft_fields.set(vec![
+                                        serde_json::json!({"name": "title", "label": "Title", "type": "text"}),
+                                        serde_json::json!({"name": "status", "label": "Status", "type": "select", "options": [
+                                            {"value": "to_do", "label": "To do"},
+                                            {"value": "in_progress", "label": "In progress"},
+                                            {"value": "done", "label": "Done"},
+                                        ]}),
+                                        serde_json::json!({"name": "dueDate", "label": "Due date", "type": "date"}),
+                                        serde_json::json!({"name": "priority", "label": "Priority", "type": "select", "options": [
+                                            {"value": "low", "label": "Low"},
+                                            {"value": "medium", "label": "Medium"},
+                                            {"value": "high", "label": "High"},
+                                        ]}),
+                                    ]);
+                                }
+                            >
+                                "Tasks tracker"
+                            </button>
+                            <button
+                                type="button"
+                                on:click=move |_| {
+                                    set_draft_fields.set(vec![
+                                        serde_json::json!({"name": "name", "label": "Name", "type": "text"}),
+                                        serde_json::json!({"name": "email", "label": "Email", "type": "email"}),
+                                        serde_json::json!({"name": "phone", "label": "Phone", "type": "phone"}),
+                                        serde_json::json!({"name": "company", "label": "Company", "type": "text"}),
+                                    ]);
+                                }
+                            >
+                                "Contacts"
+                            </button>
+                        </div>
+                        <div class="msg-side-head">"2 · Name it"</div>
                         <crate::crm::TextInput
                             value=name.into()
                             on_change=Callback::new(move |v: String| set_name.set(v))
                             placeholder="New database name".to_string()
                             on_enter=Callback::new(move |_| create_enter())
                         />
-                        <crate::components::PrimaryButton on_click=Callback::new(
-                            move |_| create(),
-                        )>
-                            Create database
-                        </crate::components::PrimaryButton>
+                        <div class="msg-side-head">"3 · Fields"</div>
+                        <div class="db-draft-fields">
+                            {move || {
+                                draft_fields
+                                    .get()
+                                    .into_iter()
+                                    .enumerate()
+                                    .map(|(i, spec)| {
+                                        let label = spec["label"].as_str().unwrap_or("").to_string();
+                                        let ty = spec["type"].as_str().unwrap_or("text").to_string();
+                                        view! {
+                                            <div class="db-draft-row">
+                                                <input
+                                                    prop:value=label
+                                                    placeholder="Field label"
+                                                    on:input=move |ev| {
+                                                        let v = event_target_value(&ev);
+                                                        let slug = {
+                                                                    let mut out = String::new();
+                                                                    for (wi, word) in v
+                                                                        .split(|c: char| !c.is_alphanumeric())
+                                                                        .filter(|w| !w.is_empty())
+                                                                        .enumerate()
+                                                                    {
+                                                                        if wi == 0 {
+                                                                            out.push_str(&word.to_lowercase());
+                                                                        } else {
+                                                                            let mut chars = word.chars();
+                                                                            if let Some(first) = chars.next() {
+                                                                                out.extend(first.to_uppercase());
+                                                                                out.push_str(&chars.as_str().to_lowercase());
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                    if out.is_empty() {
+                                                                        out.push_str("field");
+                                                                    }
+                                                                    out
+                                                                };
+                                                        set_draft_fields.update(|fields| {
+                                                            if let Some(f) = fields.get_mut(i) {
+                                                                f["label"] = serde_json::json!(v);
+                                                                f["name"] = serde_json::json!(slug);
+                                                            }
+                                                        });
+                                                    }
+                                                />
+                                                <select
+                                                    prop:value=ty
+                                                    on:change=move |ev| {
+                                                        let v = event_target_value(&ev);
+                                                        set_draft_fields.update(|fields| {
+                                                            if let Some(f) = fields.get_mut(i) {
+                                                                f["type"] = serde_json::json!(v);
+                                                            }
+                                                        });
+                                                    }
+                                                >
+                                                    <option value="text">"Text"</option>
+                                                    <option value="long_text">"Long text"</option>
+                                                    <option value="number">"Number"</option>
+                                                    <option value="checkbox">"Checkbox"</option>
+                                                    <option value="date">"Date"</option>
+                                                    <option value="date_time">"Date & time"</option>
+                                                    <option value="select">"Select"</option>
+                                                    <option value="multi_select">"Multi-select"</option>
+                                                    <option value="currency">"Currency"</option>
+                                                    <option value="rating">"Rating"</option>
+                                                    <option value="url">"URL"</option>
+                                                    <option value="email">"Email"</option>
+                                                    <option value="phone">"Phone"</option>
+                                                </select>
+                                                <button
+                                                    type="button"
+                                                    on:click=move |_| {
+                                                        set_draft_fields.update(|fields| {
+                                                            if i < fields.len() {
+                                                                fields.remove(i);
+                                                            }
+                                                        });
+                                                    }
+                                                >
+                                                    "Remove"
+                                                </button>
+                                            </div>
+                                        }
+                                    })
+                                    .collect::<Vec<_>>()
+                            }}
+                        </div>
+                        <div class="row">
+                            <button
+                                type="button"
+                                on:click=move |_| {
+                                    set_draft_fields.update(|fields| {
+                                        fields.push(serde_json::json!({
+                                            "name": "field",
+                                            "label": "Field",
+                                            "type": "text",
+                                        }));
+                                    });
+                                }
+                            >
+                                "Add field"
+                            </button>
+                            <span class="muted">
+                                "Select fields created here start with Open / Done options."
+                            </span>
+                        </div>
+                        <div class="row">
+                            <crate::components::PrimaryButton on_click=Callback::new(
+                                move |_| create(),
+                            )>
+                                Create database
+                            </crate::components::PrimaryButton>
+                        </div>
                     </div>
                 }
                     .into_any()
@@ -1465,9 +2352,144 @@ pub fn DatabasesPane(initial_database_id: Option<String>) -> impl IntoView {
                     let fields_frame = fields.clone();
                     let add_row = add_row.clone();
                     let add_row_enter = add_row.clone();
+                    let add_field_d = add_field.clone();
+                    let rename_field_d = rename_field.clone();
+                    let delete_field_d = delete_field.clone();
                     view! {
                         <>
                             <h3>{detail.database.name.clone()}</h3>
+                            <div class="row">
+                                <button
+                                    type="button"
+                                    on:click=move |_| {
+                                        set_show_fields.update(|v| *v = !*v)
+                                    }
+                                >
+                                    "Fields"
+                                </button>
+                            </div>
+                            {move || {
+                                if !show_fields.get() {
+                                    return view! { <></> }.into_any();
+                                }
+                                let Some(detail_now) = data.get() else {
+                                    return view! { <></> }.into_any();
+                                };
+                                let add_field = add_field_d.clone();
+                                let rename_field = rename_field_d.clone();
+                                let delete_field = delete_field_d.clone();
+                                view! {
+                                    <div class="db-fields-panel">
+                                        {detail_now
+                                            .fields
+                                            .iter()
+                                            .map(|f| {
+                                                let delete_field = delete_field.clone();
+                                                let fid = f.id.clone();
+                                                let fid_r = fid.clone();
+                                                view! {
+                                                    <div class="db-field-row">
+                                                        <span class="db-field-main">
+                                                            <span>{f.label.clone()}</span>
+                                                            <span class="muted">
+                                                                {f.field_type.clone()}
+                                                                {f
+                                                                    .system
+                                                                    .then(|| " · system".to_string())}
+                                                            </span>
+                                                        </span>
+                                                        <button
+                                                            type="button"
+                                                            on:click={
+                                                                let label = f.label.clone();
+                                                                move |_| {
+                                                                    set_rename_target
+                                                                        .set(Some(fid_r.clone()));
+                                                                    set_rename_text.set(label.clone());
+                                                                }
+                                                            }
+                                                        >
+                                                            "Rename"
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            on:click=move |_| delete_field(fid.clone())
+                                                        >
+                                                            "Delete"
+                                                        </button>
+                                                    </div>
+                                                }
+                                            })
+                                            .collect::<Vec<_>>()}
+                                        {move || {
+                                            rename_target.get().map(|_| {
+                                                let rename_field = rename_field.clone();
+                                                view! {
+                                                    <div class="row">
+                                                        <input
+                                                            prop:value=move || rename_text.get()
+                                                            on:input=move |ev| {
+                                                                set_rename_text
+                                                                    .set(event_target_value(&ev))
+                                                            }
+                                                            placeholder="New field label"
+                                                        />
+                                                        <button
+                                                            class="primary"
+                                                            on:click=move |_| rename_field()
+                                                        >
+                                                            "Save rename"
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            on:click=move |_| {
+                                                                set_rename_target.set(None)
+                                                            }
+                                                        >
+                                                            "Cancel"
+                                                        </button>
+                                                    </div>
+                                                }
+                                            })
+                                        }}
+                                        <div class="row">
+                                            <input
+                                                prop:value=move || new_field_label.get()
+                                                on:input=move |ev| {
+                                                    set_new_field_label
+                                                        .set(event_target_value(&ev))
+                                                }
+                                                placeholder="New field label"
+                                            />
+                                            <select
+                                                prop:value=move || new_field_type.get()
+                                                on:change=move |ev| {
+                                                    set_new_field_type
+                                                        .set(event_target_value(&ev))
+                                                }
+                                            >
+                                                <option value="text">"Text"</option>
+                                                <option value="long_text">"Long text"</option>
+                                                <option value="number">"Number"</option>
+                                                <option value="checkbox">"Checkbox"</option>
+                                                <option value="date">"Date"</option>
+                                                <option value="date_time">"Date & time"</option>
+                                                <option value="select">"Select"</option>
+                                                <option value="multi_select">"Multi-select"</option>
+                                                <option value="currency">"Currency"</option>
+                                                <option value="rating">"Rating"</option>
+                                                <option value="url">"URL"</option>
+                                                <option value="email">"Email"</option>
+                                                <option value="phone">"Phone"</option>
+                                            </select>
+                                            <button class="primary" on:click=move |_| add_field()>
+                                                "Add field"
+                                            </button>
+                                        </div>
+                                    </div>
+                                }
+                                    .into_any()
+                            }}
                             <div class="stage2-frame">
                                 <crate::crm::ViewBar
                                     view_name="All records".to_string()
@@ -1505,10 +2527,7 @@ pub fn DatabasesPane(initial_database_id: Option<String>) -> impl IntoView {
                                                     move |ids: Vec<String>| set_selected.set(ids),
                                                 )
                                                 on_add_column=Callback::new(move |_| {
-                                                    set_notice.set(Some(
-                                                        "Adding a field lands with the data-model surfaces (Stage 5); this database's fields are fixed at creation today."
-                                                            .to_string(),
-                                                    ))
+                                                    set_show_fields.set(true)
                                                 })
                                             />
                                             <crate::crm::AggregateFooter
@@ -1658,6 +2677,46 @@ pub fn TasksPane(initial_arg: Option<String>) -> impl IntoView {
         });
     }
 
+    let (open_task, set_open_task) = signal(Option::<TaskView>::None);
+    let (comments, set_comments) = signal(Vec::<DiscussionCommentView>::new());
+    let (edit_title, set_edit_title) = signal(String::new());
+    let (edit_desc, set_edit_desc) = signal(String::new());
+    let (project_name, set_project_name) = signal(String::new());
+
+    let load_comments: Arc<dyn Fn(String) + Send + Sync> = {
+        let session = session.clone();
+        let alive = alive.clone();
+        Arc::new(move |task_id: String| {
+            if !alive.load(Ordering::Relaxed) {
+                return;
+            }
+            let session = session.clone();
+            spawn_local(async move {
+                if let Ok(result) = api::task_comments(&session, &task_id).await {
+                    set_comments.set(result.comments);
+                }
+            });
+        })
+    };
+    let open_detail: Arc<dyn Fn(TaskView) + Send + Sync> = {
+        let load_comments = load_comments.clone();
+        Arc::new(move |task: TaskView| {
+            set_edit_title.set(task.title.clone());
+            set_edit_desc.set(task.description_text.clone());
+            let id = task.id.clone();
+            set_open_task.set(Some(task));
+            load_comments(id);
+        })
+    };
+
+    // The detail card's render closure takes its own
+    // clones so the groups/board closures keep theirs.
+    let detail_session = session.clone();
+    let detail_load = load.clone();
+    let detail_comments = load_comments.clone();
+    let project_session = session.clone();
+    let project_load = load.clone();
+
     let create: Arc<dyn Fn() + Send + Sync> = {
         let session = session.clone();
         let load = load.clone();
@@ -1757,6 +2816,271 @@ pub fn TasksPane(initial_arg: Option<String>) -> impl IntoView {
                 Some(view! { <p class="muted">Showing tasks in {name}.</p> })
             }}
             {move || {
+                let task = open_task.get()?;
+                let session_d = detail_session.clone();
+                let load_d = detail_load.clone();
+                let load_comments_d = detail_comments.clone();
+                let task_id = task.id.clone();
+                let status_now = task.status.clone();
+                let priority_now = task.priority.clone().unwrap_or_default();
+                let due_now = task.due_date.clone().unwrap_or_default();
+                let project_label = task
+                    .project_id
+                    .as_ref()
+                    .and_then(|pid| {
+                        projects
+                            .get()
+                            .iter()
+                            .find(|p| &p.id == pid)
+                            .map(|p| p.name.clone())
+                    })
+                    .unwrap_or_else(|| "No project".to_string());
+                let assignee_count = task.assignees.len();
+                Some(view! {
+                    <div class="task-detail">
+                        <div class="task-detail-head">
+                            <h3>{task.title.clone()}</h3>
+                            <button class="nav" on:click=move |_| set_open_task.set(None)>
+                                Close
+                            </button>
+                        </div>
+                        <div class="row">
+                            <input
+                                prop:value=move || edit_title.get()
+                                on:input=move |ev| set_edit_title.set(event_target_value(&ev))
+                                placeholder="Task title"
+                            />
+                            <button
+                                class="nav"
+                                on:click={
+                                    let session = session_d.clone();
+                                    let load = load_d.clone();
+                                    let id = task_id.clone();
+                                    move |_| {
+                                        let session = session.clone();
+                                        let load = load.clone();
+                                        let id = id.clone();
+                                        let title = edit_title.get_untracked();
+                                        spawn_local(async move {
+                                            match api::rename_task(&session, &id, &title).await {
+                                                Ok(updated) => {
+                                                    set_open_task.set(Some(updated));
+                                                    load();
+                                                }
+                                                Err(e) => set_error.set(Some(e.message)),
+                                            }
+                                        });
+                                    }
+                                }
+                            >
+                                Save title
+                            </button>
+                        </div>
+                        <div class="row task-detail-fields">
+                            <label>
+                                "Status "
+                                <select
+                                    prop:value=status_now
+                                    on:change={
+                                        let session = session_d.clone();
+                                        let load = load_d.clone();
+                                        let id = task_id.clone();
+                                        move |ev| {
+                                            let session = session.clone();
+                                            let load = load.clone();
+                                            let id = id.clone();
+                                            let value = event_target_value(&ev);
+                                            spawn_local(async move {
+                                                match api::set_task_status(&session, &id, &value)
+                                                    .await
+                                                {
+                                                    Ok(updated) => {
+                                                        set_open_task.set(Some(updated));
+                                                        load();
+                                                    }
+                                                    Err(e) => set_error.set(Some(e.message)),
+                                                }
+                                            });
+                                        }
+                                    }
+                                >
+                                    {["Not Started", "In Progress", "In Review", "Completed", "Canceled"]
+                                        .into_iter()
+                                        .map(|s| view! { <option value=s>{s}</option> })
+                                        .collect::<Vec<_>>()}
+                                </select>
+                            </label>
+                            <label>
+                                "Priority "
+                                <select
+                                    prop:value=priority_now
+                                    on:change={
+                                        let session = session_d.clone();
+                                        let load = load_d.clone();
+                                        let id = task_id.clone();
+                                        move |ev| {
+                                            let session = session.clone();
+                                            let load = load.clone();
+                                            let id = id.clone();
+                                            let value = event_target_value(&ev);
+                                            spawn_local(async move {
+                                                let priority =
+                                                    if value.is_empty() { None } else { Some(value.as_str()) };
+                                                match api::set_task_priority(&session, &id, priority)
+                                                    .await
+                                                {
+                                                    Ok(updated) => {
+                                                        set_open_task.set(Some(updated));
+                                                        load();
+                                                    }
+                                                    Err(e) => set_error.set(Some(e.message)),
+                                                }
+                                            });
+                                        }
+                                    }
+                                >
+                                    <option value="">"No priority"</option>
+                                    {["Low", "Medium", "High", "Urgent"]
+                                        .into_iter()
+                                        .map(|s| view! { <option value=s>{s}</option> })
+                                        .collect::<Vec<_>>()}
+                                </select>
+                            </label>
+                            <label>
+                                "Due "
+                                <input
+                                    type="date"
+                                    prop:value=due_now
+                                    on:change={
+                                        let session = session_d.clone();
+                                        let load = load_d.clone();
+                                        let id = task_id.clone();
+                                        move |ev| {
+                                            let session = session.clone();
+                                            let load = load.clone();
+                                            let id = id.clone();
+                                            let value = event_target_value(&ev);
+                                            spawn_local(async move {
+                                                let due =
+                                                    if value.is_empty() { None } else { Some(value.as_str()) };
+                                                match api::set_task_due(&session, &id, due).await {
+                                                    Ok(updated) => {
+                                                        set_open_task.set(Some(updated));
+                                                        load();
+                                                    }
+                                                    Err(e) => set_error.set(Some(e.message)),
+                                                }
+                                            });
+                                        }
+                                    }
+                                />
+                            </label>
+                        </div>
+                        <p class="muted">
+                            {format!("{project_label} · {assignee_count} assignee(s)")}
+                        </p>
+                        <textarea
+                            class="task-desc"
+                            rows="3"
+                            prop:value=move || edit_desc.get()
+                            on:input=move |ev| set_edit_desc.set(event_target_value(&ev))
+                            placeholder="Description"
+                        ></textarea>
+                        <div class="row">
+                            <button
+                                class="nav"
+                                on:click={
+                                    let session = session_d.clone();
+                                    let id = task_id.clone();
+                                    move |_| {
+                                        let session = session.clone();
+                                        let id = id.clone();
+                                        let text = edit_desc.get_untracked();
+                                        spawn_local(async move {
+                                            match api::set_task_description(&session, &id, &text)
+                                                .await
+                                            {
+                                                Ok(updated) => set_open_task.set(Some(updated)),
+                                                Err(e) => set_error.set(Some(e.message)),
+                                            }
+                                        });
+                                    }
+                                }
+                            >
+                                Save description
+                            </button>
+                            <button
+                                class="nav danger"
+                                on:click={
+                                    let session = session_d.clone();
+                                    let load = load_d.clone();
+                                    let id = task_id.clone();
+                                    move |_| {
+                                        let session = session.clone();
+                                        let load = load.clone();
+                                        let id = id.clone();
+                                        spawn_local(async move {
+                                            match api::delete_task(&session, &id).await {
+                                                Ok(_) => {
+                                                    set_open_task.set(None);
+                                                    load();
+                                                }
+                                                Err(e) => set_error.set(Some(e.message)),
+                                            }
+                                        });
+                                    }
+                                }
+                            >
+                                Delete task
+                            </button>
+                        </div>
+                        <h4>Comments</h4>
+                        <ul class="entries">
+                            {move || {
+                                comments
+                                    .get()
+                                    .into_iter()
+                                    .map(|c| {
+                                        let when = inbox_rel_time(c.created_at);
+                                        view! {
+                                            <li class="entry">
+                                                <div class="entry-main">
+                                                    <span>{c.text.clone()}</span>
+                                                    <span class="muted">
+                                                        {format!("{} · {}", &c.author_id[..8.min(c.author_id.len())], when)}
+                                                    </span>
+                                                </div>
+                                            </li>
+                                        }
+                                    })
+                                    .collect::<Vec<_>>()
+                            }}
+                        </ul>
+                        <crate::crm2::Composer
+                            variant="comment"
+                            on_send=Callback::new({
+                                let session = session_d.clone();
+                                let load_comments = load_comments_d.clone();
+                                let id = task_id.clone();
+                                move |text: String| {
+                                    let session = session.clone();
+                                    let load_comments = load_comments.clone();
+                                    let id = id.clone();
+                                    spawn_local(async move {
+                                        if api::add_task_comment(&session, &id, &text)
+                                            .await
+                                            .is_ok()
+                                        {
+                                            load_comments(id);
+                                        }
+                                    });
+                                }
+                            })
+                        />
+                    </div>
+                })
+            }}
+            {move || {
                 let visible_groups: Vec<TaskGroupView> = match &project_id_filter {
                     Some(pid) => groups
                         .get()
@@ -1835,7 +3159,7 @@ pub fn TasksPane(initial_arg: Option<String>) -> impl IntoView {
                                                     .into_iter()
                                                     .map(|task| {
                                                         let cycle = cycle.clone();
-                                                        let meta = match &task.priority {
+                                                        let mut meta = match &task.priority {
                                                             Some(p) => {
                                                                 format!(
                                                                     "{} · {}",
@@ -1849,14 +3173,34 @@ pub fn TasksPane(initial_arg: Option<String>) -> impl IntoView {
                                                                 )
                                                             }
                                                         };
+                                                        if let Some(due) = &task.due_date {
+                                                            meta.push_str(&format!(" · due {due}"));
+                                                            let overdue = task
+                                                                .due_millis
+                                                                .map(|m| {
+                                                                    m < js_sys::Date::now() as i64
+                                                                        && task.status != "Completed"
+                                                                        && task.status != "Canceled"
+                                                                })
+                                                                .unwrap_or(false);
+                                                            if overdue {
+                                                                meta.push_str(" · overdue");
+                                                            }
+                                                        }
+                                                        let task_open = task.clone();
                                                         view! {
                                                             <li class="entry">
-                                                                <div class="entry-main">
+                                                                <div
+                                                                    class="entry-main"
+                                                                    on:click={
+                                                                        let open_detail = open_detail.clone();
+                                                                        move |_| open_detail(task_open.clone())
+                                                                    }
+                                                                >
                                                                     <span>{task.title.clone()}</span>
                                                                     <span class="muted">{meta}</span>
                                                                 </div>
                                                                 <button
-                                                                    class="nav"
                                                                     on:click=move |_| {
                                                                         cycle(
                                                                             task.id.clone(),
@@ -1881,6 +3225,39 @@ pub fn TasksPane(initial_arg: Option<String>) -> impl IntoView {
                 }
             }}
             <h3>Projects</h3>
+            <div class="row">
+                <input
+                    prop:value=move || project_name.get()
+                    on:input=move |ev| set_project_name.set(event_target_value(&ev))
+                    placeholder="New project name"
+                />
+                <button
+                    class="nav"
+                    on:click={
+                        let session = project_session.clone();
+                        let load = project_load.clone();
+                        move |_| {
+                            let name_now = project_name.get_untracked().trim().to_string();
+                            if name_now.is_empty() {
+                                return;
+                            }
+                            let session = session.clone();
+                            let load = load.clone();
+                            spawn_local(async move {
+                                match api::create_project(&session, &name_now).await {
+                                    Ok(_) => {
+                                        set_project_name.set(String::new());
+                                        load();
+                                    }
+                                    Err(e) => set_error.set(Some(e.message)),
+                                }
+                            });
+                        }
+                    }
+                >
+                    Create project
+                </button>
+            </div>
             <ul class="entries">
                 {move || {
                     projects
@@ -1903,8 +3280,32 @@ pub fn TasksPane(initial_arg: Option<String>) -> impl IntoView {
     }
 }
 
-/* ------------------------------------------------ messages */
+/* --------------------------------------------- messages */
 
+fn msg_time(millis: i64) -> String {
+    let d = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(millis as f64));
+    let s: String = d.to_locale_string("en-US", &js_sys::Object::new()).into();
+    s
+}
+
+fn author_short(id: &str) -> String {
+    id.chars().take(8).collect()
+}
+
+fn author_initial(id: &str) -> String {
+    id.chars()
+        .next()
+        .map(|c| c.to_uppercase().collect())
+        .unwrap_or_else(|| "?".to_string())
+}
+
+fn author_hue(id: &str) -> u32 {
+    id.bytes().fold(0u32, |acc, b| acc.wrapping_mul(31).wrapping_add(b as u32)) % 360
+}
+
+/// Messages (cards 39–40): a channel column, a channel
+/// header, composed message rows, a thread panel, and the
+/// library Composer for both the channel and thread replies.
 #[component]
 pub fn MessagesPane(initial_space_id: Option<String>) -> impl IntoView {
     let session = session();
@@ -1912,17 +3313,14 @@ pub fn MessagesPane(initial_space_id: Option<String>) -> impl IntoView {
     let (directory, set_directory) = signal(Vec::<SpaceView>::new());
     let (selected, set_selected) = signal(Option::<String>::None);
     let (messages, set_messages) = signal(Vec::<MessageView>::new());
-    let (draft, set_draft) = signal(String::new());
     let (channel_name, set_channel_name) = signal(String::new());
     let (thread, set_thread) = signal(Option::<ThreadView>::None);
     let (notice, set_notice) = signal(Option::<String>::None);
 
-    // Futures this pane spawns may complete after the pane has
-    // been swapped away; their completions must not touch this
-    // pane's state once it is gone (a read of disposed state
-    // traps the wasm runtime). The load entry points check this
-    // flag first — the same discipline as the listener rule in
-    // entry 230.
+    // Futures this pane spawns may complete after the pane
+    // has been swapped away; their completions must not
+    // touch this pane's state once it is gone (a read of
+    // disposed state traps the wasm runtime).
     let alive = Arc::new(AtomicBool::new(true));
     {
         let alive = alive.clone();
@@ -1944,22 +3342,19 @@ pub fn MessagesPane(initial_space_id: Option<String>) -> impl IntoView {
                     let mine = api::messaging_spaces(&session).await?;
                     let all = api::messaging_directory(&session).await?;
                     if alive.load(Ordering::Relaxed) {
-                    set_spaces.set(mine.spaces.clone());
-                    set_directory.set(all.spaces);
-                    if selected.get_untracked().is_none() && !mine.spaces.is_empty() {
-                        // The pane beside the rail names the
-                        // space to open (Stage 1.1); without
-                        // one, the first space stands.
-                        let preferred = match &initial {
-                            Some(want)
-                                if mine.spaces.iter().any(|s| &s.id == want) =>
-                            {
-                                want.clone()
-                            }
-                            _ => mine.spaces[0].id.clone(),
-                        };
-                        set_selected.set(Some(preferred));
-                    }
+                        set_spaces.set(mine.spaces.clone());
+                        set_directory.set(all.spaces);
+                        if selected.get_untracked().is_none() && !mine.spaces.is_empty() {
+                            let preferred = match &initial {
+                                Some(want)
+                                    if mine.spaces.iter().any(|s| &s.id == want) =>
+                                {
+                                    want.clone()
+                                }
+                                _ => mine.spaces[0].id.clone(),
+                            };
+                            set_selected.set(Some(preferred));
+                        }
                     }
                     Ok(())
                 }
@@ -1983,9 +3378,7 @@ pub fn MessagesPane(initial_space_id: Option<String>) -> impl IntoView {
             spawn_local(async move {
                 match api::space_messages(&session, &space_id, None).await {
                     Ok(result) => set_messages.set(result.messages),
-                    Err(_) => {
-                        set_notice.set(Some("Could not load messages.".to_string()))
-                    }
+                    Err(_) => set_notice.set(Some("Could not load messages.".to_string())),
                 }
             });
         })
@@ -2001,27 +3394,26 @@ pub fn MessagesPane(initial_space_id: Option<String>) -> impl IntoView {
         let load_messages = load_messages.clone();
         Effect::new(move |_| {
             let _ = selected.get();
+            set_thread.set(None);
             load_messages();
         });
     }
 
-    let send: Arc<dyn Fn() + Send + Sync> = {
+    let send_text: Arc<dyn Fn(String) + Send + Sync> = {
         let session = session.clone();
         let load_messages = load_messages.clone();
-        Arc::new(move || {
+        let load_spaces = load_spaces.clone();
+        Arc::new(move |text: String| {
             let Some(space_id) = selected.get_untracked() else { return };
-            let text = draft.get_untracked().trim().to_string();
-            if text.is_empty() {
-                return;
-            }
             let session = session.clone();
             let load_messages = load_messages.clone();
+            let load_spaces = load_spaces.clone();
             spawn_local(async move {
                 let outcome: Result<(), api::ApiError> = async {
                     api::send_message(&session, &space_id, &text, None).await?;
-                    set_draft.set(String::new());
                     load_messages();
                     api::mark_space_read(&session, &space_id).await?;
+                    load_spaces();
                     Ok(())
                 }
                 .await;
@@ -2039,9 +3431,34 @@ pub fn MessagesPane(initial_space_id: Option<String>) -> impl IntoView {
             spawn_local(async move {
                 match api::message_thread(&session, &message.id).await {
                     Ok(t) => set_thread.set(Some(t)),
-                    Err(_) => {
-                        set_notice.set(Some("Could not open the thread.".to_string()))
+                    Err(_) => set_notice.set(Some("Could not open the thread.".to_string())),
+                }
+            });
+        })
+    };
+
+    let reply_text: Arc<dyn Fn(String) + Send + Sync> = {
+        let session = session.clone();
+        let load_messages = load_messages.clone();
+        Arc::new(move |text: String| {
+            let Some(space_id) = selected.get_untracked() else { return };
+            let Some(root_id) = thread.get_untracked().map(|t| t.root.id) else {
+                return;
+            };
+            let session = session.clone();
+            let load_messages = load_messages.clone();
+            spawn_local(async move {
+                let outcome: Result<(), api::ApiError> = async {
+                    api::send_message(&session, &space_id, &text, Some(&root_id)).await?;
+                    if let Ok(t) = api::message_thread(&session, &root_id).await {
+                        set_thread.set(Some(t));
                     }
+                    load_messages();
+                    Ok(())
+                }
+                .await;
+                if outcome.is_err() {
+                    set_notice.set(Some("Reply was not sent.".to_string()));
                 }
             });
         })
@@ -2068,324 +3485,409 @@ pub fn MessagesPane(initial_space_id: Option<String>) -> impl IntoView {
 
     let session_dir = session.clone();
     let load_spaces_dir = load_spaces.clone();
-    let session_sel = session.clone();
     let open_thread_v = open_thread.clone();
     let load_messages_v = load_messages.clone();
-    let send_v = send.clone();
+    let send_v = send_text.clone();
+    let reply_v = reply_text.clone();
     let load_spaces_v = load_spaces.clone();
+    let session_head = session.clone();
 
     view! {
-        <div class="surface">
-            <h2>Messages</h2>
+        <div class="surface msg">
             {move || notice.get().map(|n| view! { <p class="notice">{n}</p> })}
-            <div class="row">
-                <input
-                    prop:value=move || channel_name.get()
-                    on:input=move |ev| set_channel_name.set(event_target_value(&ev))
-                    on:keydown={
-                        let create_channel = create_channel.clone();
-                        move |ev: leptos::ev::KeyboardEvent| {
-                            if ev.key() == "Enter" {
-                                create_channel();
+            <div class="msg-layout">
+                <aside class="msg-channels">
+                    <div class="msg-side-head">"Channels"</div>
+                    <div class="msg-channel-list">
+                        {move || {
+                            let items = spaces.get();
+                            if items.is_empty() {
+                                return view! {
+                                    <p class="muted">"No channels yet. Create the first one below."</p>
+                                }
+                                    .into_any();
                             }
-                        }
-                    }
-                    placeholder="New channel name"
-                />
-                <button class="primary"
-                    on:click={
-                        let create_channel = create_channel.clone();
-                        move |_| create_channel()
-                    }
-                >
-                    Create channel
-                </button>
-            </div>
-            <ul class="list">
-                {move || {
-                    spaces
-                        .get()
-                        .into_iter()
-                        .map(|space| {
-                            let id = space.id.clone();
+                            items
+                                .into_iter()
+                                .map(|space| {
+                                    let id = space.id.clone();
+                                    let is_sel = selected.get_untracked().as_deref()
+                                        == Some(space.id.as_str());
+                                    view! {
+                                        <button
+                                            type="button"
+                                            class=if is_sel {
+                                                "msg-channel-row msg-channel-selected"
+                                            } else {
+                                                "msg-channel-row"
+                                            }
+                                            on:click=move |_| set_selected.set(Some(id.clone()))
+                                        >
+                                            <span class="msg-channel-name">
+                                                {if space.name.is_empty() {
+                                                    "Untitled".to_string()
+                                                } else {
+                                                    space.name.clone()
+                                                }}
+                                                {if space.archived {
+                                                    " (archived)".to_string()
+                                                } else {
+                                                    String::new()
+                                                }}
+                                            </span>
+                                            {space
+                                                .unread_count
+                                                .filter(|n| *n > 0)
+                                                .map(|n| {
+                                                    view! { <span class="badge">{n}</span> }
+                                                })}
+                                        </button>
+                                    }
+                                        .into_any()
+                                })
+                                .collect::<Vec<_>>()
+                                .into_any()
+                        }}
+                    </div>
+                    {move || {
+                        let mine = spaces.get();
+                        let joinable: Vec<SpaceView> = directory
+                            .get()
+                            .into_iter()
+                            .filter(|d| !mine.iter().any(|s| s.id == d.id))
+                            .collect();
+                        (!joinable.is_empty()).then(|| {
+                            let session_j = session_dir.clone();
+                            let load_spaces = load_spaces_dir.clone();
                             view! {
-                                <li>
-                                    <button
-                                        class="nav"
-                                        on:click=move |_| set_selected.set(Some(id.clone()))
-                                    >
-                                        {space.name.clone()}
-                                        {if space.archived { " (archived)" } else { "" }}
-                                        {space
-                                            .unread_count
-                                            .filter(|n| *n > 0)
-                                            .map(|n| {
-                                                view! { <span class="badge">{n}</span> }
-                                            })}
-                                    </button>
-                                </li>
+                                <>
+                                    <div class="msg-side-head">"Directory"</div>
+                                    <div class="msg-channel-list">
+                                        {joinable
+                                            .into_iter()
+                                            .map(|space| {
+                                                let session = session_j.clone();
+                                                let load_spaces = load_spaces.clone();
+                                                let id = space.id.clone();
+                                                view! {
+                                                    <div class="msg-dir-row">
+                                                        <span>{space.name.clone()}</span>
+                                                        <button
+                                                            type="button"
+                                                            on:click=move |_| {
+                                                                let session = session.clone();
+                                                                let load_spaces = load_spaces
+                                                                    .clone();
+                                                                let id = id.clone();
+                                                                spawn_local(async move {
+                                                                    if api::join_space(
+                                                                            &session, &id,
+                                                                        )
+                                                                        .await
+                                                                        .is_ok()
+                                                                    {
+                                                                        load_spaces();
+                                                                    }
+                                                                });
+                                                            }
+                                                        >
+                                                            "Join"
+                                                        </button>
+                                                    </div>
+                                                }
+                                            })
+                                            .collect::<Vec<_>>()}
+                                    </div>
+                                </>
                             }
                         })
-                        .collect::<Vec<_>>()
-                }}
-            </ul>
-            {move || {
-                let mine = spaces.get();
-                let joinable: Vec<SpaceView> = directory
-                    .get()
-                    .into_iter()
-                    .filter(|d| !mine.iter().any(|s| s.id == d.id))
-                    .collect();
-                (!joinable.is_empty()).then(|| {
-                    let session_j = session_dir.clone();
-                    let load_spaces = load_spaces_dir.clone();
-                    view! {
-                        <>
-                            <h3>Directory</h3>
-                            <ul class="list">
-                                {joinable
-                                    .into_iter()
-                                    .map(|space| {
-                                        let session = session_j.clone();
-                                        let load_spaces = load_spaces.clone();
-                                        let id = space.id.clone();
-                                        view! {
-                                            <li>
-                                                {space.name.clone()} " "
-                                                <button on:click=move |_| {
-                                                    let session = session.clone();
-                                                    let load_spaces = load_spaces.clone();
-                                                    let id = id.clone();
-                                                    spawn_local(async move {
-                                                        if api::join_space(&session, &id)
-                                                            .await
-                                                            .is_ok()
-                                                        {
-                                                            load_spaces();
-                                                        }
-                                                    });
-                                                }>Join</button>
-                                            </li>
+                    }}
+                    <div class="msg-create">
+                        <input
+                            prop:value=move || channel_name.get()
+                            on:input=move |ev| {
+                                set_channel_name.set(event_target_value(&ev))
+                            }
+                            on:keydown={
+                                let create_channel = create_channel.clone();
+                                move |ev: leptos::ev::KeyboardEvent| {
+                                    if ev.key() == "Enter" {
+                                        create_channel();
+                                    }
+                                }
+                            }
+                            placeholder="New channel name"
+                        />
+                        <button
+                            class="primary"
+                            on:click={
+                                let create_channel = create_channel.clone();
+                                move |_| create_channel()
+                            }
+                        >
+                            "Create"
+                        </button>
+                    </div>
+                </aside>
+                <section class="msg-convo">
+                    {move || {
+                        let selected_id = selected.get()?;
+                        let space = spaces
+                            .get()
+                            .into_iter()
+                            .find(|s| s.id == selected_id);
+                        let open_thread = open_thread_v.clone();
+                        let load_messages = load_messages_v.clone();
+                        let send = send_v.clone();
+                        let reply = reply_v.clone();
+                        let load_spaces = load_spaces_v.clone();
+                        let session_m = session_head.clone();
+                        let session_msgs = session_m.clone();
+                        let header = space.map(|space| {
+                            let session = session_m.clone();
+                            let load_spaces = load_spaces.clone();
+                            let sid = selected_id.clone();
+                            view! {
+                                <header class="msg-header">
+                                    <div class="msg-header-main">
+                                        <span class="msg-header-name">
+                                            {format!("# {}", space.name)}
+                                        </span>
+                                        <span class="muted">{space.kind.clone()}</span>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        on:click=move |_| {
+                                            let session = session.clone();
+                                            let load_spaces = load_spaces.clone();
+                                            let sid = sid.clone();
+                                            spawn_local(async move {
+                                                if api::mark_space_read(&session, &sid)
+                                                    .await
+                                                    .is_ok()
+                                                {
+                                                    load_spaces();
+                                                }
+                                            });
                                         }
-                                    })
-                                    .collect::<Vec<_>>()}
-                            </ul>
-                        </>
-                    }
-                })
-            }}
-            {move || {
-                selected.get().map(|selected_id| {
-                    let open_thread = open_thread_v.clone();
-                    let load_messages = load_messages_v.clone();
-                    let send = send_v.clone();
-                    let load_spaces = load_spaces_v.clone();
-                    let session_m = session_sel.clone();
-                    let session_msgs = session_m.clone();
-                    view! {
-                        <>
-                            <ul class="list">
-                                {move || {
-                                    let open_thread = open_thread.clone();
-                                    let load_messages = load_messages.clone();
-                                    let session_r = session_msgs.clone();
-                                    messages
-                                        .get()
-                                        .into_iter()
-                                        .map(|message| {
+                                    >
+                                        "Mark read"
+                                    </button>
+                                </header>
+                            }
+                        });
+                        Some(
+                            view! {
+                                <>
+                                    {header}
+                                    <div class="msg-list">
+                                        {move || {
                                             let open_thread = open_thread.clone();
                                             let load_messages = load_messages.clone();
-                                            let session_r = session_r.clone();
-                                            let author: String = message
-                                                .author_id
-                                                .chars()
-                                                .take(8)
-                                                .collect();
-                                            let thread_button = (message.reply_count > 0)
-                                                .then(|| {
-                                                    let open_thread = open_thread.clone();
-                                                    let message_for_thread = message.clone();
-                                                    let label = if message.collapsed_count > 0 {
-                                                        format!(
-                                                            "Thread ({}, {} more)",
-                                                            message.reply_count,
-                                                            message.collapsed_count
-                                                        )
-                                                    } else {
-                                                        format!(
-                                                            "Thread ({})",
-                                                            message.reply_count
-                                                        )
-                                                    };
-                                                    view! {
-                                                        <button on:click=move |_| {
-                                                            open_thread(message_for_thread.clone())
-                                                        }>
-                                                            {label}
-                                                        </button>
-                                                    }
-                                                });
+                                            let session_r = session_msgs.clone();
+                                            let items = messages.get();
+                                            if items.is_empty() {
+                                                return view! {
+                                                    <p class="muted">
+                                                        "No messages yet. Start the conversation below."
+                                                    </p>
+                                                }
+                                                    .into_any();
+                                            }
+                                            items
+                                                .into_iter()
+                                                .map(|message| {
+                                                    message_row(
+                                                        message,
+                                                        session_r.clone(),
+                                                        load_messages.clone(),
+                                                        open_thread.clone(),
+                                                    )
+                                                })
+                                                .collect::<Vec<_>>()
+                                                .into_any()
+                                        }}
+                                    </div>
+                                    {move || {
+                                        thread.get().map(|t| {
+                                            let reply = reply.clone();
                                             view! {
-                                                <li>
-                                                    <span class="mono">{author}</span> " "
-                                                    {if message.deleted {
-                                                        view! { <em>Message deleted</em> }.into_any()
-                                                    } else {
-                                                        view! { <>{message.text.clone()}</> }
-                                                            .into_any()
-                                                    }}
-                                                    {message
-                                                        .edited_at
-                                                        .map(|_| {
-                                                            view! {
-                                                                <span class="muted">" (edited)"</span>
-                                                            }
-                                                        })} " "
-                                                    {message
-                                                        .reactions
-                                                        .iter()
-                                                        .map(|r| {
-                                                            let session = session_r.clone();
-                                                            let load_messages = load_messages
-                                                                .clone();
-                                                            let mid = message.id.clone();
-                                                            let symbol = r.symbol.clone();
-                                                            let label = format!(
-                                                                "{} {}",
-                                                                r.symbol, r.count
-                                                            );
-                                                            view! {
-                                                                <button class="chip" on:click=move |_| {
-                                                                    let session = session.clone();
-                                                                    let load_messages = load_messages
-                                                                        .clone();
-                                                                    let mid = mid.clone();
-                                                                    let symbol = symbol.clone();
-                                                                    spawn_local(async move {
-                                                                        if api::react_to_message(
-                                                                                &session,
-                                                                                &mid,
-                                                                                &symbol,
-                                                                            )
-                                                                            .await
-                                                                            .is_ok()
-                                                                        {
-                                                                            load_messages();
-                                                                        }
-                                                                    });
-                                                                }>
-                                                                    {label}
-                                                                </button>
-                                                            }
-                                                        })
-                                                        .collect::<Vec<_>>()}
-                                                    <button class="chip" on:click={
-                                                        let session = session_r.clone();
-                                                        let load_messages = load_messages.clone();
-                                                        let mid = message.id.clone();
-                                                        move |_| {
-                                                            let session = session.clone();
-                                                            let load_messages = load_messages
-                                                                .clone();
-                                                            let mid = mid.clone();
-                                                            spawn_local(async move {
-                                                                if api::react_to_message(
-                                                                        &session,
-                                                                        &mid,
-                                                                        "👍",
-                                                                    )
-                                                                    .await
-                                                                    .is_ok()
-                                                                {
-                                                                    load_messages();
+                                                <div class="msg-thread">
+                                                    <div class="msg-thread-head">
+                                                        <span>"Thread"</span>
+                                                        <button
+                                                            type="button"
+                                                            on:click=move |_| set_thread.set(None)
+                                                        >
+                                                            "Close"
+                                                        </button>
+                                                    </div>
+                                                    <div class="msg-thread-root">
+                                                        <span class="msg-author">
+                                                            {author_short(&t.root.author_id)}
+                                                        </span> " " <span>{t.root.text.clone()}</span>
+                                                    </div>
+                                                    <div class="msg-thread-replies">
+                                                        {t
+                                                            .replies
+                                                            .iter()
+                                                            .map(|r| {
+                                                                view! {
+                                                                    <div class="msg-reply">
+                                                                        <span class="msg-author">
+                                                                            {author_short(&r.author_id)}
+                                                                        </span> " " <span>{r.text.clone()}</span>
+                                                                    </div>
                                                                 }
-                                                            });
-                                                        }
-                                                    }>
-                                                        {"👍"}
-                                                    </button>
-                                                    {thread_button}
-                                                </li>
+                                                            })
+                                                            .collect::<Vec<_>>()}
+                                                    </div>
+                                                    <Composer
+                                                        variant="comment"
+                                                        on_send=Callback::new(move |text: String| {
+                                                            reply(text)
+                                                        })
+                                                    />
+                                                </div>
                                             }
                                         })
-                                        .collect::<Vec<_>>()
-                                }}
-                            </ul>
-                            {move || {
-                                thread.get().map(|t| {
-                                    view! {
-                                        <div>
-                                            <h3>Thread</h3>
-                                            <p>{t.root.text.clone()}</p>
-                                            <ul class="list">
-                                                {t
-                                                    .replies
-                                                    .iter()
-                                                    .map(|reply| {
-                                                        view! {
-                                                            <li>{reply.text.clone()}</li>
-                                                        }
-                                                    })
-                                                    .collect::<Vec<_>>()}
-                                            </ul>
-                                            <button on:click=move |_| set_thread.set(None)>
-                                                Close thread
-                                            </button>
-                                        </div>
-                                    }
-                                })
-                            }}
-                            <div class="row">
-                                <input
-                                    prop:value=move || draft.get()
-                                    on:input=move |ev| {
-                                        set_draft.set(event_target_value(&ev))
-                                    }
-                                    placeholder="Write a message (drafts stay on this device)"
-                                    on:keydown={
-                                        let send = send.clone();
-                                        move |ev: leptos::ev::KeyboardEvent| {
-                                            if ev.key() == "Enter" {
-                                                send();
-                                            }
-                                        }
-                                    }
-                                />
+                                    }}
+                                    <Composer
+                                        variant="channel"
+                                        on_send=Callback::new(move |text: String| send(text))
+                                    />
+                                </>
+                            }
+                                .into_any(),
+                        )
+                    }}
+                </section>
+            </div>
+        </div>
+    }
+}
+
+/// One composed message row (card 39): avatar initial,
+/// author line with time, text, reaction chips, and the
+/// thread affordance.
+fn message_row(
+    message: MessageView,
+    session: Session,
+    load_messages: Arc<dyn Fn() + Send + Sync>,
+    open_thread: Arc<dyn Fn(MessageView) + Send + Sync>,
+) -> AnyView {
+    let author = author_short(&message.author_id);
+    let initial = author_initial(&message.author_id);
+    let hue = author_hue(&message.author_id);
+    let message_for_thread = message.clone();
+    let thread_label = if message.reply_count > 0 {
+        if message.collapsed_count > 0 {
+            format!(
+                "Thread · {} replies ({} more)",
+                message.reply_count, message.collapsed_count
+            )
+        } else {
+            format!("Thread · {} replies", message.reply_count)
+        }
+    } else {
+        "Reply in thread".to_string()
+    };
+    view! {
+        <div class="msg-row">
+            <span
+                class="msg-avatar"
+                style=format!("background: hsl({hue} 45% 45%)")
+            >
+                {initial}
+            </span>
+            <div class="msg-body">
+                <div class="msg-meta">
+                    <span class="msg-author">{author}</span>
+                    {if message.author_kind != "member" {
+                        Some(view! { <span class="badge">{message.author_kind.clone()}</span> })
+                    } else {
+                        None
+                    }}
+                    <span class="muted">{msg_time(message.created_at)}</span>
+                    {message
+                        .edited_at
+                        .map(|_| view! { <span class="muted">"(edited)"</span> })}
+                </div>
+                {if message.deleted {
+                    view! { <p class="msg-text"><em>"Message deleted"</em></p> }.into_any()
+                } else {
+                    view! { <p class="msg-text">{message.text.clone()}</p> }.into_any()
+                }}
+                <div class="msg-actions">
+                    {message
+                        .reactions
+                        .iter()
+                        .map(|r| {
+                            let session = session.clone();
+                            let load_messages = load_messages.clone();
+                            let mid = message.id.clone();
+                            let symbol = r.symbol.clone();
+                            let label = format!("{} {}", r.symbol, r.count);
+                            view! {
                                 <button
-                                    on:click={
-                                        let send = send.clone();
-                                        move |_| send()
-                                    }
-                                >
-                                    Send
-                                </button>
-                                <button on:click={
-                                    let session = session_m.clone();
-                                    let load_spaces = load_spaces.clone();
-                                    let selected_id = selected_id.clone();
-                                    move |_| {
+                                    type="button"
+                                    class="chip"
+                                    on:click=move |_| {
                                         let session = session.clone();
-                                        let load_spaces = load_spaces.clone();
-                                        let selected_id = selected_id.clone();
+                                        let load_messages = load_messages.clone();
+                                        let mid = mid.clone();
+                                        let symbol = symbol.clone();
                                         spawn_local(async move {
-                                            if api::mark_space_read(&session, &selected_id)
+                                            if api::react_to_message(&session, &mid, &symbol)
                                                 .await
                                                 .is_ok()
                                             {
-                                                load_spaces();
+                                                load_messages();
                                             }
                                         });
                                     }
-                                }>
-                                    Mark read
+                                >
+                                    {label}
                                 </button>
-                            </div>
-                        </>
-                    }
-                })
-            }}
+                            }
+                        })
+                        .collect::<Vec<_>>()}
+                    <button
+                        type="button"
+                        class="chip"
+                        on:click={
+                            let session = session.clone();
+                            let load_messages = load_messages.clone();
+                            let mid = message.id.clone();
+                            move |_| {
+                                let session = session.clone();
+                                let load_messages = load_messages.clone();
+                                let mid = mid.clone();
+                                spawn_local(async move {
+                                    if api::react_to_message(&session, &mid, "👍")
+                                        .await
+                                        .is_ok()
+                                    {
+                                        load_messages();
+                                    }
+                                });
+                            }
+                        }
+                    >
+                        {"👍"}
+                    </button>
+                    <button
+                        type="button"
+                        class="chip"
+                        on:click=move |_| open_thread(message_for_thread.clone())
+                    >
+                        {thread_label}
+                    </button>
+                </div>
+            </div>
         </div>
     }
+    .into_any()
 }
 
 /* ------------------------------------------------ mail */
@@ -2404,6 +3906,11 @@ type ActFuture = std::pin::Pin<
     Box<dyn std::future::Future<Output = Result<(), api::ApiError>>>,
 >;
 
+/// Mail (cards 42–43): a folder sidebar with accounts and
+/// classification, a thread list, and a reading pane with
+/// the drafts and a composed draft editor. The provider
+/// behind it is still the simulated one — stated, per the
+/// standing record.
 #[component]
 pub fn MailPane() -> impl IntoView {
     let session = session();
@@ -2426,14 +3933,13 @@ pub fn MailPane() -> impl IntoView {
     let (to, set_to) = signal(String::new());
     let (subject, set_subject) = signal(String::new());
     let (body_text, set_body_text) = signal(String::new());
+    let (folder, set_folder) = signal(Option::<String>::None);
     let (error, set_error) = signal(Option::<String>::None);
 
-    // Futures this pane spawns may complete after the pane has
-    // been swapped away; their completions must not touch this
-    // pane's state once it is gone (a read of disposed state
-    // traps the wasm runtime). The load entry points check this
-    // flag first — the same discipline as the listener rule in
-    // entry 230.
+    // Futures this pane spawns may complete after the pane
+    // has been swapped away; their completions must not
+    // touch this pane's state once it is gone (a read of
+    // disposed state traps the wasm runtime).
     let alive = Arc::new(AtomicBool::new(true));
     {
         let alive = alive.clone();
@@ -2482,8 +3988,8 @@ pub fn MailPane() -> impl IntoView {
         });
     }
 
-    // Every mail action runs, then the pane reloads; a failure
-    // surfaces as the pane's error line.
+    // Every mail action runs, then the pane reloads; a
+    // failure surfaces as the pane's error line.
     let act: Arc<dyn Fn(ActFuture) + Send + Sync> = {
         let load = load.clone();
         Arc::new(move |fut: ActFuture| {
@@ -2530,363 +4036,497 @@ pub fn MailPane() -> impl IntoView {
     };
 
     view! {
-        <div class="surface">
+        <div class="surface mail">
             {move || error.get().map(|e| view! { <p class="error">{e}</p> })}
-            <h3>Accounts</h3>
-            {move || {
-                connections
-                    .get()
-                    .is_empty()
-                    .then(|| view! { <p class="pane-empty">No provider accounts connected.</p> })
-            }}
-            <ul class="entries">
-                {move || {
-                    let streams_now = streams.get();
-                    connections
-                        .get()
-                        .into_iter()
-                        .map(|conn| {
-                            let conn_streams = streams_now
-                                .get(&conn.id.to_hex())
-                                .cloned()
-                                .unwrap_or_default();
-                            let meta = {
-                                let mut m = wire_str(&conn.state);
-                                if conn.source_disconnected {
-                                    m.push_str(" · source disconnected");
+            <div class="mail-layout">
+                <aside class="mail-side">
+                    <div class="msg-side-head">"Folders"</div>
+                    <div class="msg-channel-list">
+                        {move || {
+                            let all = threads.get();
+                            let total = all.len();
+                            let mut folders: Vec<(String, usize)> = Vec::new();
+                            for t in &all {
+                                if let Some(entry) =
+                                    folders.iter_mut().find(|(f, _)| f == &t.thread.folder)
+                                {
+                                    entry.1 += 1;
+                                } else {
+                                    folders.push((t.thread.folder.clone(), 1));
                                 }
-                                if conn.parse_failures > 0 {
-                                    m.push_str(&format!(
-                                        " · {} unparseable",
-                                        conn.parse_failures
-                                    ));
+                            }
+                            let current = folder.get_untracked();
+                            let mut rows = vec![
+                                view! {
+                                    <button
+                                        type="button"
+                                        class=if current.is_none() {
+                                            "msg-channel-row msg-channel-selected"
+                                        } else {
+                                            "msg-channel-row"
+                                        }
+                                        on:click=move |_| set_folder.set(None)
+                                    >
+                                        <span>"All mail"</span>
+                                        <span class="badge">{total}</span>
+                                    </button>
                                 }
-                                m
-                            };
-                            let act_s = act_conns.clone();
-                            let act_d = act_conns.clone();
-                            let session_d = session_conns.clone();
-                            let conn_id_d = conn.id.to_hex();
-                            view! {
-                                <li class="entry">
-                                    <div class="entry-main">
-                                        <span>
-                                            {format!(
-                                                "{} ({})",
-                                                conn.external_account,
-                                                wire_str(&conn.kind),
-                                            )}
-                                        </span>
-                                        <span class="muted">{meta}</span>
-                                    </div>
-                                    {conn_streams
-                                        .into_iter()
-                                        .map(|stream| {
-                                            let act = act_s.clone();
-                                            let session = session_conns.clone();
-                                            let stream_id = stream.id.to_hex();
-                                            let mut smeta = format!(
-                                                "{}: {}",
-                                                stream.external_object_id,
-                                                wire_str(&stream.state),
-                                            );
-                                            if !stream.backfill_complete {
-                                                smeta.push_str(" · backfill incomplete");
-                                            }
-                                            if let Some(err) = &stream.last_error {
-                                                smeta.push_str(&format!(" · last error: {err}"));
-                                            }
-                                            view! {
-                                                <div class="entry-main">
-                                                    <span class="muted">{smeta}</span>
-                                                    <button on:click=move |_| {
-                                                        let session = session.clone();
-                                                        let stream_id = stream_id.clone();
-                                                        act(Box::pin(async move {
-                                                            api::run_backfill(&session, &stream_id)
-                                                                .await?;
-                                                            Ok(())
-                                                        }));
-                                                    }>
-                                                        Sync
-                                                    </button>
-                                                </div>
-                                            }
-                                        })
-                                        .collect::<Vec<_>>()}
-                                    {(conn.state
-                                        == intendant_core_domain::syncprov::ConnectionState::Connected)
-                                        .then(|| {
-                                            view! {
-                                                <button on:click=move |_| {
-                                                    let session = session_d.clone();
-                                                    let conn_id_d = conn_id_d.clone();
-                                                    act_d(Box::pin(async move {
-                                                        api::disconnect_provider(
-                                                                &session,
-                                                                &conn_id_d,
-                                                            )
-                                                            .await?;
-                                                        Ok(())
-                                                    }));
-                                                }>
-                                                    Disconnect
-                                                </button>
-                                            }
-                                        })}
-                                </li>
-                            }
-                        })
-                        .collect::<Vec<_>>()
-                }}
-            </ul>
-            <div class="composer">
-                <input
-                    placeholder="account email"
-                    prop:value=move || account.get()
-                    on:input=move |ev| set_account.set(event_target_value(&ev))
-                    on:keydown={
-                        let connect = connect.clone();
-                        move |ev: leptos::ev::KeyboardEvent| {
-                            if ev.key() == "Enter" {
-                                connect();
-                            }
-                        }
-                    }
-                />
-                <button class="primary"
-                    on:click={
-                        let connect = connect.clone();
-                        move |_| connect()
-                    }
-                >
-                    Connect mail account
-                </button>
-            </div>
-            <h3>Threads</h3>
-            {move || {
-                threads
-                    .get()
-                    .is_empty()
-                    .then(|| view! { <p class="pane-empty">No mail threads yet.</p> })
-            }}
-            <ul class="entries">
-                {move || {
-                    threads
-                        .get()
-                        .into_iter()
-                        .map(|view| {
-                            let act = act_threads.clone();
-                            let session = session_threads.clone();
-                            let item_id = view.thread.item_id.to_hex();
-                            let subject = if view.thread.subject.is_empty() {
-                                "(no subject)".to_string()
-                            } else {
-                                view.thread.subject.clone()
-                            };
-                            let mut meta = view.thread.folder.clone();
-                            if view.sync_partial {
-                                meta.push_str(" · sync partial");
-                            }
-                            if view.source_disconnected {
-                                meta.push_str(" · source disconnected");
-                            }
-                            view! {
-                                <li class="entry">
-                                    <div class="entry-main">
+                                    .into_any(),
+                            ];
+                            for (name, count) in folders {
+                                let is_sel = current.as_deref() == Some(name.as_str());
+                                let name_click = name.clone();
+                                rows.push(
+                                    view! {
                                         <button
-                                            class="linklike"
+                                            type="button"
+                                            class=if is_sel {
+                                                "msg-channel-row msg-channel-selected"
+                                            } else {
+                                                "msg-channel-row"
+                                            }
                                             on:click=move |_| {
-                                                let session = session.clone();
-                                                let item_id = item_id.clone();
-                                                act(Box::pin(async move {
-                                                    let result = api::mail_thread(
-                                                            &session,
-                                                            &item_id,
-                                                        )
-                                                        .await?;
-                                                    set_open_thread.set(Some(result));
-                                                    Ok(())
-                                                }));
+                                                set_folder.set(Some(name_click.clone()))
                                             }
                                         >
-                                            {subject}
+                                            <span>{name}</span>
+                                            <span class="badge">{count}</span>
                                         </button>
-                                        <span class="muted">{meta}</span>
-                                    </div>
-                                </li>
+                                    }
+                                        .into_any(),
+                                );
                             }
-                        })
-                        .collect::<Vec<_>>()
-                }}
-            </ul>
-            {move || {
-                open_thread.get().map(|open| {
-                    view! {
-                        <div class="thread-read">
-                            <h4>{open.thread.subject.clone()}</h4>
-                            {open
-                                .messages
-                                .iter()
-                                .map(|message| {
+                            rows.into_any()
+                        }}
+                    </div>
+                    <div class="msg-side-head">"Accounts"</div>
+                    {move || {
+                        connections
+                            .get()
+                            .is_empty()
+                            .then(|| {
+                                view! {
+                                    <p class="muted">
+                                        "No provider accounts connected. The provider is simulated until a real one is wired (Phase E)."
+                                    </p>
+                                }
+                            })
+                    }}
+                    <div class="mail-accounts">
+                        {move || {
+                            let streams_now = streams.get();
+                            connections
+                                .get()
+                                .into_iter()
+                                .map(|conn| {
+                                    let conn_streams = streams_now
+                                        .get(&conn.id.to_hex())
+                                        .cloned()
+                                        .unwrap_or_default();
+                                    let meta = {
+                                        let mut m = wire_str(&conn.state);
+                                        if conn.source_disconnected {
+                                            m.push_str(" · source disconnected");
+                                        }
+                                        if conn.parse_failures > 0 {
+                                            m.push_str(&format!(
+                                                " · {} unparseable",
+                                                conn.parse_failures
+                                            ));
+                                        }
+                                        m
+                                    };
+                                    let act_s = act_conns.clone();
+                                    let act_d = act_conns.clone();
+                                    let session_d = session_conns.clone();
+                                    let conn_id_d = conn.id.to_hex();
                                     view! {
-                                        <div class="entry">
-                                            <div class="entry-main">
-                                                <span>{message.from.clone()}</span>
-                                                <span class="muted">
-                                                    {wire_str(&message.direction)}
+                                        <div class="mail-account">
+                                            <div class="mail-account-main">
+                                                <span>
+                                                    {format!(
+                                                        "{} ({})",
+                                                        conn.external_account,
+                                                        wire_str(&conn.kind),
+                                                    )}
                                                 </span>
+                                                <span class="muted">{meta}</span>
                                             </div>
-                                            <p>{message.body.clone()}</p>
+                                            {conn_streams
+                                                .into_iter()
+                                                .map(|stream| {
+                                                    let act = act_s.clone();
+                                                    let session = session_conns.clone();
+                                                    let stream_id = stream.id.to_hex();
+                                                    let mut smeta = format!(
+                                                        "{}: {}",
+                                                        stream.external_object_id,
+                                                        wire_str(&stream.state),
+                                                    );
+                                                    if !stream.backfill_complete {
+                                                        smeta.push_str(" · backfill incomplete");
+                                                    }
+                                                    if let Some(err) = &stream.last_error {
+                                                        smeta
+                                                            .push_str(&format!(" · last error: {err}"));
+                                                    }
+                                                    view! {
+                                                        <div class="mail-stream">
+                                                            <span class="muted">{smeta}</span>
+                                                            <button
+                                                                type="button"
+                                                                on:click=move |_| {
+                                                                    let session = session.clone();
+                                                                    let stream_id = stream_id.clone();
+                                                                    act(Box::pin(async move {
+                                                                        api::run_backfill(
+                                                                                &session, &stream_id,
+                                                                            )
+                                                                            .await?;
+                                                                        Ok(())
+                                                                    }));
+                                                                }
+                                                            >
+                                                                "Sync"
+                                                            </button>
+                                                        </div>
+                                                    }
+                                                })
+                                                .collect::<Vec<_>>()}
+                                            {(conn.state
+                                                == intendant_core_domain::syncprov::ConnectionState::Connected)
+                                                .then(|| {
+                                                    view! {
+                                                        <button
+                                                            type="button"
+                                                            on:click=move |_| {
+                                                                let session = session_d.clone();
+                                                                let conn_id_d = conn_id_d.clone();
+                                                                act_d(Box::pin(async move {
+                                                                    api::disconnect_provider(
+                                                                            &session, &conn_id_d,
+                                                                        )
+                                                                        .await?;
+                                                                    Ok(())
+                                                                }));
+                                                            }
+                                                        >
+                                                            "Disconnect"
+                                                        </button>
+                                                    }
+                                                })}
                                         </div>
                                     }
                                 })
-                                .collect::<Vec<_>>()}
-                        </div>
-                    }
-                })
-            }}
-            <h3>Drafts</h3>
-            {move || {
-                drafts
-                    .get()
-                    .into_iter()
-                    .map(|draft| {
-                        let mut meta = String::new();
-                        if draft.author_is_agent {
-                            meta.push_str("agent-authored");
-                        }
-                        if let Some(err) = &draft.last_send_error {
-                            meta.push_str(&format!(" · last error: {err}"));
-                        }
-                        if draft.send_blocked {
-                            meta.push_str(" · send blocked: outcome unresolved");
-                        }
-                        let act_a = act_drafts.clone();
-                        let act_s = act_drafts.clone();
-                        let session_a = session_drafts.clone();
-                        let session_s = session_drafts.clone();
-                        let id_a = draft.id.to_hex();
-                        let id_s = draft.id.to_hex();
-                        view! {
-                            <div class="entry">
-                                <div class="entry-main">
-                                    <span>
-                                        {format!(
-                                            "{} → {}",
-                                            draft.subject,
-                                            draft.to.join(", "),
-                                        )}
-                                    </span>
-                                    <span class="muted">{meta}</span>
-                                </div>
-                                {draft
-                                    .author_is_agent
-                                    .then(|| {
-                                        view! {
-                                            <button on:click=move |_| {
-                                                let session = session_a.clone();
-                                                let id_a = id_a.clone();
-                                                act_a(Box::pin(async move {
-                                                    api::approve_draft(&session, &id_a).await?;
-                                                    Ok(())
-                                                }));
-                                            }>
-                                                Approve
-                                            </button>
-                                        }
-                                    })}
-                                <button on:click=move |_| {
-                                    let session = session_s.clone();
-                                    let id_s = id_s.clone();
-                                    act_s(Box::pin(async move {
-                                        api::send_draft(&session, &id_s).await?;
+                                .collect::<Vec<_>>()
+                        }}
+                    </div>
+                    <div class="msg-create">
+                        <input
+                            placeholder="account email"
+                            prop:value=move || account.get()
+                            on:input=move |ev| set_account.set(event_target_value(&ev))
+                            on:keydown={
+                                let connect = connect.clone();
+                                move |ev: leptos::ev::KeyboardEvent| {
+                                    if ev.key() == "Enter" {
+                                        connect();
+                                    }
+                                }
+                            }
+                        />
+                        <button
+                            class="primary"
+                            on:click={
+                                let connect = connect.clone();
+                                move |_| connect()
+                            }
+                        >
+                            "Connect"
+                        </button>
+                    </div>
+                    <div class="msg-side-head">"Classification"</div>
+                    <label class="theme-picker">
+                        "Sensitivity"
+                        <select
+                            prop:value=move || sensitivity.get()
+                            on:change={
+                                let act = act_class.clone();
+                                let session = session.clone();
+                                move |ev| {
+                                    let value = event_target_value(&ev);
+                                    let session = session.clone();
+                                    act(Box::pin(async move {
+                                        api::set_classification_sensitivity(&session, &value)
+                                            .await?;
                                         Ok(())
                                     }));
-                                }>
-                                    Send
-                                </button>
-                            </div>
+                                }
+                            }
+                        >
+                            <option value="off">"Off"</option>
+                            <option value="conservative">"Conservative"</option>
+                            <option value="aggressive">"Aggressive"</option>
+                        </select>
+                    </label>
+                </aside>
+                <section class="mail-threads">
+                    <div class="msg-side-head">"Threads"</div>
+                    {move || {
+                        let current = folder.get();
+                        let items: Vec<_> = threads
+                            .get()
+                            .into_iter()
+                            .filter(|t| {
+                                current
+                                    .as_ref()
+                                    .map(|f| &t.thread.folder == f)
+                                    .unwrap_or(true)
+                            })
+                            .collect();
+                        if items.is_empty() {
+                            return view! {
+                                <p class="muted">
+                                    "No mail threads here yet. Connect an account and sync, or switch folders."
+                                </p>
+                            }
+                                .into_any();
                         }
-                    })
-                    .collect::<Vec<_>>()}
-            }
-            <div class="composer">
-                <input
-                    placeholder="to"
-                    prop:value=move || to.get()
-                    on:input=move |ev| set_to.set(event_target_value(&ev))
-                />
-                <input
-                    placeholder="subject"
-                    prop:value=move || subject.get()
-                    on:input=move |ev| set_subject.set(event_target_value(&ev))
-                />
-                <textarea
-                    placeholder="body"
-                    prop:value=move || body_text.get()
-                    on:input=move |ev| set_body_text.set(event_target_value(&ev))
-                ></textarea>
-                <button
-                    disabled=move || connections.get().is_empty()
-                    on:click={
-                        let act = act_save.clone();
-                        let session = session.clone();
-                        move |_| {
-                            let Some(first) = connections.get_untracked().first().cloned()
-                            else {
-                                return;
-                            };
-                            let session = session.clone();
-                            let act = act.clone();
-                            let body = serde_json::json!({
-                                "connection_id": first.id.to_hex(),
-                                "to": to
+                        items
+                            .into_iter()
+                            .map(|view| {
+                                let act = act_threads.clone();
+                                let session = session_threads.clone();
+                                let item_id = view.thread.item_id.to_hex();
+                                let subject = if view.thread.subject.is_empty() {
+                                    "(no subject)".to_string()
+                                } else {
+                                    view.thread.subject.clone()
+                                };
+                                let mut meta = format!(
+                                    "{} · {}",
+                                    view.thread.folder,
+                                    msg_time(view.thread.last_activity_at),
+                                );
+                                if view.sync_partial {
+                                    meta.push_str(" · sync partial");
+                                }
+                                if view.source_disconnected {
+                                    meta.push_str(" · source disconnected");
+                                }
+                                let is_open = open_thread
                                     .get_untracked()
-                                    .split(',')
-                                    .map(|part| part.trim().to_string())
-                                    .filter(|part| !part.is_empty())
-                                    .collect::<Vec<_>>(),
-                                "subject": subject.get_untracked(),
-                                "body": body_text.get_untracked(),
-                            });
-                            act(Box::pin(async move {
-                                api::create_draft(&session, body).await?;
-                                set_to.set(String::new());
-                                set_subject.set(String::new());
-                                set_body_text.set(String::new());
-                                Ok(())
-                            }));
+                                    .map(|o| o.thread.item_id.to_hex() == item_id)
+                                    .unwrap_or(false);
+                                view! {
+                                    <button
+                                        type="button"
+                                        class=if is_open {
+                                            "mail-thread-row msg-channel-selected"
+                                        } else {
+                                            "mail-thread-row"
+                                        }
+                                        on:click=move |_| {
+                                            let session = session.clone();
+                                            let item_id = item_id.clone();
+                                            act(Box::pin(async move {
+                                                let result = api::mail_thread(&session, &item_id)
+                                                    .await?;
+                                                set_open_thread.set(Some(result));
+                                                Ok(())
+                                            }));
+                                        }
+                                    >
+                                        <span class="mail-thread-subject">{subject}</span>
+                                        <span class="muted">{meta}</span>
+                                    </button>
+                                }
+                                    .into_any()
+                            })
+                            .collect::<Vec<_>>()
+                            .into_any()
+                    }}
+                </section>
+                <section class="mail-read">
+                    {move || {
+                        match open_thread.get() {
+                            None => {
+                                view! {
+                                    <p class="muted">"Select a thread to read it here."</p>
+                                }
+                                    .into_any()
+                            }
+                            Some(open) => {
+                                view! {
+                                    <div class="thread-read">
+                                        <h4>{open.thread.subject.clone()}</h4>
+                                        {open
+                                            .messages
+                                            .iter()
+                                            .map(|message| {
+                                                view! {
+                                                    <div class="mail-message">
+                                                        <div class="msg-meta">
+                                                            <span class="msg-author">
+                                                                {message.from.clone()}
+                                                            </span>
+                                                            <span class="badge">
+                                                                {wire_str(&message.direction)}
+                                                            </span>
+                                                            <span class="muted">
+                                                                {msg_time(message.sent_at)}
+                                                            </span>
+                                                        </div>
+                                                        <p class="msg-text">{message.body.clone()}</p>
+                                                    </div>
+                                                }
+                                            })
+                                            .collect::<Vec<_>>()}
+                                    </div>
+                                }
+                                    .into_any()
+                            }
                         }
-                    }
-                >
-                    Save draft
-                </button>
+                    }}
+                    <div class="msg-side-head">"Drafts"</div>
+                    {move || {
+                        let items = drafts.get();
+                        if items.is_empty() {
+                            return view! { <p class="muted">"No drafts."</p> }.into_any();
+                        }
+                        items
+                            .into_iter()
+                            .map(|draft| {
+                                let mut meta = String::new();
+                                if draft.author_is_agent {
+                                    meta.push_str("agent-authored");
+                                }
+                                if let Some(err) = &draft.last_send_error {
+                                    meta.push_str(&format!(" · last error: {err}"));
+                                }
+                                if draft.send_blocked {
+                                    meta.push_str(" · send blocked: outcome unresolved");
+                                }
+                                let act_a = act_drafts.clone();
+                                let act_s = act_drafts.clone();
+                                let session_a = session_drafts.clone();
+                                let session_s = session_drafts.clone();
+                                let id_a = draft.id.to_hex();
+                                let id_s = draft.id.to_hex();
+                                view! {
+                                    <div class="mail-draft">
+                                        <div class="entry-main">
+                                            <span>
+                                                {format!(
+                                                    "{} → {}",
+                                                    draft.subject,
+                                                    draft.to.join(", "),
+                                                )}
+                                            </span>
+                                            <span class="muted">{meta}</span>
+                                        </div>
+                                        <div class="row">
+                                            {draft
+                                                .author_is_agent
+                                                .then(|| {
+                                                    view! {
+                                                        <button
+                                                            type="button"
+                                                            on:click=move |_| {
+                                                                let session = session_a.clone();
+                                                                let id_a = id_a.clone();
+                                                                act_a(Box::pin(async move {
+                                                                    api::approve_draft(&session, &id_a)
+                                                                        .await?;
+                                                                    Ok(())
+                                                                }));
+                                                            }
+                                                        >
+                                                            "Approve"
+                                                        </button>
+                                                    }
+                                                })}
+                                            <button
+                                                type="button"
+                                                on:click=move |_| {
+                                                    let session = session_s.clone();
+                                                    let id_s = id_s.clone();
+                                                    act_s(Box::pin(async move {
+                                                        api::send_draft(&session, &id_s).await?;
+                                                        Ok(())
+                                                    }));
+                                                }
+                                            >
+                                                "Send"
+                                            </button>
+                                        </div>
+                                    </div>
+                                }
+                                    .into_any()
+                            })
+                            .collect::<Vec<_>>()
+                            .into_any()
+                    }}
+                    <div class="mail-composer-card">
+                        <div class="msg-side-head">"New draft"</div>
+                        <input
+                            placeholder="to (comma separated)"
+                            prop:value=move || to.get()
+                            on:input=move |ev| set_to.set(event_target_value(&ev))
+                        />
+                        <input
+                            placeholder="subject"
+                            prop:value=move || subject.get()
+                            on:input=move |ev| set_subject.set(event_target_value(&ev))
+                        />
+                        <textarea
+                            rows="6"
+                            placeholder="body"
+                            prop:value=move || body_text.get()
+                            on:input=move |ev| set_body_text.set(event_target_value(&ev))
+                        ></textarea>
+                        <button
+                            class="primary"
+                            disabled=move || connections.get().is_empty()
+                            on:click={
+                                let act = act_save.clone();
+                                let session = session.clone();
+                                move |_| {
+                                    let Some(first) = connections
+                                        .get_untracked()
+                                        .first()
+                                        .cloned()
+                                    else {
+                                        return;
+                                    };
+                                    let session = session.clone();
+                                    let act = act.clone();
+                                    let body = serde_json::json!({
+                                        "connection_id": first.id.to_hex(),
+                                        "to": to
+                                            .get_untracked()
+                                            .split(',')
+                                            .map(|part| part.trim().to_string())
+                                            .filter(|part| !part.is_empty())
+                                            .collect::<Vec<_>>(),
+                                        "subject": subject.get_untracked(),
+                                        "body": body_text.get_untracked(),
+                                    });
+                                    act(Box::pin(async move {
+                                        api::create_draft(&session, body).await?;
+                                        set_to.set(String::new());
+                                        set_subject.set(String::new());
+                                        set_body_text.set(String::new());
+                                        Ok(())
+                                    }));
+                                }
+                            }
+                        >
+                            "Save draft"
+                        </button>
+                    </div>
+                </section>
             </div>
-            <h3>Classification</h3>
-            <label class="theme-picker">
-                Sensitivity
-                <select
-                    prop:value=move || sensitivity.get()
-                    on:change={
-                        let act = act_class.clone();
-                        let session = session.clone();
-                        move |ev| {
-                            let value = event_target_value(&ev);
-                            let session = session.clone();
-                            act(Box::pin(async move {
-                                api::set_classification_sensitivity(&session, &value)
-                                    .await?;
-                                Ok(())
-                            }));
-                        }
-                    }
-                >
-                    <option value="off">Off</option>
-                    <option value="conservative">Conservative</option>
-                    <option value="aggressive">Aggressive</option>
-                </select>
-            </label>
         </div>
     }
 }
@@ -2916,37 +4556,184 @@ fn iso_string(millis: i64) -> String {
     format!("{year:04}-{m:02}-{d:02}T{hh:02}:{mm:02}:{ss:02}.{ms:03}Z")
 }
 
+const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTHS: [&str; 12] = [
+    "January", "February", "March", "April", "May", "June", "July", "August", "September",
+    "October", "November", "December",
+];
+
+fn cal_date(ms: i64) -> js_sys::Date {
+    js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(ms as f64))
+}
+
+fn cal_day_start(ms: i64) -> i64 {
+    let d = cal_date(ms);
+    d.set_hours(0);
+    d.set_minutes(0);
+    d.set_seconds(0);
+    d.set_milliseconds(0);
+    d.get_time() as i64
+}
+
+fn cal_add_days(ms: i64, n: i32) -> i64 {
+    let d = cal_date(ms);
+    js_sys::Date::new_with_year_month_day(
+        d.get_full_year(),
+        d.get_month() as i32,
+        d.get_date() as i32 + n,
+    )
+    .get_time() as i64
+}
+
+fn cal_add_months(ms: i64, n: i32) -> i64 {
+    let d = cal_date(ms);
+    js_sys::Date::new_with_year_month_day(d.get_full_year(), d.get_month() as i32 + n, 1)
+        .get_time() as i64
+}
+
+fn cal_week_start(ms: i64) -> i64 {
+    let start = cal_day_start(ms);
+    let dow = cal_date(start).get_day() as i32;
+    cal_add_days(start, -dow)
+}
+
+fn cal_month_grid_start(ms: i64) -> i64 {
+    let d = cal_date(ms);
+    let first = js_sys::Date::new_with_year_month_day(
+        d.get_full_year(),
+        d.get_month() as i32,
+        1,
+    )
+    .get_time() as i64;
+    cal_week_start(first)
+}
+
+fn cal_same_day(a: i64, b: i64) -> bool {
+    let (x, y) = (cal_date(a), cal_date(b));
+    x.get_full_year() == y.get_full_year()
+        && x.get_month() == y.get_month()
+        && x.get_date() == y.get_date()
+}
+
+fn cal_day_label(ms: i64) -> String {
+    let d = cal_date(ms);
+    format!("{} {}", WEEKDAYS[d.get_day() as usize], d.get_date())
+}
+
+fn cal_time_label(ms: i64) -> String {
+    let d = cal_date(ms);
+    format!("{:02}:{:02}", d.get_hours(), d.get_minutes())
+}
+
+fn cal_month_title(ms: i64) -> String {
+    let d = cal_date(ms);
+    format!("{} {}", MONTHS[d.get_month() as usize], d.get_full_year())
+}
+
+fn cal_input_value(ms: i64) -> String {
+    let d = cal_date(ms);
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}",
+        d.get_full_year(),
+        d.get_month() + 1,
+        d.get_date(),
+        d.get_hours(),
+        d.get_minutes()
+    )
+}
+
+fn cal_parse_input(value: &str) -> Option<i64> {
+    if value.trim().is_empty() {
+        return None;
+    }
+    let d = js_sys::Date::new(&wasm_bindgen::JsValue::from_str(value));
+    let t = d.get_time();
+    if t.is_nan() {
+        None
+    } else {
+        Some(t as i64)
+    }
+}
+
+type CalEvent = intendant_core_domain::calendar::CalendarEventRec;
+
+/// Calendar (card 44): a real week grid and month view
+/// over the events range API, an event editor on the
+/// domain's edit_event (exposed over HTTP for this pass —
+/// it had no route), and the connections + booking links
+/// below. The domain has no reminder store, so the editor
+/// covers title and start/end; reminders are a domain gap,
+/// ledgered, not faked.
 #[component]
 pub fn CalendarPane() -> impl IntoView {
     let session = session();
     let (connections, set_connections) =
         signal(Vec::<intendant_core_domain::syncprov::ProviderConnection>::new());
-    let (events, set_events) =
-        signal(Vec::<intendant_core_domain::calendar::CalendarEventRec>::new());
+    let (events, set_events) = signal(Vec::<CalEvent>::new());
     let (links, set_links) =
         signal(Vec::<intendant_core_domain::calendar::BookingLinkRec>::new());
     let (slots, set_slots) =
         signal(std::collections::HashMap::<String, Vec<(i64, i64)>>::new());
+    let (mode, set_mode) = signal("week".to_string());
+    let today_start = cal_day_start(js_sys::Date::now() as i64);
+    let (anchor, set_anchor) = signal(today_start);
+    let (selected, set_selected) = signal(Option::<String>::None);
+    let (ed_title, set_ed_title) = signal(String::new());
+    let (ed_start, set_ed_start) = signal(String::new());
+    let (ed_end, set_ed_end) = signal(String::new());
+    let (creating, set_creating) = signal(false);
+    let (new_title, set_new_title) = signal(String::new());
+    let (new_start, set_new_start) = signal(cal_input_value(today_start + 10 * 3_600_000));
+    let (new_end, set_new_end) = signal(cal_input_value(today_start + 11 * 3_600_000));
     let (account, set_account) = signal(String::new());
     let (guest_name, set_guest_name) = signal(String::new());
     let (guest_email, set_guest_email) = signal(String::new());
     let (error, set_error) = signal(Option::<String>::None);
 
-    let now = js_sys::Date::now() as i64;
-    let day_start = (now / 86_400_000) * 86_400_000;
-
-    // Futures this pane spawns may complete after the pane has
-    // been swapped away; their completions must not touch this
-    // pane's state once it is gone (a read of disposed state
-    // traps the wasm runtime). The load entry points check this
-    // flag first — the same discipline as the listener rule in
-    // entry 230.
     let alive = Arc::new(AtomicBool::new(true));
     {
         let alive = alive.clone();
         on_cleanup(move || alive.store(false, Ordering::Relaxed));
     }
-    let load: Arc<dyn Fn() + Send + Sync> = {
+
+    let range_for = |mode: &str, anchor: i64| -> (i64, i64) {
+        if mode == "month" {
+            let start = cal_month_grid_start(anchor);
+            (start, cal_add_days(start, 42))
+        } else {
+            let start = cal_week_start(anchor);
+            (start, cal_add_days(start, 7))
+        }
+    };
+
+    let load_events: Arc<dyn Fn() + Send + Sync> = {
+        let session = session.clone();
+        let alive = alive.clone();
+        Arc::new(move || {
+            if !alive.load(Ordering::Relaxed) {
+                return;
+            }
+            let session = session.clone();
+            let (from, to) = range_for(&mode.get_untracked(), anchor.get_untracked());
+            spawn_local(async move {
+                match api::calendar_events(&session, from, to).await {
+                    Ok(result) => set_events.set(result.events),
+                    Err(e) => set_error.set(Some(e.message)),
+                }
+            });
+        })
+    };
+    {
+        let load_events = load_events.clone();
+        Effect::new(move |_| {
+            // Reload whenever the visible range changes.
+            let _ = mode.get();
+            let _ = anchor.get();
+            load_events();
+        });
+    }
+
+    let load_all: Arc<dyn Fn() + Send + Sync> = {
         let session = session.clone();
         let alive = alive.clone();
         Arc::new(move || {
@@ -2955,14 +4742,7 @@ pub fn CalendarPane() -> impl IntoView {
             }
             let session = session.clone();
             spawn_local(async move {
-                let outcome: Result<(), api::ApiError> = async {
-                    let conns = api::provider_connections(&session).await?;
-                    let evts = api::calendar_events(
-                        &session,
-                        day_start - 86_400_000,
-                        day_start + 7 * 86_400_000,
-                    )
-                    .await?;
+                if let Ok(conns) = api::provider_connections(&session).await {
                     set_connections.set(
                         conns
                             .connections
@@ -2973,36 +4753,44 @@ pub fn CalendarPane() -> impl IntoView {
                             })
                             .collect(),
                     );
-                    set_events.set(evts.events);
-                    Ok(())
                 }
-                .await;
-                if let Err(e) = outcome {
-                    set_error.set(Some(e.message));
-                }
+                // There is no list route for booking links;
+                // they surface here as they are created.
             });
         })
     };
-
     {
-        let load = load.clone();
+        let load_all = load_all.clone();
         Effect::new(move |_| {
-            load();
+            load_all();
         });
     }
 
     let act: Arc<dyn Fn(ActFuture) + Send + Sync> = {
-        let load = load.clone();
+        let load_events = load_events.clone();
+        let load_all = load_all.clone();
         Arc::new(move |fut: ActFuture| {
-            let load = load.clone();
+            let load_events = load_events.clone();
+            let load_all = load_all.clone();
             spawn_local(async move {
                 match fut.await {
-                    Ok(()) => load(),
+                    Ok(()) => {
+                        load_events();
+                        load_all();
+                    }
                     Err(e) => set_error.set(Some(e.message)),
                 }
             });
         })
     };
+
+    let open_editor: Arc<dyn Fn(CalEvent) + Send + Sync> = Arc::new(move |event: CalEvent| {
+        set_selected.set(Some(event.item_id.to_hex()));
+        set_ed_title.set(event.title.clone());
+        set_ed_start.set(cal_input_value(event.start_ms));
+        set_ed_end.set(cal_input_value(event.end_ms));
+        set_creating.set(false);
+    });
 
     let connect: Arc<dyn Fn() + Send + Sync> = {
         let session = session.clone();
@@ -3027,273 +4815,650 @@ pub fn CalendarPane() -> impl IntoView {
         })
     };
 
-    let act_events = act.clone();
+    let save_edit: Arc<dyn Fn() + Send + Sync> = {
+        let session = session.clone();
+        let act = act.clone();
+        Arc::new(move || {
+            let Some(id) = selected.get_untracked() else { return };
+            let Some(event) = events
+                .get_untracked()
+                .into_iter()
+                .find(|e| e.item_id.to_hex() == id)
+            else {
+                return;
+            };
+            let session = session.clone();
+            let act = act.clone();
+            let title = ed_title.get_untracked();
+            let start = cal_parse_input(&ed_start.get_untracked());
+            let end = cal_parse_input(&ed_end.get_untracked());
+            act(Box::pin(async move {
+                api::edit_event(
+                    &session,
+                    &id,
+                    serde_json::json!({
+                        "base_version": event.version,
+                        "title": title,
+                        "start_ms": start,
+                        "end_ms": end,
+                    }),
+                )
+                .await?;
+                Ok(())
+            }));
+        })
+    };
+
+    let create_event: Arc<dyn Fn() + Send + Sync> = {
+        let session = session.clone();
+        let act = act.clone();
+        Arc::new(move || {
+            let session = session.clone();
+            let act = act.clone();
+            let title = new_title.get_untracked();
+            let start = cal_parse_input(&new_start.get_untracked());
+            let end = cal_parse_input(&new_end.get_untracked());
+            act(Box::pin(async move {
+                api::create_event(
+                    &session,
+                    serde_json::json!({
+                        "title": if title.is_empty() { "Event".to_string() } else { title },
+                        "start_ms": start.unwrap_or(0),
+                        "end_ms": end.unwrap_or(0),
+                        "all_day": false,
+                        "busy": true,
+                        "attendees": [],
+                    }),
+                )
+                .await?;
+                set_creating.set(false);
+                Ok(())
+            }));
+        })
+    };
+
+    let act_grid = act.clone();
     let act_links = act.clone();
-    let act_create = act.clone();
+    let act_create_link = act.clone();
+    let open_editor_grid = open_editor.clone();
     let session_links = session.clone();
-    let session_create = session.clone();
+    let session_create_link = session.clone();
+    let connect_v = connect.clone();
+    let save_edit_v = save_edit.clone();
+    let create_event_v = create_event.clone();
 
     view! {
-        <div class="surface">
+        <div class="surface cal">
             {move || error.get().map(|e| view! { <p class="error">{e}</p> })}
-            <h3>Calendars</h3>
-            {move || {
-                connections
-                    .get()
-                    .is_empty()
-                    .then(|| view! { <p class="pane-empty">No calendars connected.</p> })
-            }}
-            <ul class="entries">
-                {move || {
-                    connections
-                        .get()
-                        .into_iter()
-                        .map(|conn| {
-                            let mut meta = wire_str(&conn.state);
-                            if conn.source_disconnected {
-                                meta.push_str(" · source disconnected (booking paused)");
-                            }
-                            view! {
-                                <li class="entry">
-                                    <div class="entry-main">
-                                        <span>{conn.external_account.clone()}</span>
-                                        <span class="muted">{meta}</span>
-                                    </div>
-                                </li>
-                            }
-                        })
-                        .collect::<Vec<_>>()
-                }}
-            </ul>
-            <div class="composer">
-                <input
-                    placeholder="account email"
-                    prop:value=move || account.get()
-                    on:input=move |ev| set_account.set(event_target_value(&ev))
-                    on:keydown={
-                        let connect = connect.clone();
-                        move |ev: leptos::ev::KeyboardEvent| {
-                            if ev.key() == "Enter" {
-                                connect();
-                            }
+            <div class="cal-toolbar">
+                <div class="row">
+                    <button
+                        type="button"
+                        on:click=move |_| {
+                            let a = anchor.get_untracked();
+                            set_anchor.set(if mode.get_untracked() == "month" {
+                                cal_add_months(a, -1)
+                            } else {
+                                cal_add_days(a, -7)
+                            });
                         }
-                    }
-                />
-                <button class="primary"
-                    on:click={
-                        let connect = connect.clone();
-                        move |_| connect()
-                    }
-                >
-                    Connect calendar
-                </button>
+                    >
+                        "‹ Prev"
+                    </button>
+                    <button
+                        type="button"
+                        on:click=move |_| set_anchor.set(today_start)
+                    >
+                        "Today"
+                    </button>
+                    <button
+                        type="button"
+                        on:click=move |_| {
+                            let a = anchor.get_untracked();
+                            set_anchor.set(if mode.get_untracked() == "month" {
+                                cal_add_months(a, 1)
+                            } else {
+                                cal_add_days(a, 7)
+                            });
+                        }
+                    >
+                        "Next ›"
+                    </button>
+                </div>
+                <h3 class="cal-title">
+                    {move || {
+                        if mode.get() == "month" {
+                            cal_month_title(anchor.get())
+                        } else {
+                            let start = cal_week_start(anchor.get());
+                            format!(
+                                "{} — {}",
+                                cal_day_label(start),
+                                cal_day_label(cal_add_days(start, 6)),
+                            )
+                        }
+                    }}
+                </h3>
+                <div class="row">
+                    <button
+                        type="button"
+                        class=move || if mode.get() == "week" { "primary" } else { "" }
+                        on:click=move |_| set_mode.set("week".to_string())
+                    >
+                        "Week"
+                    </button>
+                    <button
+                        type="button"
+                        class=move || if mode.get() == "month" { "primary" } else { "" }
+                        on:click=move |_| set_mode.set("month".to_string())
+                    >
+                        "Month"
+                    </button>
+                    <button
+                        type="button"
+                        class="primary"
+                        on:click=move |_| {
+                            set_creating.set(true);
+                            set_selected.set(None);
+                        }
+                    >
+                        "New event"
+                    </button>
+                </div>
             </div>
-            <h3>Events</h3>
             {move || {
-                events
-                    .get()
-                    .is_empty()
-                    .then(|| view! { <p class="pane-empty">No events in range.</p> })
+                let open_editor = open_editor_grid.clone();
+                let all = events.get();
+                if mode.get() == "month" {
+                    let start = cal_month_grid_start(anchor.get());
+                    let anchor_now = anchor.get();
+                    view! {
+                        <div class="cal-month">
+                            {(0..42)
+                                .map(|i| {
+                                    let day = cal_add_days(start, i);
+                                    let open_editor = open_editor.clone();
+                                    let mut day_events: Vec<CalEvent> = all
+                                        .iter()
+                                        .filter(|e| cal_same_day(e.start_ms, day))
+                                        .cloned()
+                                        .collect();
+                                    day_events.sort_by_key(|e| e.start_ms);
+                                    let total = day_events.len();
+                                    let shown = day_events.into_iter().take(3).collect::<Vec<_>>();
+                                    let in_month = cal_date(day).get_month()
+                                        == cal_date(anchor_now).get_month();
+                                    view! {
+                                        <div class=if in_month {
+                                            "cal-cell"
+                                        } else {
+                                            "cal-cell cal-cell-out"
+                                        }>
+                                            <div class="cal-cell-head">
+                                                {cal_date(day).get_date().to_string()}
+                                            </div>
+                                            {shown
+                                                .into_iter()
+                                                .map(|e| {
+                                                    let open_editor = open_editor.clone();
+                                                    view! {
+                                                        <button
+                                                            type="button"
+                                                            class="cal-chip"
+                                                            on:click=move |_| open_editor(e.clone())
+                                                        >
+                                                            {e.title.clone()}
+                                                        </button>
+                                                    }
+                                                })
+                                                .collect::<Vec<_>>()}
+                                            {(total > 3)
+                                                .then(|| {
+                                                    view! {
+                                                        <span class="muted">
+                                                            {format!("+{} more", total - 3)}
+                                                        </span>
+                                                    }
+                                                })}
+                                        </div>
+                                    }
+                                })
+                                .collect::<Vec<_>>()}
+                        </div>
+                    }
+                        .into_any()
+                } else {
+                    let start = cal_week_start(anchor.get());
+                    view! {
+                        <div class="cal-week">
+                            {(0..7)
+                                .map(|i| {
+                                    let day = cal_add_days(start, i);
+                                    let open_editor = open_editor.clone();
+                                    let mut day_events: Vec<CalEvent> = all
+                                        .iter()
+                                        .filter(|e| cal_same_day(e.start_ms, day))
+                                        .cloned()
+                                        .collect();
+                                    day_events.sort_by_key(|e| e.start_ms);
+                                    view! {
+                                        <div class=if cal_same_day(day, today_start) {
+                                            "cal-day cal-day-today"
+                                        } else {
+                                            "cal-day"
+                                        }>
+                                            <div class="cal-day-head">{cal_day_label(day)}</div>
+                                            {if day_events.is_empty() {
+                                                view! {
+                                                    <p class="muted cal-empty">"—"</p>
+                                                }
+                                                    .into_any()
+                                            } else {
+                                                day_events
+                                                    .into_iter()
+                                                    .map(|e| {
+                                                        let open_editor = open_editor.clone();
+                                                        view! {
+                                                            <button
+                                                                type="button"
+                                                                class="cal-event"
+                                                                on:click=move |_| {
+                                                                    open_editor(e.clone())
+                                                                }
+                                                            >
+                                                                <span class="cal-event-time">
+                                                                    {if e.all_day {
+                                                                        "all day".to_string()
+                                                                    } else {
+                                                                        format!(
+                                                                            "{}–{}",
+                                                                            cal_time_label(e.start_ms),
+                                                                            cal_time_label(e.end_ms),
+                                                                        )
+                                                                    }}
+                                                                </span>
+                                                                <span>{e.title.clone()}</span>
+                                                            </button>
+                                                        }
+                                                            .into_any()
+                                                    })
+                                                    .collect::<Vec<_>>()
+                                                    .into_any()
+                                            }}
+                                        </div>
+                                    }
+                                })
+                                .collect::<Vec<_>>()}
+                        </div>
+                    }
+                        .into_any()
+                }
             }}
-            <ul class="entries">
-                {move || {
-                    events
-                        .get()
-                        .into_iter()
-                        .map(|event| {
-                            let act = act_events.clone();
-                            let session = session.clone();
-                            let item_id = event.item_id.to_hex();
-                            let mut meta = format!(
-                                "{} · {}",
-                                iso_string(event.start_ms),
-                                wire_str(&event.state),
-                            );
-                            if let Some(flag) = &event.association_flag {
-                                meta.push_str(&format!(" · association flagged: {flag}"));
-                            }
-                            view! {
-                                <li class="entry">
-                                    <div class="entry-main">
-                                        <span>{event.title.clone()}</span>
-                                        <span class="muted">{meta}</span>
-                                    </div>
-                                    <button on:click=move |_| {
+            {move || {
+                if creating.get() {
+                    let create_event = create_event_v.clone();
+                    return Some(view! {
+                        <div class="cal-editor">
+                            <div class="msg-side-head">"New event"</div>
+                            <label class="cal-field">
+                                "Title"
+                                <input
+                                    prop:value=move || new_title.get()
+                                    on:input=move |ev| {
+                                        set_new_title.set(event_target_value(&ev))
+                                    }
+                                />
+                            </label>
+                            <label class="cal-field">
+                                "Start"
+                                <input
+                                    type="datetime-local"
+                                    prop:value=move || new_start.get()
+                                    on:input=move |ev| {
+                                        set_new_start.set(event_target_value(&ev))
+                                    }
+                                />
+                            </label>
+                            <label class="cal-field">
+                                "End"
+                                <input
+                                    type="datetime-local"
+                                    prop:value=move || new_end.get()
+                                    on:input=move |ev| {
+                                        set_new_end.set(event_target_value(&ev))
+                                    }
+                                />
+                            </label>
+                            <div class="row">
+                                <button
+                                    class="primary"
+                                    on:click=move |_| create_event()
+                                >
+                                    "Create event"
+                                </button>
+                                <button
+                                    type="button"
+                                    on:click=move |_| set_creating.set(false)
+                                >
+                                    "Close"
+                                </button>
+                            </div>
+                        </div>
+                    }
+                        .into_any());
+                }
+                let id = selected.get()?;
+                let event = events.get().into_iter().find(|e| e.item_id.to_hex() == id)?;
+                let save_edit = save_edit_v.clone();
+                let act = act_grid.clone();
+                let session = session.clone();
+                let item_id = event.item_id.to_hex();
+                Some(
+                    view! {
+                        <div class="cal-editor">
+                            <div class="msg-side-head">"Event"</div>
+                            <p class="muted">
+                                {format!(
+                                    "{} · organiser {}",
+                                    wire_str(&event.state),
+                                    event.organizer_email.clone(),
+                                )}
+                                {event
+                                    .association_flag
+                                    .clone()
+                                    .map(|flag| format!(" · association flagged: {flag}"))}
+                            </p>
+                            <label class="cal-field">
+                                "Title"
+                                <input
+                                    prop:value=move || ed_title.get()
+                                    on:input=move |ev| {
+                                        set_ed_title.set(event_target_value(&ev))
+                                    }
+                                />
+                            </label>
+                            <label class="cal-field">
+                                "Start"
+                                <input
+                                    type="datetime-local"
+                                    prop:value=move || ed_start.get()
+                                    on:input=move |ev| {
+                                        set_ed_start.set(event_target_value(&ev))
+                                    }
+                                />
+                            </label>
+                            <label class="cal-field">
+                                "End"
+                                <input
+                                    type="datetime-local"
+                                    prop:value=move || ed_end.get()
+                                    on:input=move |ev| set_ed_end.set(event_target_value(&ev))
+                                />
+                            </label>
+                            <div class="row">
+                                <button class="primary" on:click=move |_| save_edit()>
+                                    "Save changes"
+                                </button>
+                                <button
+                                    type="button"
+                                    on:click=move |_| {
                                         let session = session.clone();
                                         let item_id = item_id.clone();
                                         act(Box::pin(async move {
                                             api::cancel_event(&session, &item_id).await?;
                                             Ok(())
                                         }));
-                                    }>
-                                        Cancel
-                                    </button>
-                                </li>
-                            }
-                        })
-                        .collect::<Vec<_>>()
-                }}
-            </ul>
-            <h3>Booking links</h3>
-            {move || {
-                let slots_now = slots.get();
-                links
-                    .get()
-                    .into_iter()
-                    .map(|link| {
-                        let act_show = act_links.clone();
-                        let act_pause = act_links.clone();
-                        let act_book = act_links.clone();
-                        let session_show = session_links.clone();
-                        let session_pause = session_links.clone();
-                        let session_book = session_links.clone();
-                        let link_id = link.item_id.to_hex();
-                        let link_slots = slots_now.get(&link_id).cloned().unwrap_or_default();
-                        let paused = link.paused;
-                        view! {
-                            <div class="entry">
-                                <div class="entry-main">
-                                    <span>
-                                        {format!(
-                                            "{} ({}, {} min)",
-                                            link.title,
-                                            wire_str(&link.kind),
-                                            link.duration_minutes,
-                                        )}
-                                    </span>
-                                    <span class="muted">
-                                        {if paused { "paused" } else { "live" }}
-                                    </span>
-                                </div>
-                                <button on:click={
-                                    let link_id = link_id.clone();
-                                    move |_| {
-                                        let session = session_show.clone();
-                                        let link_id = link_id.clone();
-                                        act_show(Box::pin(async move {
-                                            let result = api::booking_slots(
-                                                    &session,
-                                                    &link_id,
-                                                    day_start,
-                                                )
-                                                .await?;
-                                            set_slots.update(|prev| {
-                                                prev.insert(link_id.clone(), result.slots);
-                                            });
-                                            Ok(())
-                                        }));
                                     }
-                                }>
-                                    {"Show today's slots"}
+                                >
+                                    "Cancel event"
                                 </button>
-                                <button on:click={
-                                    let link_id = link_id.clone();
-                                    move |_| {
-                                        let session = session_pause.clone();
-                                        let link_id = link_id.clone();
-                                        act_pause(Box::pin(async move {
-                                            api::pause_booking_link(&session, &link_id, !paused)
-                                                .await?;
-                                            Ok(())
-                                        }));
-                                    }
-                                }>
-                                    {if paused { "Resume" } else { "Pause" }}
+                                <button
+                                    type="button"
+                                    on:click=move |_| set_selected.set(None)
+                                >
+                                    "Close"
                                 </button>
-                                {link_slots
-                                    .into_iter()
-                                    .map(|(start, end)| {
-                                        let act = act_book.clone();
-                                        let session = session_book.clone();
-                                        let link_id = link_id.clone();
-                                        view! {
-                                            <div class="entry-main">
-                                                <span class="muted">
-                                                    {format!(
-                                                        "{} – {}",
-                                                        iso_string(start),
-                                                        iso_string(end),
-                                                    )}
-                                                </span>
-                                                <button on:click=move |_| {
-                                                    let session = session.clone();
-                                                    let link_id = link_id.clone();
-                                                    act(Box::pin(async move {
-                                                        let outcome = api::book_slot(
-                                                                &session,
-                                                                &link_id,
-                                                                serde_json::json!({
-                                                                    "start_ms": start,
-                                                                    "guest_name": guest_name
-                                                                        .get_untracked(),
-                                                                    "guest_email": guest_email
-                                                                        .get_untracked(),
-                                                                }),
-                                                            )
-                                                            .await?;
-                                                        if let Some(flag) = &outcome
-                                                            .booking
-                                                            .association_flag
-                                                        {
-                                                            set_error.set(Some(format!(
-                                                                "booked; CRM association flagged: {flag}"
-                                                            )));
-                                                        }
-                                                        Ok(())
-                                                    }));
-                                                }>
-                                                    Book as guest
-                                                </button>
-                                            </div>
-                                        }
-                                    })
-                                    .collect::<Vec<_>>()}
                             </div>
-                        }
-                    })
-                    .collect::<Vec<_>>()
-            }}
-            <div class="composer">
-                <input
-                    placeholder="guest name"
-                    prop:value=move || guest_name.get()
-                    on:input=move |ev| set_guest_name.set(event_target_value(&ev))
-                />
-                <input
-                    placeholder="guest email"
-                    prop:value=move || guest_email.get()
-                    on:input=move |ev| set_guest_email.set(event_target_value(&ev))
-                />
-                <button
-                    disabled=move || connections.get().is_empty()
-                    on:click=move |_| {
-                        let Some(first) = connections.get_untracked().first().cloned()
-                        else {
-                            return;
-                        };
-                        let session = session_create.clone();
-                        let act = act_create.clone();
-                        act(Box::pin(async move {
-                            let result = api::create_booking_link(
-                                    &session,
-                                    serde_json::json!({
-                                        "connection_id": first.id.to_hex(),
-                                        "kind": "personal",
-                                        "title": "Intro call",
-                                        "duration_minutes": 60,
-                                        "window_start_minute": 540,
-                                        "window_end_minute": 1020,
-                                        "weekdays": [0, 1, 2, 3, 4, 5, 6],
-                                    }),
-                                )
-                                .await?;
-                            set_links.update(|prev| prev.push(result.link));
-                            Ok(())
-                        }));
+                            <p class="muted">
+                                "Reminders are not stored by this domain yet — the editor covers title and time."
+                            </p>
+                        </div>
                     }
-                >
-                    Create booking link
-                </button>
+                        .into_any(),
+                )
+            }}
+            <div class="cal-lower">
+                <section>
+                    <h3>Calendars</h3>
+                    {move || {
+                        connections
+                            .get()
+                            .is_empty()
+                            .then(|| {
+                                view! {
+                                    <p class="pane-empty">
+                                        "No calendars connected. Events you create here are stored locally."
+                                    </p>
+                                }
+                            })
+                    }}
+                    <ul class="entries">
+                        {move || {
+                            connections
+                                .get()
+                                .into_iter()
+                                .map(|conn| {
+                                    let mut meta = wire_str(&conn.state);
+                                    if conn.source_disconnected {
+                                        meta.push_str(
+                                            " · source disconnected (booking paused)",
+                                        );
+                                    }
+                                    view! {
+                                        <li class="entry">
+                                            <div class="entry-main">
+                                                <span>{conn.external_account.clone()}</span>
+                                                <span class="muted">{meta}</span>
+                                            </div>
+                                        </li>
+                                    }
+                                })
+                                .collect::<Vec<_>>()
+                        }}
+                    </ul>
+                    <div class="composer">
+                        <input
+                            placeholder="account email"
+                            prop:value=move || account.get()
+                            on:input=move |ev| set_account.set(event_target_value(&ev))
+                            on:keydown={
+                                let connect = connect_v.clone();
+                                move |ev: leptos::ev::KeyboardEvent| {
+                                    if ev.key() == "Enter" {
+                                        connect();
+                                    }
+                                }
+                            }
+                        />
+                        <button
+                            class="primary"
+                            on:click={
+                                let connect = connect_v.clone();
+                                move |_| connect()
+                            }
+                        >
+                            "Connect calendar"
+                        </button>
+                    </div>
+                </section>
+                <section>
+                    <h3>Booking links</h3>
+                    {move || {
+                        let slots_now = slots.get();
+                        links
+                            .get()
+                            .into_iter()
+                            .map(|link| {
+                                let act_show = act_links.clone();
+                                let act_pause = act_links.clone();
+                                let act_book = act_links.clone();
+                                let session_show = session_links.clone();
+                                let session_pause = session_links.clone();
+                                let session_book = session_links.clone();
+                                let link_id = link.item_id.to_hex();
+                                let link_slots = slots_now
+                                    .get(&link_id)
+                                    .cloned()
+                                    .unwrap_or_default();
+                                let paused = link.paused;
+                                view! {
+                                    <div class="entry">
+                                        <div class="entry-main">
+                                            <span>
+                                                {format!(
+                                                    "{} ({}, {} min)",
+                                                    link.title,
+                                                    wire_str(&link.kind),
+                                                    link.duration_minutes,
+                                                )}
+                                            </span>
+                                            <span class="muted">
+                                                {if paused { "paused" } else { "live" }}
+                                            </span>
+                                        </div>
+                                        <button on:click={
+                                            let link_id = link_id.clone();
+                                            move |_| {
+                                                let session = session_show.clone();
+                                                let link_id = link_id.clone();
+                                                act_show(Box::pin(async move {
+                                                    let result = api::booking_slots(
+                                                            &session,
+                                                            &link_id,
+                                                            today_start,
+                                                        )
+                                                        .await?;
+                                                    set_slots.update(|prev| {
+                                                        prev.insert(link_id.clone(), result.slots);
+                                                    });
+                                                    Ok(())
+                                                }));
+                                            }
+                                        }>
+                                            "Show today's slots"
+                                        </button>
+                                        <button on:click={
+                                            let link_id = link_id.clone();
+                                            move |_| {
+                                                let session = session_pause.clone();
+                                                let link_id = link_id.clone();
+                                                act_pause(Box::pin(async move {
+                                                    api::pause_booking_link(
+                                                            &session, &link_id, !paused,
+                                                        )
+                                                        .await?;
+                                                    Ok(())
+                                                }));
+                                            }
+                                        }>
+                                            {if paused { "Resume" } else { "Pause" }}
+                                        </button>
+                                        {link_slots
+                                            .into_iter()
+                                            .map(|(start, end)| {
+                                                let act = act_book.clone();
+                                                let session = session_book.clone();
+                                                let link_id = link_id.clone();
+                                                view! {
+                                                    <div class="entry-main">
+                                                        <span class="muted">
+                                                            {format!(
+                                                                "{} – {}",
+                                                                cal_time_label(start),
+                                                                cal_time_label(end),
+                                                            )}
+                                                        </span>
+                                                        <button on:click=move |_| {
+                                                            let session = session.clone();
+                                                            let link_id = link_id.clone();
+                                                            act(Box::pin(async move {
+                                                                let outcome = api::book_slot(
+                                                                        &session,
+                                                                        &link_id,
+                                                                        serde_json::json!({
+                                                                            "start_ms": start,
+                                                                            "guest_name": guest_name
+                                                                                .get_untracked(),
+                                                                            "guest_email": guest_email
+                                                                                .get_untracked(),
+                                                                        }),
+                                                                    )
+                                                                    .await?;
+                                                                if let Some(flag) = &outcome
+                                                                    .booking
+                                                                    .association_flag
+                                                                {
+                                                                    set_error.set(Some(format!(
+                                                                        "booked; CRM association flagged: {flag}"
+                                                                    )));
+                                                                }
+                                                                Ok(())
+                                                            }));
+                                                        }>
+                                                            "Book as guest"
+                                                        </button>
+                                                    </div>
+                                                }
+                                            })
+                                            .collect::<Vec<_>>()}
+                                    </div>
+                                }
+                            })
+                            .collect::<Vec<_>>()
+                    }}
+                    <div class="composer">
+                        <input
+                            placeholder="guest name"
+                            prop:value=move || guest_name.get()
+                            on:input=move |ev| set_guest_name.set(event_target_value(&ev))
+                        />
+                        <input
+                            placeholder="guest email"
+                            prop:value=move || guest_email.get()
+                            on:input=move |ev| set_guest_email.set(event_target_value(&ev))
+                        />
+                        <button
+                            disabled=move || connections.get().is_empty()
+                            on:click=move |_| {
+                                let Some(first) = connections.get_untracked().first().cloned()
+                                else {
+                                    return;
+                                };
+                                let session = session_create_link.clone();
+                                let act = act_create_link.clone();
+                                act(Box::pin(async move {
+                                    let result = api::create_booking_link(
+                                            &session,
+                                            serde_json::json!({
+                                                "connection_id": first.id.to_hex(),
+                                                "kind": "personal",
+                                                "title": "Intro call",
+                                                "duration_minutes": 60,
+                                                "window_start_minute": 540,
+                                                "window_end_minute": 1020,
+                                                "weekdays": [0, 1, 2, 3, 4, 5, 6],
+                                            }),
+                                        )
+                                        .await?;
+                                    set_links.update(|prev| prev.push(result.link));
+                                    Ok(())
+                                }));
+                            }
+                        >
+                            "Create booking link"
+                        </button>
+                    </div>
+                </section>
             </div>
         </div>
     }
@@ -3367,6 +5532,8 @@ pub fn CrmPane(
     let (error, set_error) = signal(Option::<String>::None);
     let (open_id, set_open_id) = signal(Option::<String>::None);
     let (create_kind, set_create_kind) = signal(Option::<&'static str>::None);
+    let (record_tab, set_record_tab) = signal("timeline".to_string());
+    let (full_page, set_full_page) = signal(false);
     let (create_error, set_create_error) = signal(Option::<String>::None);
     let (timeline, set_timeline) =
         signal(Vec::<intendant_core_domain::crm::TimelineEntry>::new());
@@ -4249,6 +6416,8 @@ pub fn CrmPane(
                         })
                     />
                 };
+                let tab_people = linked_people.clone();
+                let tab_opps = linked_opps.clone();
                 let left = view! {
                     <>
                         <crate::crm2::FieldGroupSection title="General".to_string()>
@@ -4351,9 +6520,28 @@ pub fn CrmPane(
                         />
                     </>
                 };
+                let active_tab_now = record_tab.get();
                 let tab_content: crate::crm2::ViewFn = {
                     let entries = entries.clone();
+                    let tab_people = tab_people.clone();
+                    let tab_opps = tab_opps.clone();
+                    let active_tab_now = active_tab_now.clone();
                     std::sync::Arc::new(move || {
+                        if active_tab_now == "related" {
+                            return view! {
+                                <>
+                                    <crate::crm2::RelationSection
+                                        title="People".to_string()
+                                        records=tab_people.clone()
+                                    />
+                                    <crate::crm2::RelationSection
+                                        title="Opportunities".to_string()
+                                        records=tab_opps.clone()
+                                    />
+                                </>
+                            }
+                                .into_any();
+                        }
                         if entries.is_empty() {
                             view! {
                                 <crate::components::InlineEmptyText>
@@ -4398,24 +6586,71 @@ pub fn CrmPane(
                                     label: "Timeline".to_string(),
                                 },
                                 crate::shell::RecordTab {
-                                    id: "notes".to_string(),
-                                    label: "Notes".to_string(),
+                                    id: "related".to_string(),
+                                    label: "Related".to_string(),
                                 },
                             ]
-                            active_tab=Signal::derive(move || "timeline".to_string())
-                            on_tab_select=Callback::new(move |_: String| {})
+                            active_tab=Signal::derive(move || record_tab.get())
+                            on_tab_select=Callback::new(move |tab: String| {
+                                set_record_tab.set(tab)
+                            })
                             tab_content=tab_content
                             actions=actions.into_any()
                         />
                 };
-                Some(view! {
-                    <crate::crm2::RecordSidePanel
-                        open=Signal::derive(move || true)
-                        title=title
-                        on_close=Callback::new(move |_| set_open_id.set(None))
-                        children=once_children(layout.into_any())
-                    />
-                })
+                let toggle = view! {
+                    <div class="row">
+                        {move || {
+                            if full_page.get() {
+                                view! {
+                                    <button
+                                        type="button"
+                                        on:click=move |_| set_full_page.set(false)
+                                    >
+                                        "‹ Back to panel"
+                                    </button>
+                                }
+                                    .into_any()
+                            } else {
+                                view! {
+                                    <button
+                                        type="button"
+                                        on:click=move |_| set_full_page.set(true)
+                                    >
+                                        "Open full page"
+                                    </button>
+                                }
+                                    .into_any()
+                            }
+                        }}
+                    </div>
+                };
+                let composed = view! {
+                    <>
+                        {toggle}
+                        {layout}
+                    </>
+                };
+                if full_page.get() {
+                    Some(
+                        view! {
+                            <div class="record-fullpage">{composed}</div>
+                        }
+                            .into_any(),
+                    )
+                } else {
+                    Some(
+                        view! {
+                            <crate::crm2::RecordSidePanel
+                                open=Signal::derive(move || true)
+                                title=title
+                                on_close=Callback::new(move |_| set_open_id.set(None))
+                                children=once_children(composed.into_any())
+                            />
+                        }
+                            .into_any(),
+                    )
+                }
             }}
             {move || {
                 let kind = create_kind.get()?;

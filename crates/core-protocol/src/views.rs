@@ -421,6 +421,12 @@ pub struct TaskView {
     pub assignees: Vec<TaskAssigneeView>,
     pub creator_id: String,
     pub project_id: Option<String>,
+    /// The due date as a calendar day ("YYYY-MM-DD"),
+    /// when one is set.
+    pub due_date: Option<String>,
+    /// The due instant in epoch milliseconds (the stated
+    /// time, or 09:00 local for a bare date).
+    pub due_millis: Option<i64>,
     pub team_shared: bool,
     #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub deleted_at: Option<i64>,
@@ -448,6 +454,8 @@ impl From<&Task> for TaskView {
                 .collect(),
             creator_id: task.creator_id.to_hex(),
             project_id: task.project_id.map(|p| p.to_hex()),
+            due_date: task.due_date.as_ref().map(|d| d.date.clone()),
+            due_millis: task.due_date.as_ref().and_then(|d| d.effective_millis()),
             team_shared: task.team_shared,
             deleted_at: task.deleted_at,
             created_at: task.created_at,

@@ -751,6 +751,72 @@ impl<S: Store + BlobStore> App<S> {
                     .map_err(domain_error)?;
                 ok(TaskView::from(&updated))
             }
+            ("POST", ["api", "tasks", id, "priority"]) => {
+                let ctx = self.ctx(req)?;
+                let task_id = parse_id(id)?;
+                let body = req
+                    .json()
+                    .map_err(|(s, m)| Response::error(s, "validation", &m))?;
+                let priority = match body["priority"].as_str() {
+                    Some(text) => Some(Priority::parse(text).ok_or_else(|| {
+                        Response::error(400, "validation", "priority outside the verified set")
+                    })?),
+                    None => None,
+                };
+                let updated = self
+                    .domain
+                    .set_task_priority(&ctx, task_id, priority)
+                    .map_err(domain_error)?;
+                ok(TaskView::from(&updated))
+            }
+            ("POST", ["api", "tasks", id, "rename"]) => {
+                let ctx = self.ctx(req)?;
+                let task_id = parse_id(id)?;
+                let body = req
+                    .json()
+                    .map_err(|(s, m)| Response::error(s, "validation", &m))?;
+                let title = body["title"].as_str().unwrap_or("");
+                let updated = self
+                    .domain
+                    .rename_task(&ctx, task_id, title)
+                    .map_err(domain_error)?;
+                ok(TaskView::from(&updated))
+            }
+            ("POST", ["api", "tasks", id, "dates"]) => {
+                let ctx = self.ctx(req)?;
+                let task_id = parse_id(id)?;
+                let body = req
+                    .json()
+                    .map_err(|(s, m)| Response::error(s, "validation", &m))?;
+                // set_task_dates writes both dates; keep the
+                // stored start date and change only the due
+                // date here.
+                let current = self.domain.get_task(&ctx, task_id).map_err(domain_error)?;
+                let due = match body["due_date"].as_str() {
+                    Some(text) if !text.is_empty() => {
+                        Some(intendant_core_domain::tasks::TaskDate::bare(text))
+                    }
+                    _ => None,
+                };
+                let updated = self
+                    .domain
+                    .set_task_dates(&ctx, task_id, current.start_date, due)
+                    .map_err(domain_error)?;
+                ok(TaskView::from(&updated))
+            }
+            ("POST", ["api", "tasks", id, "description"]) => {
+                let ctx = self.ctx(req)?;
+                let task_id = parse_id(id)?;
+                let body = req
+                    .json()
+                    .map_err(|(s, m)| Response::error(s, "validation", &m))?;
+                let text = body["text"].as_str().unwrap_or("");
+                let updated = self
+                    .domain
+                    .set_task_description(&ctx, task_id, RichText::from_plain(text))
+                    .map_err(domain_error)?;
+                ok(TaskView::from(&updated))
+            }
             ("POST", ["api", "tasks", id, "assign"]) => {
                 let ctx = self.ctx(req)?;
                 let task_id = parse_id(id)?;
@@ -1397,6 +1463,24 @@ impl<S: Store + BlobStore> App<S> {
                     .create_field(&ctx, object_id, field_spec_from_json(&body)?)
                     .map_err(domain_error)?;
                 ok(FieldView::from(&field))
+            }
+            ("POST", ["api", "databases", "fields", id, "rename"]) => {
+                let ctx = self.ctx(req)?;
+                let body = req
+                    .json()
+                    .map_err(|(s, m)| Response::error(s, "validation", &m))?;
+                let field = self
+                    .domain
+                    .rename_field(&ctx, parse_id(id)?, body["name"].as_str().unwrap_or(""))
+                    .map_err(domain_error)?;
+                ok(FieldView::from(&field))
+            }
+            ("DELETE", ["api", "databases", "fields", id]) => {
+                let ctx = self.ctx(req)?;
+                self.domain
+                    .delete_field(&ctx, parse_id(id)?)
+                    .map_err(domain_error)?;
+                ok(DeletedResponse { deleted: true })
             }
             ("POST", ["api", "databases", id, "rows"]) => {
                 let ctx = self.ctx(req)?;
@@ -2678,6 +2762,22 @@ impl<S: Store + BlobStore> App<S> {
                         body["all_day"].as_bool().unwrap_or(false),
                         body["busy"].as_bool().unwrap_or(true),
                         attendees,
+                    )
+                    .map_err(domain_error)?;
+                ok(EventResponse { event })
+            }
+            ("POST", ["api", "calendar", "events", _id, "edit"]) => {
+                let ctx = self.ctx(req)?;
+                let body = body(req)?;
+                let event = self
+                    .domain
+                    .edit_event(
+                        &ctx,
+                        id_at(3)?,
+                        body["base_version"].as_u64().unwrap_or(0),
+                        body["start_ms"].as_i64(),
+                        body["end_ms"].as_i64(),
+                        body["title"].as_str().map(|s| s.to_string()),
                     )
                     .map_err(domain_error)?;
                 ok(EventResponse { event })

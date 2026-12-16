@@ -405,6 +405,72 @@ pub async fn set_task_status(
     .await
 }
 
+pub async fn set_task_priority(
+    session: &Session,
+    task_id: &str,
+    priority: Option<&str>,
+) -> Result<TaskView, ApiError> {
+    call(
+        Some(session),
+        "POST",
+        &format!("/api/tasks/{task_id}/priority"),
+        Some(json!({ "priority": priority })),
+    )
+    .await
+}
+
+pub async fn rename_task(
+    session: &Session,
+    task_id: &str,
+    title: &str,
+) -> Result<TaskView, ApiError> {
+    call(
+        Some(session),
+        "POST",
+        &format!("/api/tasks/{task_id}/rename"),
+        Some(json!({ "title": title })),
+    )
+    .await
+}
+
+pub async fn set_task_due(
+    session: &Session,
+    task_id: &str,
+    due_date: Option<&str>,
+) -> Result<TaskView, ApiError> {
+    call(
+        Some(session),
+        "POST",
+        &format!("/api/tasks/{task_id}/dates"),
+        Some(json!({ "due_date": due_date })),
+    )
+    .await
+}
+
+pub async fn set_task_description(
+    session: &Session,
+    task_id: &str,
+    text: &str,
+) -> Result<TaskView, ApiError> {
+    call(
+        Some(session),
+        "POST",
+        &format!("/api/tasks/{task_id}/description"),
+        Some(json!({ "text": text })),
+    )
+    .await
+}
+
+pub async fn delete_task(session: &Session, task_id: &str) -> Result<Value, ApiError> {
+    call(
+        Some(session),
+        "POST",
+        &format!("/api/tasks/{task_id}/delete"),
+        Some(json!({})),
+    )
+    .await
+}
+
 pub async fn task_comments(
     session: &Session,
     task_id: &str,
@@ -519,6 +585,103 @@ pub async fn add_document_comment(
         Some(json!({ "text": text })),
     )
     .await
+}
+
+pub async fn document_history(
+    session: &Session,
+    document_id: &str,
+) -> Result<VersionsResponse, ApiError> {
+    call(
+        Some(session),
+        "GET",
+        &format!("/api/documents/{document_id}/history"),
+        None,
+    )
+    .await
+}
+
+pub async fn restore_document_version(
+    session: &Session,
+    document_id: &str,
+    ordinal: u64,
+) -> Result<Value, ApiError> {
+    call(
+        Some(session),
+        "POST",
+        &format!("/api/documents/{document_id}/restore"),
+        Some(json!({ "ordinal": ordinal })),
+    )
+    .await
+}
+
+pub async fn fork_document_version(
+    session: &Session,
+    document_id: &str,
+    ordinal: u64,
+) -> Result<DocumentView, ApiError> {
+    call(
+        Some(session),
+        "POST",
+        &format!("/api/documents/{document_id}/fork"),
+        Some(json!({ "ordinal": ordinal })),
+    )
+    .await
+}
+
+pub async fn export_document(
+    session: &Session,
+    document_id: &str,
+) -> Result<MarkdownResponse, ApiError> {
+    call(
+        Some(session),
+        "GET",
+        &format!("/api/documents/{document_id}/export"),
+        None,
+    )
+    .await
+}
+
+/// A bytes-returning sibling of `call` for the file
+/// download route, whose body is the file itself.
+pub async fn call_bytes(
+    session: Option<&Session>,
+    path: &str,
+) -> Result<Vec<u8>, ApiError> {
+    let window = web_sys::window().ok_or_else(|| network_error(0))?;
+    let init = web_sys::RequestInit::new();
+    init.set_method("GET");
+    let headers = web_sys::Headers::new().map_err(|_| network_error(0))?;
+    if let Some(s) = session {
+        if !s.access_token.is_empty() {
+            let _ = headers.set("authorization", &format!("Bearer {}", s.access_token));
+        }
+        if !s.workspace_id.is_empty() {
+            let _ = headers.set("x-workspace-id", &s.workspace_id);
+        }
+    }
+    init.set_headers(&headers);
+    let response: web_sys::Response =
+        wasm_bindgen_futures::JsFuture::from(window.fetch_with_str_and_init(path, &init))
+            .await
+            .map_err(|_| network_error(0))?
+            .dyn_into()
+            .map_err(|_| network_error(0))?;
+    if !response.ok() {
+        return Err(network_error(response.status()));
+    }
+    let buffer = wasm_bindgen_futures::JsFuture::from(
+        response.array_buffer().map_err(|_| network_error(0))?,
+    )
+    .await
+    .map_err(|_| network_error(0))?;
+    Ok(js_sys::Uint8Array::new(&buffer).to_vec())
+}
+
+pub async fn download_file_bytes(
+    session: &Session,
+    file_id: &str,
+) -> Result<Vec<u8>, ApiError> {
+    call_bytes(Some(session), &format!("/api/files/{file_id}/download")).await
 }
 
 // ----------------------------------------------------------------
@@ -673,6 +836,61 @@ pub async fn get_database(
 
 pub async fn databases(session: &Session) -> Result<DatabasesResponse, ApiError> {
     call(Some(session), "GET", "/api/databases", None).await
+}
+
+pub async fn create_database_with_fields(
+    session: &Session,
+    name: &str,
+    fields: Value,
+) -> Result<DatabaseView, ApiError> {
+    call(
+        Some(session),
+        "POST",
+        "/api/databases",
+        Some(json!({ "name": name, "fields": fields })),
+    )
+    .await
+}
+
+pub async fn add_database_field(
+    session: &Session,
+    database_id: &str,
+    spec: Value,
+) -> Result<FieldView, ApiError> {
+    call(
+        Some(session),
+        "POST",
+        &format!("/api/databases/{database_id}/fields"),
+        Some(spec),
+    )
+    .await
+}
+
+pub async fn rename_database_field(
+    session: &Session,
+    field_id: &str,
+    name: &str,
+) -> Result<FieldView, ApiError> {
+    call(
+        Some(session),
+        "POST",
+        &format!("/api/databases/fields/{field_id}/rename"),
+        Some(json!({ "name": name })),
+    )
+    .await
+}
+
+pub async fn delete_database_field(
+    session: &Session,
+    field_id: &str,
+) -> Result<Value, ApiError> {
+    call(
+        Some(session),
+        "DELETE",
+        &format!("/api/databases/fields/{field_id}"),
+        None,
+    )
+    .await
 }
 
 pub async fn add_database_row(
@@ -883,6 +1101,20 @@ pub async fn respond_event(
         "POST",
         &format!("/api/calendar/events/{event_id}/respond"),
         Some(json!({ "response": response })),
+    )
+    .await
+}
+
+pub async fn edit_event(
+    session: &Session,
+    event_id: &str,
+    body: Value,
+) -> Result<EventResponse, ApiError> {
+    call(
+        Some(session),
+        "POST",
+        &format!("/api/calendar/events/{event_id}/edit"),
+        Some(body),
     )
     .await
 }

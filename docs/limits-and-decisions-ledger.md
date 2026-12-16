@@ -2711,3 +2711,210 @@ Addendum to entry 247: CI run 49 for the Phase B code
 head (720bb25) has completed with conclusion success.
 With runs 47 and 48 also confirmed, no CI verification
 remains outstanding for any landed head.
+
+## 249. Phase C pass 1: Messages composition (2026-12-15)
+
+Path item 17 (audit cards 39-40). The Messages pane was
+still the scaffold: messages as plain list items with a
+hex author prefix, a bare input for a draft, the
+create-channel form as the pane's head. It is now a
+composed chat surface: a channel column (unread badges,
+directory joins, create form at its foot), a channel
+header, message rows with an avatar initial, author line
+and time, reaction chips and a thread affordance, and a
+thread panel. The library Composer — built for card 32
+and until now exercised only in the harness — does the
+actual sending, in the channel and in thread replies.
+Verified live end to end on a fresh account: channel
+created, message posted through the Composer, reaction
+counted, thread reply posted — zero page errors.
+
+## 250. Phase C pass 2: Mail composition (2026-12-15)
+
+Path item 19 (audit cards 42-43). The Mail pane's four
+stacked form sections are now a three-column layout: a
+folder sidebar (folders derived from the threads, with
+counts; accounts and classification live there too), a
+thread list whose rows carry subject, folder and last
+activity, and a reading pane with the drafts and a
+composed draft editor. Verified live: layout and folder
+sidebar render, the simulated account connects, a draft
+composed in the new card is listed — and sending it
+produced a Sent thread that the reading pane opens with
+its body rendered, zero page errors. (The simulated
+provider seeds no inbound threads outside the domain
+tests, so the send path is how a thread reaches the pane
+live; the same population limit the audit recorded for
+the reference build.)
+
+## 251. Phase C pass 3: Documents completed + Files detail (2026-12-15)
+
+Path items 18 + 23 (audit card 41 + the Files card).
+Documents: the list-and-textarea pane is now a composed
+editor — document list with updated times, a header
+(title, updated line, fork provenance), the append-only
+history panel with restore and fork per version (the
+routes existed since S13; only the client and UI were
+missing), a markdown export view, and the discussion on
+the library Composer. The header states the sharing
+posture plainly ("shared with the workspace"): this
+domain has no per-document grant route, and no fake
+share dialog was built. Files: rows open a detail view —
+metadata (type, size, state, origin, version, upload
+time, fingerprint), an image preview fetched through
+the authenticated download route, the extracted-text
+preview, and the sharing posture from the record
+(workspace-shared, or inheriting its source item's).
+Verified live on a fresh account: document created and
+saved, discussion posted through the Composer, history
+listed, restore applied, export rendered; a text file
+uploaded, its detail opened, its extracted text shown —
+zero page errors. Two shared helpers that lived in the
+old Documents section (db_field_defs/db_records and
+friends, used by the Databases pane) were preserved
+through the splice.
+
+## 252. Phase C pass 4: Real calendar (2026-12-15)
+
+Path item 20 (audit card 44 — the audit's only F). The
+connect-form-plus-list is now a calendar: a week grid
+(seven day columns, today marked, events as timed
+blocks) and a month view (42 cells, event chips,
+overflow counts), with prev/today/next navigation, an
+event editor, and a create form; connections and
+booking links sit below. One backend addition: the
+domain's edit_event had no HTTP route, so
+POST /api/calendar/events/{id}/edit was added beside
+respond/cancel, with its client fn. Verified live end
+to end: event created onto the grid, opened, retitled
+through the new route, month view rendered with the
+chip — zero page errors. Two honest limits: the grid
+buckets events by start day in browser-local time
+(multi-day spans show on their start day), and
+reminders do not exist in this domain — no reminder
+store, no route — so the editor covers title and time
+only and says so in its footer, rather than faking a
+reminder control.
+
+## 253. Phase C pass 5: Database creation flow and fields manager (2026-12-15)
+
+Path item 22 (audit card 39, D; also closes feedback
+item #2, the database creation flow). The name-only
+create row is now a stepped card: template chips
+(Blank, Tasks tracker, Contacts) that seed a field
+list, a name step, and a fields editor (label, type,
+remove per row, add). Creation with fields goes
+through the existing create-with-fields route. The
+detail view gains a fields manager: the live fields
+with per-row rename and delete, and an add-field row.
+Two backend routes were added over domain methods
+that already existed (rename_field, delete_field):
+POST /api/databases/fields/{id}/rename and
+DELETE /api/databases/fields/{id}. Two lessons
+recorded: field names are camelCase identifiers —
+the domain rejects underscores, so the UI's slug
+derivation now camelCases ("Due date" -> dueDate);
+and the detail route's field list comes from
+db_fields, which does not filter soft-deleted
+fields (every internal consumer uses the filtered
+live_fields), so the pane drops state == "Deleted"
+when the detail loads rather than showing deleted
+fields as live. The DataTable's add-column callback
+no longer claims fields are fixed at creation; it
+opens the fields panel. Verified live on a fresh
+account: Tasks tracker template created with its
+four fields, a row added, a field added, renamed,
+and deleted with the table reflecting each step —
+zero page errors.
+
+## 254. Phase C pass 6: CRM full record page and real tabs (2026-12-15)
+
+Path item 21 (audit card 38, C+). The record panel's
+tabs are real now: Timeline and Related are wired to
+the record_tab signal the layout already carried
+(they were hard-coded to the timeline with a no-op
+handler). The old Notes tab is gone — no record-notes
+backend exists, and rather than fake one, the second
+tab is Related: the record's actual associations,
+rendered as the People and Opportunities relation
+sections from the record's own links. A full-page
+mode joins the panel: "Open full page" takes the
+record view over the whole surface (the same composed
+layout, rendered outside the side panel), and
+"Back to panel" returns it. One gap ledgered, not
+faked: there is no record-comments API, so the record
+page has no comment thread. Verified live on a fresh
+account: CRM set up, a company created (creation
+opens its panel), full page opened, the Related tab
+showed both relation sections, back to panel —
+zero page errors.
+
+## 255. Phase C pass 7: Search completed (2026-12-15)
+
+Path item 24 (audit card 42, C-). The bare box and
+flat list are now a search surface: scope chips for
+the ten most useful item types, which compose the
+query with the type: operator the domain's grammar
+already supports (the full operator set — type,
+status, priority, assignee, author, tag, inbox,
+from, to, due, created — is listed as a hint before
+the first search); results grouped by item type with
+counts, the server's ranking kept inside each group;
+and recent searches kept per browser (localStorage,
+eight, most recent first) as chips that re-run on a
+click. No backend change: everything here was
+already in the search domain and its result view,
+unpresented.
+
+## 256. Phase C pass 8: Tasks completed (2026-12-15)
+
+Path item 25 (audit card 45, D+). Tasks had list,
+board and timeline forms but cycle-only status edits
+and no detail. Now: clicking a task opens a detail
+card with a rename field, status and priority
+selects (replacing the Advance cycle as the way to
+set an exact state), a due-date picker, a description
+editor, the task's comments with the library
+Composer, and delete. List rows show due dates and
+an overdue marker. Projects gain their create form
+on the surface. The backend work was routes, not
+domain: the domain already had set_task_priority,
+rename_task, set_task_dates and set_task_description
+— none had HTTP routes; four were added, and
+TaskView learned due_date/due_millis (the Task
+record carried dates the view never surfaced).
+set_task_dates writes both dates, so the dates route
+reads the task first and preserves its start date.
+One limit kept visible: a task's project is set at
+creation; there is no reassign method in the domain,
+so the detail shows the project but does not offer
+to change it. Verification also surfaced a
+pre-existing layout bug the new click target made
+matter: the row-opener stylesheet rule
+(.surface .entries button.nav { width: 100% }) was
+applied to the rows' Advance button, crushing the
+title block to zero width; row actions are plain
+buttons in this UI, and the button's nav class came
+off.
+
+## 257. Phase C pass 9: Inbox richness (2026-12-15)
+
+Path item 26 (audit card 33, B-). The inbox rows
+already carried everything this pass needed; the
+pane just did not show it. Each entry's meta line
+now ends with its relative activity time (from the
+entry's activity_at), snoozed entries show their
+wake date, and a summary line above the list counts
+the loaded entries and how many are unseen. Views,
+keyboard triage and done/snooze/reopen were already
+in place and are unchanged. Verification note: the
+populated state could not be produced in this
+environment — inbox entries are raised by another
+member's action or by mail intake, the domain
+explicitly raises no entry for a self-assignment
+(apply_assignment_effects), and every verification
+workspace here is single-member with a simulated
+mail provider; the pane is verified live in its
+empty state with zero page errors, and the new
+rendering sits on the same row path the populated
+inbox already used.

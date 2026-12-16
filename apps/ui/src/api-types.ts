@@ -654,7 +654,17 @@ export type TaskIdResponse = { task_id: string, };
 
 export type TaskPageView = { total: number, groups: Array<TaskGroupView>, };
 
-export type TaskView = { id: string, title: string, description_text: string, status: string, priority: string | null, assignees: Array<TaskAssigneeView>, creator_id: string, project_id: string | null, team_shared: boolean, deleted_at: number | null, created_at: number, updated_at: number, };
+export type TaskView = { id: string, title: string, description_text: string, status: string, priority: string | null, assignees: Array<TaskAssigneeView>, creator_id: string, project_id: string | null, 
+/**
+ * The due date as a calendar day ("YYYY-MM-DD"),
+ * when one is set.
+ */
+due_date: string | null, 
+/**
+ * The due instant in epoch milliseconds (the stated
+ * time, or 09:00 local for a bare date).
+ */
+due_millis: bigint | null, team_shared: boolean, deleted_at: number | null, created_at: number, updated_at: number, };
 
 /**
  * A thread reply: the message fields the thread surface
