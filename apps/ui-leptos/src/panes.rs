@@ -8183,15 +8183,106 @@ Callback::new(move |_| {
 
 /* ------------------------------------------------ imports */
 
+/// A minimal CSV reader: quoted fields, escaped quotes,
+/// CRLF. Returns the rows that carry any content.
+fn parse_csv_rows(text: &str) -> Vec<Vec<String>> {
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut row: Vec<String> = Vec::new();
+    let mut field = String::new();
+    let mut in_quotes = false;
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if in_quotes {
+            if c == '"' {
+                if chars.peek() == Some(&'"') {
+                    chars.next();
+                    field.push('"');
+                } else {
+                    in_quotes = false;
+                }
+            } else {
+                field.push(c);
+            }
+        } else if c == '"' {
+            in_quotes = true;
+        } else if c == ',' {
+            row.push(std::mem::take(&mut field));
+        } else if c == '\n' {
+            row.push(std::mem::take(&mut field));
+            rows.push(std::mem::take(&mut row));
+        } else if c != '\r' {
+            field.push(c);
+        }
+    }
+    if !field.is_empty() || !row.is_empty() {
+        row.push(field);
+        rows.push(row);
+    }
+    rows.into_iter()
+        .filter(|r| !(r.len() == 1 && r[0].trim().is_empty()))
+        .collect()
+}
+
+/// Parse CSV text into (headers, import objects). A
+/// header named "id" supplies each row's source id;
+/// otherwise rows are numbered.
+fn parse_csv_source(
+    text: &str,
+) -> (Vec<String>, Vec<serde_json::Value>) {
+    let rows = parse_csv_rows(text);
+    if rows.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    let headers: Vec<String> = rows[0]
+        .iter()
+        .map(|h| h.trim().to_string())
+        .collect();
+    let id_col = headers
+        .iter()
+        .position(|h| h.eq_ignore_ascii_case("id"));
+    let mut objects = Vec::new();
+    for (i, row) in rows.iter().skip(1).enumerate() {
+        let source_id = id_col
+            .and_then(|c| row.get(c))
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| format!("row-{}", i + 1));
+        let mut fields = serde_json::Map::new();
+        for (c, header) in headers.iter().enumerate() {
+            if Some(c) == id_col || header.is_empty() {
+                continue;
+            }
+            let value = row.get(c).cloned().unwrap_or_default();
+            fields.insert(header.clone(), serde_json::json!(value));
+        }
+        objects.push(serde_json::json!({
+            "source_id": source_id,
+            "fields": fields,
+        }));
+    }
+    let visible_headers: Vec<String> = headers
+        .iter()
+        .filter(|h| !h.is_empty())
+        .filter(|h| !h.eq_ignore_ascii_case("id"))
+        .cloned()
+        .collect();
+    (visible_headers, objects)
+}
+
 #[component]
 pub fn ImportsPane() -> impl IntoView {
     let session = session();
-    let (target_id, set_target_id) = signal(String::new());
-    let (objects_json, set_objects_json) = signal(
-        "[{ \"source_id\": \"L1\", \"fields\": { \"name\": \"Ann\", \"email\": \"ann@x.com\" } }]"
-            .to_string(),
-    );
-    let (mapping_json, set_mapping_json) = signal(String::new());
+    let (source_text, set_source_text) = signal(String::new());
+    let (objects_list, set_objects_list) =
+        signal(Vec::<(String, String)>::new());
+    let (target_sel, set_target_sel) = signal(String::new());
+    // (value, label, match-name) per target field.
+    let (target_fields, set_target_fields) =
+        signal(Vec::<(String, String, String)>::new());
+    // (source field, chosen target value; "" = ignore)
+    let (mapping, set_mapping) =
+        signal(Vec::<(String, String)>::new());
+    let (policy, set_policy) = signal("skip".to_string());
     let (plan_id, set_plan_id) = signal(String::new());
     let (preview, set_preview) =
         signal(Vec::<intendant_core_domain::imports::PreviewEntry>::new());
@@ -8208,24 +8299,122 @@ pub fn ImportsPane() -> impl IntoView {
         });
     });
 
-    let parse = |text: &str| -> Result<serde_json::Value, api::ApiError> {
-        serde_json::from_str(text).map_err(|e| api::ApiError {
-            status: 0,
-            class: "parse_error".to_string(),
-            message: e.to_string(),
-        })
+    // Load the workspace objects for the target picker.
+    {
+        let session_load = session.clone();
+        let act_load = act.clone();
+        act_load(Box::pin(async move {
+            let result = api::databases(&session_load).await?;
+            set_objects_list.set(
+                result
+                    .databases
+                    .iter()
+                    .map(|d| (d.id.clone(), d.name.clone()))
+                    .collect(),
+            );
+            Ok(())
+        }));
+    }
+
+    let rebuild_mapping = move |headers: &[String],
+                                fields: &[(String, String, String)]|
+          -> Vec<(String, String)> {
+        headers
+            .iter()
+            .map(|h| {
+                let lower = h.to_lowercase();
+                let found = fields.iter().find(|(_, _, name)| {
+                    name.to_lowercase() == lower
+                        || (lower == "email" && name == "emails")
+                        || (lower == "title" && name == "name")
+                });
+                (
+                    h.clone(),
+                    found.map(|(v, _, _)| v.clone()).unwrap_or_default(),
+                )
+            })
+            .collect()
     };
 
-    let act_map = act.clone();
+    let on_source = {
+        let rebuild = rebuild_mapping.clone();
+        move |text: String| {
+            set_source_text.set(text.clone());
+            let (headers, _) = parse_csv_source(&text);
+            let fields = target_fields.get_untracked();
+            set_mapping.set(rebuild(&headers, &fields));
+            set_plan_id.set(String::new());
+            set_preview.set(Vec::new());
+        }
+    };
+
+    let on_target = {
+        let rebuild = rebuild_mapping.clone();
+        let session_t = session.clone();
+        let act_t = act.clone();
+        move |value: String| {
+            set_target_sel.set(value.clone());
+            set_plan_id.set(String::new());
+            set_preview.set(Vec::new());
+            let (headers, _) =
+                parse_csv_source(&source_text.get_untracked());
+            if value == "tasks" {
+                let fields: Vec<(String, String, String)> = [
+                    ("title", "Title"),
+                    ("description", "Description"),
+                    ("status", "Status"),
+                    ("assignee_email", "Assignee email"),
+                    ("due_date", "Due date"),
+                ]
+                .iter()
+                .map(|(v, l)| (v.to_string(), l.to_string(), v.to_string()))
+                .collect();
+                set_mapping.set(rebuild(&headers, &fields));
+                set_target_fields.set(fields);
+            } else if value == "documents" {
+                let fields: Vec<(String, String, String)> = [
+                    ("title", "Title"),
+                    ("body", "Body"),
+                ]
+                .iter()
+                .map(|(v, l)| (v.to_string(), l.to_string(), v.to_string()))
+                .collect();
+                set_mapping.set(rebuild(&headers, &fields));
+                set_target_fields.set(fields);
+            } else if !value.is_empty() {
+                let session = session_t.clone();
+                let act = act_t.clone();
+                let rebuild = rebuild.clone();
+                act(Box::pin(async move {
+                    let view = api::get_database(&session, &value).await?;
+                    let fields: Vec<(String, String, String)> = view
+                        .fields
+                        .iter()
+                        .filter(|f| !f.system && f.state != "Deleted")
+                        .map(|f| (f.id.clone(), f.label.clone(), f.name.clone()))
+                        .collect();
+                    set_mapping.set(rebuild(&headers, &fields));
+                    set_target_fields.set(fields);
+                    Ok(())
+                }));
+            } else {
+                set_target_fields.set(Vec::new());
+                set_mapping.set(rebuild(&headers, &[]));
+            }
+        }
+    };
+
     let act_stage = act.clone();
     let act_exec = act.clone();
     let act_undo = act.clone();
     let act_report = act.clone();
-    let session_map = session.clone();
     let session_stage = session.clone();
     let session_exec = session.clone();
     let session_undo = session.clone();
     let session_report = session.clone();
+    let on_source_input = on_source.clone();
+    let on_source_file = on_source.clone();
+    let on_target_change = on_target.clone();
 
     view! {
         <div class="surface">
@@ -8234,77 +8423,196 @@ pub fn ImportsPane() -> impl IntoView {
             <p class="muted">
                 {"Nothing imports without a Plan and a preview: stage the Plan, read the preview, then execute. The Batch outcome must match the preview."}
             </p>
+            <h4>{"1. Source \u{2014} CSV"}</h4>
             <div class="composer">
                 <input
-                    placeholder="target object id (from the Databases pane)"
-                    prop:value=move || target_id.get()
-                    on:input=move |ev| set_target_id.set(event_target_value(&ev))
+                    type="file"
+                    accept=".csv,text/csv,text/plain"
+                    on:change=move |ev| {
+                        use wasm_bindgen::JsCast;
+                        let Some(input) = ev
+                            .target()
+                            .and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok())
+                        else {
+                            return;
+                        };
+                        let Some(file) = input.files().and_then(|f| f.get(0)) else {
+                            return;
+                        };
+                        let on_source = on_source_file.clone();
+                        spawn_local(async move {
+                            if let Ok(value) = wasm_bindgen_futures::JsFuture::from(
+                                file.text(),
+                            )
+                            .await
+                            {
+                                if let Some(text) = value.as_string() {
+                                    on_source(text);
+                                }
+                            }
+                        });
+                    }
                 />
-                <button on:click=move |_| {
-                    let session = session_map.clone();
-                    let target = target_id.get_untracked();
-                    act_map(Box::pin(async move {
-                        let view = api::get_database(&session, &target).await?;
-                        let name_field = view
-                            .fields
-                            .iter()
-                            .find(|f| f.name == "name")
-                            .or_else(|| view.fields.first())
-                            .ok_or_else(|| api::ApiError {
-                                status: 0,
-                                class: "empty".to_string(),
-                                message: "the target object has no fields".to_string(),
-                            })?;
-                        let mut mapping = vec![serde_json::json!({
-                            "source_field": "name",
-                            "target": name_field.id,
-                        })];
-                        if let Some(email_field) =
-                            view.fields.iter().find(|f| f.name == "email")
-                        {
-                            mapping.push(serde_json::json!({
-                                "source_field": "email",
-                                "target": email_field.id,
-                            }));
-                        }
-                        set_mapping_json.set(
-                            serde_json::to_string(&mapping).unwrap_or_default(),
-                        );
-                        Ok(())
-                    }));
-                }>
-                    Map name/email fields
-                </button>
             </div>
             <textarea
-                rows="5"
-                prop:value=move || objects_json.get()
-                on:input=move |ev| set_objects_json.set(event_target_value(&ev))
-                placeholder="objects JSON"
+                rows="6"
+                prop:value=move || source_text.get()
+                on:input=move |ev| on_source_input(event_target_value(&ev))
+                placeholder="…or paste CSV here — first row is the header; an id column names each row"
             ></textarea>
-            <textarea
-                rows="2"
-                prop:value=move || mapping_json.get()
-                on:input=move |ev| set_mapping_json.set(event_target_value(&ev))
-                placeholder="mapping JSON"
-            ></textarea>
+            {move || {
+                let (headers, objects) = parse_csv_source(&source_text.get());
+                (!objects.is_empty()).then(|| {
+                    view! {
+                        <p class="muted">
+                            {format!(
+                                "{} rows · fields: {}",
+                                objects.len(),
+                                headers.join(", "),
+                            )}
+                        </p>
+                    }
+                })
+            }}
+            <h4>2. Target</h4>
+            <div class="composer">
+                <select
+                    prop:value=move || target_sel.get()
+                    on:change=move |ev| on_target_change(event_target_value(&ev))
+                >
+                    <option value="">{"Choose a target\u{2026}"}</option>
+                    {move || {
+                        objects_list
+                            .get()
+                            .iter()
+                            .map(|(id, name)| {
+                                view! { <option value=id.clone()>{name.clone()}</option> }
+                            })
+                            .collect::<Vec<_>>()
+                    }}
+                    <option value="tasks">Tasks</option>
+                    <option value="documents">Documents</option>
+                </select>
+                <label class="muted">Duplicates</label>
+                <select
+                    prop:value=move || policy.get()
+                    on:change=move |ev| set_policy.set(event_target_value(&ev))
+                >
+                    <option value="skip">Skip duplicates</option>
+                    <option value="update">Update existing</option>
+                </select>
+            </div>
+            <h4>3. Map fields</h4>
+            {move || {
+                let rows = mapping.get();
+                if rows.is_empty() {
+                    view! {
+                        <p class="muted">
+                            "Paste a source and choose a target — each source field is mapped or ignored here."
+                        </p>
+                    }
+                        .into_any()
+                } else {
+                    view! {
+                        <div>
+                            {rows
+                                .iter()
+                                .map(|(source, chosen)| {
+                                    let source_name = source.clone();
+                                    let chosen_now = chosen.clone();
+                                    let fields = target_fields.get();
+                                    view! {
+                                        <div class="row">
+                                            <span>{source.clone()}</span>
+                                            <span class="muted">" → "</span>
+                                            <select
+                                                prop:value=chosen_now
+                                                on:change=move |ev| {
+                                                    let value = event_target_value(&ev);
+                                                    let source_name = source_name.clone();
+                                                    set_mapping.update(|rows| {
+                                                        if let Some(row) = rows
+                                                            .iter_mut()
+                                                            .find(|(s, _)| *s == source_name)
+                                                        {
+                                                            row.1 = value;
+                                                        }
+                                                    });
+                                                }
+                                            >
+                                                <option value="">Ignore this field</option>
+                                                {fields
+                                                    .iter()
+                                                    .map(|(v, label, _)| {
+                                                        view! {
+                                                            <option value=v.clone()>{label.clone()}</option>
+                                                        }
+                                                    })
+                                                    .collect::<Vec<_>>()}
+                                            </select>
+                                        </div>
+                                    }
+                                })
+                                .collect::<Vec<_>>()}
+                        </div>
+                    }
+                        .into_any()
+                }
+            }}
             <div class="composer">
                 <button class="primary" on:click=move |_| {
                     let session = session_stage.clone();
-                    let target = target_id.get_untracked();
-                    let mapping_text = mapping_json.get_untracked();
-                    let objects_text = objects_json.get_untracked();
+                    let target = target_sel.get_untracked();
+                    let text = source_text.get_untracked();
+                    let rows = mapping.get_untracked();
+                    let policy_now = policy.get_untracked();
                     act_stage(Box::pin(async move {
-                        let mapping = parse(&mapping_text)?;
-                        let objects = parse(&objects_text)?;
+                        if target.is_empty() {
+                            return Err(api::ApiError {
+                                status: 0,
+                                class: "local".to_string(),
+                                message: "choose a target first".to_string(),
+                            });
+                        }
+                        let (_, objects) = parse_csv_source(&text);
+                        if objects.is_empty() {
+                            return Err(api::ApiError {
+                                status: 0,
+                                class: "local".to_string(),
+                                message: "the source has no rows".to_string(),
+                            });
+                        }
+                        let mapping_json: Vec<serde_json::Value> = rows
+                            .iter()
+                            .filter(|(_, target)| !target.is_empty())
+                            .map(|(source, target)| {
+                                serde_json::json!({
+                                    "source_field": source,
+                                    "target": target,
+                                })
+                            })
+                            .collect();
+                        let ignored: Vec<String> = rows
+                            .iter()
+                            .filter(|(_, target)| target.is_empty())
+                            .map(|(source, _)| source.clone())
+                            .collect();
+                        let target_json = if target == "tasks" {
+                            serde_json::json!({ "kind": "tasks" })
+                        } else if target == "documents" {
+                            serde_json::json!({ "kind": "documents" })
+                        } else {
+                            serde_json::json!({ "kind": "object", "id": target })
+                        };
                         let result = api::stage_import(
                                 &session,
                                 serde_json::json!({
-                                    "source_kind": "json",
-                                    "target": { "kind": "object", "id": target },
-                                    "mapping": mapping,
+                                    "source_kind": "csv",
+                                    "target": target_json,
+                                    "mapping": mapping_json,
+                                    "ignored_fields": ignored,
                                     "objects": objects,
-                                    "duplicate_policy": "skip",
+                                    "duplicate_policy": policy_now,
                                 }),
                             )
                             .await?;
@@ -8366,11 +8674,26 @@ pub fn ImportsPane() -> impl IntoView {
             {move || {
                 let entries = preview.get();
                 (!entries.is_empty()).then(|| {
+                    let count = |class: &str| {
+                        entries
+                            .iter()
+                            .filter(|e| wire_str(&e.class) == class)
+                            .count()
+                    };
                     view! {
                         <>
-                            <h4>Preview</h4>
+                            <h4>
+                                {format!(
+                                    "Preview — {} create · {} update · {} skip · {} fail",
+                                    count("create"),
+                                    count("update"),
+                                    count("skip"),
+                                    count("fail"),
+                                )}
+                            </h4>
                             {entries
                                 .iter()
+                                .take(50)
                                 .map(|entry| {
                                     view! {
                                         <p class="muted">
@@ -8384,6 +8707,13 @@ pub fn ImportsPane() -> impl IntoView {
                                     }
                                 })
                                 .collect::<Vec<_>>()}
+                            {(entries.len() > 50).then(|| {
+                                view! {
+                                    <p class="muted">
+                                        {format!("…and {} more", entries.len() - 50)}
+                                    </p>
+                                }
+                            })}
                         </>
                     }
                 })
@@ -8419,6 +8749,831 @@ pub fn ImportsPane() -> impl IntoView {
                 let r = report.get();
                 (!r.is_empty()).then(|| view! { <pre class="muted">{r}</pre> })
             }}
+        </div>
+    }
+}
+
+/* ------------------------------------------------ dashboards */
+
+/// A dashboard widget definition. Widgets live in the
+/// browser's local storage (there is no dashboard store
+/// in the domain yet); the numbers are computed live
+/// from the object's rows on every render.
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+struct DashboardWidget {
+    id: String,
+    title: String,
+    object_id: String,
+    object_name: String,
+    chart: String,
+    field_id: Option<String>,
+    field_label: Option<String>,
+}
+
+fn load_dashboard_widgets() -> Vec<DashboardWidget> {
+    let Some(storage) = web_sys::window()
+        .and_then(|w| w.local_storage().ok())
+        .flatten()
+    else {
+        return Vec::new();
+    };
+    let Some(raw) = storage
+        .get_item("intendant.dashboards")
+        .ok()
+        .flatten()
+    else {
+        return Vec::new();
+    };
+    serde_json::from_str(&raw).unwrap_or_default()
+}
+
+fn save_dashboard_widgets(widgets: &[DashboardWidget]) {
+    let Some(storage) = web_sys::window()
+        .and_then(|w| w.local_storage().ok())
+        .flatten()
+    else {
+        return;
+    };
+    if let Ok(raw) = serde_json::to_string(widgets) {
+        let _ = storage.set_item("intendant.dashboards", &raw);
+    }
+}
+
+#[component]
+pub fn DashboardsPane() -> impl IntoView {
+    let session = session();
+    let (widgets, set_widgets) = signal(load_dashboard_widgets());
+    let (data, set_data) = signal(
+        std::collections::HashMap::<String, DatabaseDetailView>::new(),
+    );
+    let (objects_list, set_objects_list) =
+        signal(Vec::<(String, String)>::new());
+    let (f_title, set_f_title) = signal(String::new());
+    let (f_object, set_f_object) = signal(String::new());
+    let (f_chart, set_f_chart) = signal("count".to_string());
+    let (f_field, set_f_field) = signal(String::new());
+    let (form_fields, set_form_fields) =
+        signal(Vec::<FieldView>::new());
+    let (error, set_error) = signal(Option::<String>::None);
+
+    let act: Arc<dyn Fn(ActFuture) + Send + Sync> = Arc::new(move |fut: ActFuture| {
+        spawn_local(async move {
+            if let Err(e) = fut.await {
+                set_error.set(Some(e.message));
+            }
+        });
+    });
+
+    // Load the object list and every object a stored
+    // widget reads.
+    {
+        let session_load = session.clone();
+        let act_load = act.clone();
+        let initial_widgets = widgets.get_untracked();
+        act_load(Box::pin(async move {
+            let result = api::databases(&session_load).await?;
+            set_objects_list.set(
+                result
+                    .databases
+                    .iter()
+                    .map(|d| (d.id.clone(), d.name.clone()))
+                    .collect(),
+            );
+            let mut ids: Vec<String> = initial_widgets
+                .iter()
+                .map(|w| w.object_id.clone())
+                .collect();
+            ids.sort();
+            ids.dedup();
+            for id in ids {
+                if let Ok(view) = api::get_database(&session_load, &id).await {
+                    set_data.update(|map| {
+                        map.insert(id.clone(), view);
+                    });
+                }
+            }
+            Ok(())
+        }));
+    }
+
+    let act_form = act.clone();
+    let session_form = session.clone();
+    let act_add = act.clone();
+    let session_add = session.clone();
+
+    view! {
+        <div class="surface">
+            {move || error.get().map(|e| view! { <p class="error">{e}</p> })}
+            <h3>Dashboards</h3>
+            <p class="muted">
+                {"Widgets over your objects, computed live from their rows. Definitions live in this browser for now."}
+            </p>
+            {move || {
+                let current = widgets.get();
+                if current.is_empty() {
+                    view! {
+                        <p class="muted">
+                            "No widgets yet — add the first one below."
+                        </p>
+                    }
+                        .into_any()
+                } else {
+                    let map = data.get();
+                    view! {
+                        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px">
+                            {current
+                                .iter()
+                                .map(|w| {
+                                    let body = match map.get(&w.object_id) {
+                                        None => view! { <p class="muted">"Loading…"</p> }.into_any(),
+                                        Some(view) => {
+                                            let names = std::collections::HashMap::new();
+                                            let records = db_records(view, &names);
+                                            if w.chart == "count" {
+                                                view! {
+                                                    <p style="font-size:32px;margin:4px 0">
+                                                        {records.len().to_string()}
+                                                    </p>
+                                                }
+                                                    .into_any()
+                                            } else if w.chart == "sum" {
+                                                let fid = w.field_id.clone().unwrap_or_default();
+                                                let mut total = 0.0f64;
+                                                for record in &records {
+                                                    let v = record.get(&fid);
+                                                    if let Some(n) = v.as_f64() {
+                                                        total += n;
+                                                    } else if let Some(micros) = v
+                                                        .get("micros")
+                                                        .and_then(|m| m.as_f64())
+                                                    {
+                                                        total += micros / 1_000_000.0;
+                                                    }
+                                                }
+                                                let text = if total.fract() == 0.0 {
+                                                    format!("{}", total as i64)
+                                                } else {
+                                                    format!("{total:.2}")
+                                                };
+                                                view! {
+                                                    <p style="font-size:32px;margin:4px 0">{text}</p>
+                                                    <p class="muted">
+                                                        {format!("sum of {}", w.field_label.clone().unwrap_or_default())}
+                                                    </p>
+                                                }
+                                                    .into_any()
+                                            } else {
+                                                let fid = w.field_id.clone().unwrap_or_default();
+                                                let mut counts: Vec<(String, usize)> = Vec::new();
+                                                for record in &records {
+                                                    let key = js_string(&record.get(&fid));
+                                                    let key = if key.is_empty() {
+                                                        "(empty)".to_string()
+                                                    } else {
+                                                        key
+                                                    };
+                                                    if let Some(row) = counts
+                                                        .iter_mut()
+                                                        .find(|(k, _)| *k == key)
+                                                    {
+                                                        row.1 += 1;
+                                                    } else {
+                                                        counts.push((key, 1));
+                                                    }
+                                                }
+                                                counts.sort_by(|a, b| b.1.cmp(&a.1));
+                                                let max = counts
+                                                    .iter()
+                                                    .map(|(_, c)| *c)
+                                                    .max()
+                                                    .unwrap_or(1);
+                                                view! {
+                                                    <div>
+                                                        {counts
+                                                            .iter()
+                                                            .take(8)
+                                                            .map(|(label, count)| {
+                                                                let pct = count * 100 / max;
+                                                                view! {
+                                                                    <div style="margin:4px 0">
+                                                                        <div class="row" style="justify-content:space-between">
+                                                                            <span>{label.clone()}</span>
+                                                                            <span class="muted">{count.to_string()}</span>
+                                                                        </div>
+                                                                        <div style="height:8px;border-radius:4px;background:var(--color-accent-primary)" style:width=format!("{pct}%")></div>
+                                                                    </div>
+                                                                }
+                                                            })
+                                                            .collect::<Vec<_>>()}
+                                                    </div>
+                                                }
+                                                    .into_any()
+                                            }
+                                        }
+                                    };
+                                    let widget_id = w.id.clone();
+                                    view! {
+                                        <div style="padding:12px;border:1px solid var(--color-border-default);border-radius:12px">
+                                            <div class="row" style="justify-content:space-between">
+                                                <strong>{w.title.clone()}</strong>
+                                                <button
+                                                    on:click=move |_| {
+                                                        let widget_id = widget_id.clone();
+                                                        set_widgets.update(|list| {
+                                                            list.retain(|x| x.id != widget_id);
+                                                            save_dashboard_widgets(list);
+                                                        });
+                                                    }
+                                                >
+                                                    "×"
+                                                </button>
+                                            </div>
+                                            <p class="muted">{w.object_name.clone()}</p>
+                                            {body}
+                                        </div>
+                                    }
+                                })
+                                .collect::<Vec<_>>()}
+                        </div>
+                    }
+                        .into_any()
+                }
+            }}
+            <h4>Add a widget</h4>
+            <div class="composer">
+                <input
+                    placeholder="Widget title"
+                    prop:value=move || f_title.get()
+                    on:input=move |ev| set_f_title.set(event_target_value(&ev))
+                />
+                <select
+                    prop:value=move || f_object.get()
+                    on:change=move |ev| {
+                        let value = event_target_value(&ev);
+                        set_f_object.set(value.clone());
+                        set_f_field.set(String::new());
+                        if value.is_empty() {
+                            set_form_fields.set(Vec::new());
+                            return;
+                        }
+                        let session = session_form.clone();
+                        act_form(Box::pin(async move {
+                            let view = api::get_database(&session, &value).await?;
+                            set_form_fields.set(
+                                view.fields
+                                    .into_iter()
+                                    .filter(|f| !f.system && f.state != "Deleted")
+                                    .collect(),
+                            );
+                            Ok(())
+                        }));
+                    }
+                >
+                    <option value="">{"Choose an object\u{2026}"}</option>
+                    {move || {
+                        objects_list
+                            .get()
+                            .iter()
+                            .map(|(id, name)| {
+                                view! { <option value=id.clone()>{name.clone()}</option> }
+                            })
+                            .collect::<Vec<_>>()
+                    }}
+                </select>
+                <select
+                    prop:value=move || f_chart.get()
+                    on:change=move |ev| {
+                        set_f_chart.set(event_target_value(&ev));
+                        set_f_field.set(String::new());
+                    }
+                >
+                    <option value="count">Count of records</option>
+                    <option value="group">Count by field</option>
+                    <option value="sum">Sum of a field</option>
+                </select>
+                {move || {
+                    let chart = f_chart.get();
+                    (chart != "count").then(|| {
+                        let fields = form_fields.get();
+                        let wanted: &[&str] = if chart == "sum" {
+                            &["Number", "Currency", "Rating"]
+                        } else {
+                            &["Select", "MultiSelect", "Text", "Date", "Checkbox", "Email"]
+                        };
+                        view! {
+                            <select
+                                prop:value=move || f_field.get()
+                                on:change=move |ev| set_f_field.set(event_target_value(&ev))
+                            >
+                                <option value="">{"Choose a field\u{2026}"}</option>
+                                {fields
+                                    .iter()
+                                    .filter(|f| wanted.contains(&f.field_type.as_str()))
+                                    .map(|f| {
+                                        view! {
+                                            <option value=f.id.clone()>{f.label.clone()}</option>
+                                        }
+                                    })
+                                    .collect::<Vec<_>>()}
+                            </select>
+                        }
+                    })
+                }}
+                <button class="primary" on:click=move |_| {
+                    let object_id = f_object.get_untracked();
+                    if object_id.is_empty() {
+                        return;
+                    }
+                    let chart = f_chart.get_untracked();
+                    let field_id = f_field.get_untracked();
+                    if chart != "count" && field_id.is_empty() {
+                        return;
+                    }
+                    let object_name = objects_list
+                        .get_untracked()
+                        .iter()
+                        .find(|(id, _)| *id == object_id)
+                        .map(|(_, name)| name.clone())
+                        .unwrap_or_default();
+                    let field_label = form_fields
+                        .get_untracked()
+                        .iter()
+                        .find(|f| f.id == field_id)
+                        .map(|f| f.label.clone());
+                    let title = {
+                        let t = f_title.get_untracked();
+                        if t.trim().is_empty() {
+                            object_name.clone()
+                        } else {
+                            t
+                        }
+                    };
+                    let widget = DashboardWidget {
+                        id: format!("w-{}", js_sys::Date::now() as i64),
+                        title,
+                        object_id: object_id.clone(),
+                        object_name,
+                        chart,
+                        field_id: if field_id.is_empty() {
+                            None
+                        } else {
+                            Some(field_id)
+                        },
+                        field_label,
+                    };
+                    set_widgets.update(|list| {
+                        list.push(widget);
+                        save_dashboard_widgets(list);
+                    });
+                    set_f_title.set(String::new());
+                    let session = session_add.clone();
+                    act_add(Box::pin(async move {
+                        if let Ok(view) = api::get_database(&session, &object_id).await {
+                            set_data.update(|map| {
+                                map.insert(object_id.clone(), view);
+                            });
+                        }
+                        Ok(())
+                    }));
+                }>
+                    Add widget
+                </button>
+            </div>
+        </div>
+    }
+}
+
+/* ------------------------------------------------ settings */
+
+#[component]
+pub fn SettingsPane() -> impl IntoView {
+    let session = session();
+    let (session_view, set_session_view) =
+        signal(Option::<SessionView>::None);
+    let (workspace_name, set_workspace_name) = signal(String::new());
+    let (members, set_members) = signal(Option::<MembersResponse>::None);
+    let (connections, set_connections) =
+        signal(Vec::<intendant_core_domain::syncprov::ProviderConnection>::new());
+    let (credentials, set_credentials) =
+        signal(Vec::<AgentCredentialView>::new());
+    let (plans, set_plans) =
+        signal(Vec::<intendant_core_domain::distribution::PlanDefinition>::new());
+    let (invite_email, set_invite_email) = signal(String::new());
+    let (invite_role, set_invite_role) = signal("Member".to_string());
+    let (conn_kind, set_conn_kind) = signal("mail".to_string());
+    let (conn_account, set_conn_account) = signal(String::new());
+    let (theme_pref, set_theme_pref) = signal(
+        web_sys::window()
+            .and_then(|w| w.local_storage().ok().flatten())
+            .and_then(|s| s.get_item("intendant.theme").ok().flatten())
+            .unwrap_or_else(|| "device".to_string()),
+    );
+    let (error, set_error) = signal(Option::<String>::None);
+
+    let act: Arc<dyn Fn(ActFuture) + Send + Sync> = Arc::new(move |fut: ActFuture| {
+        spawn_local(async move {
+            if let Err(e) = fut.await {
+                set_error.set(Some(e.message));
+            }
+        });
+    });
+
+    let load_members = {
+        let session_m = session.clone();
+        let act_m = act.clone();
+        move || {
+            let session = session_m.clone();
+            act_m(Box::pin(async move {
+                let result = api::list_members(&session).await?;
+                set_members.set(Some(result));
+                Ok(())
+            }));
+        }
+    };
+
+    {
+        let session_load = session.clone();
+        let act_load = act.clone();
+        let load_members = load_members.clone();
+        act_load(Box::pin(async move {
+            if let Ok(view) = api::session_info(&session_load).await {
+                if let Ok(list) = api::list_workspaces(&session_load).await {
+                    if let Some(ws) = list
+                        .workspaces
+                        .iter()
+                        .find(|w| w.id == view.workspace_id)
+                    {
+                        set_workspace_name.set(ws.name.clone());
+                    }
+                }
+                set_session_view.set(Some(view));
+            }
+            load_members();
+            if let Ok(result) = api::provider_connections(&session_load).await {
+                set_connections.set(result.connections);
+            }
+            if let Ok(result) = api::list_agent_credentials(&session_load).await {
+                set_credentials.set(result.credentials);
+            }
+            if let Ok(result) = api::plans(&session_load).await {
+                set_plans.set(result.plans);
+            }
+            Ok(())
+        }));
+    }
+
+    let act_invite = act.clone();
+    let session_invite = session.clone();
+    let act_members = act.clone();
+    let session_members = session.clone();
+    let act_conns = act.clone();
+    let session_conns = session.clone();
+    let act_creds = act.clone();
+    let session_creds = session.clone();
+    let act_connect = act.clone();
+    let session_connect = session.clone();
+    let load_members_invite = load_members.clone();
+    let load_members_remove = load_members.clone();
+
+    view! {
+        <div class="surface">
+            {move || error.get().map(|e| view! { <p class="error">{e}</p> })}
+            <h3>Settings</h3>
+
+            <h4>Profile & experience</h4>
+            {move || {
+                let view = session_view.get();
+                let member_list = members.get();
+                view.map(|sv| {
+                    let me = member_list
+                        .as_ref()
+                        .and_then(|m| {
+                            m.members.iter().find(|x| x.user_id == sv.user_id)
+                        });
+                    let email = me.map(|m| m.email.clone()).unwrap_or_default();
+                    let display = me
+                        .map(|m| m.display_name.clone())
+                        .unwrap_or_default();
+                    view! {
+                        <div>
+                            {(!display.is_empty()).then(|| {
+                                view! { <p>{format!("{} · {}", display, email)}</p> }
+                            })}
+                            {(display.is_empty() && !email.is_empty()).then(|| {
+                                view! { <p>{email.clone()}</p> }
+                            })}
+                            <p class="muted">
+                                {format!("Role {} · user {}", sv.role, &sv.user_id[..8.min(sv.user_id.len())])}
+                            </p>
+                        </div>
+                    }
+                })
+            }}
+            <div class="row">
+                <span class="muted">Appearance</span>
+                {["device", "light", "dark"].iter().map(|choice| {
+                    let choice = choice.to_string();
+                    let choice_click = choice.clone();
+                    let choice_class = choice.clone();
+                    view! {
+                        <button
+                            class:primary=move || theme_pref.get() == choice_class
+                            on:click=move |_| {
+                                if let Some(store) = web_sys::window()
+                                    .and_then(|w| w.local_storage().ok().flatten())
+                                {
+                                    let _ = store.set_item("intendant.theme", &choice_click);
+                                }
+                                set_theme_pref.set(choice_click.clone());
+                            }
+                        >
+                            {choice.clone()}
+                        </button>
+                    }
+                }).collect::<Vec<_>>()}
+                <span class="muted">"applies when the app reloads"</span>
+            </div>
+
+            <h4>Workspace</h4>
+            {move || {
+                let name = workspace_name.get();
+                session_view.get().map(|sv| {
+                    view! {
+                        <p class="muted">
+                            {format!("{} · workspace {}", name, &sv.workspace_id[..8.min(sv.workspace_id.len())])}
+                        </p>
+                    }
+                })
+            }}
+
+            <h4>Members & roles</h4>
+            {move || {
+                let act = act_members.clone();
+                let session = session_members.clone();
+                members.get().map(|m| {
+                    view! {
+                        <div>
+                            {m
+                                .members
+                                .iter()
+                                .map(|member| {
+                                    let act = act.clone();
+                                    let session = session.clone();
+                                    let load_click = load_members_remove.clone();
+                                    let member_id = member.id.clone();
+                                    let is_self = session_view
+                                        .get_untracked()
+                                        .map(|sv| sv.user_id == member.user_id)
+                                        .unwrap_or(false);
+                                    view! {
+                                        <div class="row">
+                                            <span>
+                                                {if member.display_name.is_empty() {
+                                                    member.email.clone()
+                                                } else {
+                                                    format!("{} · {}", member.display_name, member.email)
+                                                }}
+                                            </span>
+                                            <span class="muted">{member.role.clone()}</span>
+                                            {(!is_self).then(|| {
+                                                view! {
+                                                    <button on:click=move |_| {
+                                                        let session = session.clone();
+                                                        let member_id = member_id.clone();
+                                                        let load = load_click.clone();
+                                                        act(Box::pin(async move {
+                                                            api::remove_member(&session, &member_id)
+                                                                .await?;
+                                                            load();
+                                                            Ok(())
+                                                        }));
+                                                    }>
+                                                        "Remove"
+                                                    </button>
+                                                }
+                                            })}
+                                        </div>
+                                    }
+                                })
+                                .collect::<Vec<_>>()}
+                            {m
+                                .invitations
+                                .iter()
+                                .map(|inv| {
+                                    view! {
+                                        <p class="muted">
+                                            {format!("Invited: {} · {} · {}", inv.email, inv.role, inv.state)}
+                                        </p>
+                                    }
+                                })
+                                .collect::<Vec<_>>()}
+                        </div>
+                    }
+                })
+            }}
+            <div class="composer">
+                <input
+                    placeholder="Invite by email"
+                    prop:value=move || invite_email.get()
+                    on:input=move |ev| set_invite_email.set(event_target_value(&ev))
+                />
+                <select
+                    prop:value=move || invite_role.get()
+                    on:change=move |ev| set_invite_role.set(event_target_value(&ev))
+                >
+                    <option value="Member">Member</option>
+                    <option value="Admin">Admin</option>
+                    <option value="Owner">Owner</option>
+                </select>
+                <button class="primary" on:click=move |_| {
+                    let session = session_invite.clone();
+                    let email = invite_email.get_untracked();
+                    let role = invite_role.get_untracked();
+                    let load = load_members_invite.clone();
+                    act_invite(Box::pin(async move {
+                        api::invite_member(
+                                &session,
+                                serde_json::json!({ "email": email, "role": role }),
+                            )
+                            .await?;
+                        set_invite_email.set(String::new());
+                        load();
+                        Ok(())
+                    }));
+                }>
+                    Invite
+                </button>
+            </div>
+
+            <h4>Integrations</h4>
+            {move || {
+                let act = act_conns.clone();
+                let session = session_conns.clone();
+                let list = connections.get();
+                if list.is_empty() {
+                    view! { <p class="muted">"No provider connections yet."</p> }.into_any()
+                } else {
+                    view! {
+                        <div>
+                            {list
+                                .iter()
+                                .map(|conn| {
+                                    let act = act.clone();
+                                    let session = session.clone();
+                                    let conn_id = conn.id.to_hex();
+                                    view! {
+                                        <div class="row">
+                                            <span>
+                                                {format!("{:?} · {} · {}", conn.kind, conn.provider, conn.external_account)}
+                                            </span>
+                                            <button on:click=move |_| {
+                                                let session = session.clone();
+                                                let conn_id = conn_id.clone();
+                                                act(Box::pin(async move {
+                                                    api::disconnect_provider(&session, &conn_id)
+                                                        .await?;
+                                                    if let Ok(result) = api::provider_connections(
+                                                        &session,
+                                                    )
+                                                    .await
+                                                    {
+                                                        set_connections.set(result.connections);
+                                                    }
+                                                    Ok(())
+                                                }));
+                                            }>
+                                                "Disconnect"
+                                            </button>
+                                        </div>
+                                    }
+                                })
+                                .collect::<Vec<_>>()}
+                        </div>
+                    }
+                        .into_any()
+                }
+            }}
+            <div class="composer">
+                <select
+                    prop:value=move || conn_kind.get()
+                    on:change=move |ev| set_conn_kind.set(event_target_value(&ev))
+                >
+                    <option value="mail">Mail</option>
+                    <option value="calendar">Calendar</option>
+                </select>
+                <input
+                    placeholder="Account (e.g. founder@example.com)"
+                    prop:value=move || conn_account.get()
+                    on:input=move |ev| set_conn_account.set(event_target_value(&ev))
+                />
+                <button class="primary" on:click=move |_| {
+                    let session = session_connect.clone();
+                    let kind = conn_kind.get_untracked();
+                    let account = conn_account.get_untracked();
+                    act_connect(Box::pin(async move {
+                        api::connect_provider(
+                                &session,
+                                serde_json::json!({
+                                    "kind": kind,
+                                    "provider": "simulated",
+                                    "account": account,
+                                }),
+                            )
+                            .await?;
+                        set_conn_account.set(String::new());
+                        if let Ok(result) = api::provider_connections(&session).await {
+                            set_connections.set(result.connections);
+                        }
+                        Ok(())
+                    }));
+                }>
+                    Connect simulated provider
+                </button>
+            </div>
+
+            <h4>API keys & developers</h4>
+            <p class="muted">
+                "Agent credentials are this build's API keys — each carries its own scope, and revoking one ends its access."
+            </p>
+            {move || {
+                let act = act_creds.clone();
+                let session = session_creds.clone();
+                let list = credentials.get();
+                if list.is_empty() {
+                    view! { <p class="muted">"No agent credentials yet — create an agent to issue one."</p> }
+                        .into_any()
+                } else {
+                    view! {
+                        <div>
+                            {list
+                                .iter()
+                                .map(|cred| {
+                                    let act = act.clone();
+                                    let session = session.clone();
+                                    let cred_id = cred.id.clone();
+                                    view! {
+                                        <div class="row">
+                                            <span>
+                                                {format!("{} · {} · {}", cred.label, cred.state, &cred.id[..8.min(cred.id.len())])}
+                                            </span>
+                                            {(cred.state == "Active").then(|| {
+                                                view! {
+                                                    <button on:click=move |_| {
+                                                        let session = session.clone();
+                                                        let cred_id = cred_id.clone();
+                                                        act(Box::pin(async move {
+                                                            api::revoke_agent_credential(&session, &cred_id)
+                                                                .await?;
+                                                            if let Ok(result) = api::list_agent_credentials(
+                                                                &session,
+                                                            )
+                                                            .await
+                                                            {
+                                                                set_credentials.set(result.credentials);
+                                                            }
+                                                            Ok(())
+                                                        }));
+                                                    }>
+                                                        "Revoke"
+                                                    </button>
+                                                }
+                                            })}
+                                        </div>
+                                    }
+                                })
+                                .collect::<Vec<_>>()}
+                        </div>
+                    }
+                        .into_any()
+                }
+            }}
+
+            <h4>Plans</h4>
+            {move || {
+                let list = plans.get();
+                if list.is_empty() {
+                    view! { <p class="muted">"No plans defined."</p> }.into_any()
+                } else {
+                    view! {
+                        <div>
+                            {list
+                                .iter()
+                                .map(|plan| {
+                                    view! {
+                                        <p class="muted">
+                                            {format!("{} · ${:.2} per seat-month (annual)", plan.name, plan.price_cents_annual as f64 / 100.0)}
+                                        </p>
+                                    }
+                                })
+                                .collect::<Vec<_>>()}
+                        </div>
+                    }
+                        .into_any()
+                }
+            }}
+            <p class="muted">
+                "Data export lives on the Export surface."
+            </p>
         </div>
     }
 }

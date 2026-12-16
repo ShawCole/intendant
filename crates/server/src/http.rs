@@ -523,6 +523,66 @@ impl<S: Store + BlobStore> App<S> {
                     role: format!("{:?}", ctx.role),
                 })
             }
+            ("GET", ["api", "members"]) => {
+                let ctx = self.ctx(req)?;
+                let members = self
+                    .domain
+                    .workspace_members(&ctx)
+                    .map_err(domain_error)?
+                    .into_iter()
+                    .map(|(m, email, display_name)| MemberView {
+                        id: m.id.to_hex(),
+                        user_id: m.user_id.to_hex(),
+                        email,
+                        display_name,
+                        role: format!("{:?}", m.role),
+                        state: format!("{:?}", m.state),
+                    })
+                    .collect();
+                let invitations = self
+                    .domain
+                    .workspace_invitations(&ctx)
+                    .map_err(domain_error)?
+                    .into_iter()
+                    .map(|inv| InvitationView {
+                        id: inv.id.to_hex(),
+                        email: inv.email,
+                        role: format!("{:?}", inv.role),
+                        state: format!("{:?}", inv.state),
+                    })
+                    .collect();
+                ok(MembersResponse {
+                    members,
+                    invitations,
+                })
+            }
+            ("POST", ["api", "members", "invite"]) => {
+                let ctx = self.ctx(req)?;
+                let body = req
+                    .json()
+                    .map_err(|(s, m)| Response::error(s, "validation", &m))?;
+                let role = match body["role"].as_str() {
+                    Some("Owner") => intendant_core_domain::Role::Owner,
+                    Some("Admin") => intendant_core_domain::Role::Admin,
+                    _ => intendant_core_domain::Role::Member,
+                };
+                let invitation = self
+                    .domain
+                    .invite_member(&ctx, body["email"].as_str().unwrap_or(""), role)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({
+                    "invitation_id": invitation.id.to_hex(),
+                }))
+            }
+            ("POST", ["api", "members", id, "remove"]) => {
+                let ctx = self.ctx(req)?;
+                let membership_id = Id::parse(id)
+                    .ok_or_else(|| Response::error(400, "validation", "bad membership id"))?;
+                self.domain
+                    .remove_member(&ctx, membership_id)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "removed": true }))
+            }
             // ---- inbox ----
             ("POST", ["api", "inbox", "pump"]) => {
                 let ctx = self.ctx(req)?;

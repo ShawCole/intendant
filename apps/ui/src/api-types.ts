@@ -367,6 +367,8 @@ export type InlineReplyView = { id: string, author_id: string, text: string, pos
 
 export type IntervalsResponse = { intervals: [number, number][], };
 
+export type InvitationView = { id: string, email: string, role: string, state: string, };
+
 /**
  * The create-agent response: the agent's id, its credential,
  * and the one-time secret (shown once, never stored in a view
@@ -432,6 +434,10 @@ export type ManifestEntry = { class: string, count: number, format: string, note
 export type MarkdownResponse = { markdown: string, };
 
 export type MemberUsage = { member_id: string, file_count: number, file_bytes: number, };
+
+export type MemberView = { id: string, user_id: string, email: string, display_name: string, role: string, state: string, };
+
+export type MembersResponse = { members: Array<MemberView>, invitations: Array<InvitationView>, };
 
 export type MessageDirection = "inbound" | "outbound";
 

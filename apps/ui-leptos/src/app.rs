@@ -78,6 +78,8 @@ pub const SHELL_SURFACES: &[ShellSurface] = &[
     ShellSurface { surface: "imports", label: "Imports", icon: "import", arg: None },
     ShellSurface { surface: "export", label: "Export", icon: "export", arg: None },
     ShellSurface { surface: "databases", label: "Databases", icon: "database", arg: None },
+    ShellSurface { surface: "dashboards", label: "Dashboards", icon: "chart", arg: None },
+    ShellSurface { surface: "settings", label: "Settings", icon: "sliders", arg: None },
     ShellSurface { surface: "search", label: "Search", icon: "search", arg: None },
 ];
 
@@ -2021,7 +2023,7 @@ fn SurfacePane(
             if prev.as_deref() == Some(surface.as_str()) {
                 return surface;
             }
-            if surface != "inbox" && surface != "search" && surface != "imports" && surface != "session" {
+            if surface != "inbox" && surface != "search" && surface != "imports" && surface != "session" && surface != "dashboards" && surface != "settings" {
                 set_groups.set(None);
                 let session = session.clone();
                 let fetch_surface = surface.clone();
@@ -2038,7 +2040,7 @@ fn SurfacePane(
         {move || {
             let pane = current.get();
             let surface = pane.surface.clone();
-            if surface == "search" || surface == "imports" || surface == "session" {
+            if surface == "search" || surface == "imports" || surface == "session" || surface == "dashboards" || surface == "settings" {
                 // No secondary structure: the pane collapses.
                 return view! { <></> }.into_any();
             }
@@ -2205,6 +2207,8 @@ fn PaneBody(pane: PaneState, active: Signal<bool>, nav: Nav) -> impl IntoView {
                 .into_any()
         }
         "imports" => view! { <ImportsPane /> }.into_any(),
+        "dashboards" => view! { <DashboardsPane /> }.into_any(),
+        "settings" => view! { <SettingsPane /> }.into_any(),
         "export" => view! { <ExportPane /> }.into_any(),
         "search" => view! { <SearchPane nav=nav /> }.into_any(),
         "home" => view! { <FloorPane initial_arg=arg nav=nav /> }.into_any(),

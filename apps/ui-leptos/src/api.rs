@@ -203,6 +203,27 @@ pub async fn session_info(session: &Session) -> Result<SessionView, ApiError> {
     call(Some(session), "GET", "/api/session", None).await
 }
 
+pub async fn list_members(session: &Session) -> Result<MembersResponse, ApiError> {
+    call(Some(session), "GET", "/api/members", None).await
+}
+
+pub async fn invite_member(session: &Session, body: Value) -> Result<Value, ApiError> {
+    call(Some(session), "POST", "/api/members/invite", Some(body)).await
+}
+
+pub async fn remove_member(
+    session: &Session,
+    membership_id: &str,
+) -> Result<Value, ApiError> {
+    call(
+        Some(session),
+        "POST",
+        &format!("/api/members/{membership_id}/remove"),
+        None,
+    )
+    .await
+}
+
 pub async fn pump_inbox(session: &Session) -> Result<ProcessedResponse, ApiError> {
     call(Some(session), "POST", "/api/inbox/pump", None).await
 }

@@ -3270,3 +3270,54 @@ event trigger and the condition verbatim; a wrong
 guess produces the Mail draft, the marker comment and
 count, and the engaged weekly cap; the record
 verification suite still passes in full.
+
+## 266. Phase D remainder: import dialog, dashboards, settings shell (2026-12-16)
+
+The three items that kept their original order after
+the parity build are done.
+
+The Imports surface is now the dialog the audit asked
+for, over the staged API that already existed: paste
+CSV or pick a file, choose a target (any workspace
+object, Tasks, or Documents), map each source field to
+a target field or ignore it — the domain's rule that
+every source field's fate is decided before staging is
+surfaced as the mapping UI itself, with name-matching
+prefilled — then stage, read the preview counts by
+class, execute, and see the batch outcome, with the
+failure report and undo one click away. The paste-JSON
+form is retired. Verified end to end: two companies in
+by CSV, both present server-side, undo removes them.
+
+Dashboards is a new surface: a widget grid (count of
+records, count by field, sum of a field) computed live
+from the object's rows in the browser. Widget
+definitions live in the browser's local storage —
+there is no dashboard store in the domain yet, and the
+pane says so; the numbers are always current because
+they are computed from the rows on every render, but a
+dashboard does not follow the member to another
+browser until a store exists.
+
+The Settings shell composes what administration the
+build actually has: Profile (account, role, appearance
+preference — written to the same store the shell reads;
+it applies on reload because the shell owns the live
+theme signal), Workspace (name and id; renaming has no
+route and the shell does not pretend otherwise),
+Members & roles, Integrations (the provider
+connections Mail and Calendar used to improvise, with
+connect/disconnect), API keys & developers (agent
+credentials, with revoke), and Plans. Members needed
+transport, not domain work: listing with resolved
+emails, invitations, and removal were domain-complete
+and are now exposed (GET /api/members, POST
+/api/members/invite, POST /api/members/{id}/remove)
+under the domain's existing authority rules — an Admin
+may remove Members, removing an Admin or the Owner is
+Owner-only, and the last Owner can never be removed.
+
+Verified live: the settings surface renders every
+section from real data, an invitation created in the
+UI is stored server-side as Pending, and the members
+API lists the owner with their email.

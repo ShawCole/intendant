@@ -461,6 +461,39 @@ impl<S: Store> Domain<S> {
             .collect())
     }
 
+    /// The workspace's active members with their account
+    /// email and display name resolved, for the settings
+    /// surface. The caller is a member by construction
+    /// (their ctx names the workspace).
+    pub fn workspace_members(
+        &self,
+        ctx: &ActorContext,
+    ) -> DomainResult<Vec<(crate::Membership, String, String)>> {
+        let mut out = Vec::new();
+        for m in self.active_memberships(ctx.workspace_id)? {
+            let (email, display_name) = match self.user_by_id(m.user_id)? {
+                Some(u) => (u.email, u.display_name),
+                None => (String::new(), String::new()),
+            };
+            out.push((m, email, display_name));
+        }
+        Ok(out)
+    }
+
+    /// Pending invitations for the caller's workspace.
+    pub fn workspace_invitations(
+        &self,
+        ctx: &ActorContext,
+    ) -> DomainResult<Vec<crate::Invitation>> {
+        let all: Vec<crate::Invitation> = self.scan(coll::INVITATIONS, "")?;
+        Ok(all
+            .into_iter()
+            .filter(|inv| {
+                inv.workspace_id == ctx.workspace_id && inv.state == crate::InvitationState::Pending
+            })
+            .collect())
+    }
+
     fn owner_count(&self, workspace_id: crate::Id) -> DomainResult<usize> {
         Ok(self
             .active_memberships(workspace_id)?
