@@ -80,6 +80,7 @@ pub const SHELL_SURFACES: &[ShellSurface] = &[
     ShellSurface { surface: "databases", label: "Databases", icon: "database", arg: None },
     ShellSurface { surface: "dashboards", label: "Dashboards", icon: "chart", arg: None },
     ShellSurface { surface: "settings", label: "Settings", icon: "sliders", arg: None },
+    ShellSurface { surface: "workflows", label: "Workflows", icon: "spark", arg: None },
     ShellSurface { surface: "search", label: "Search", icon: "search", arg: None },
 ];
 
@@ -2023,7 +2024,7 @@ fn SurfacePane(
             if prev.as_deref() == Some(surface.as_str()) {
                 return surface;
             }
-            if surface != "inbox" && surface != "search" && surface != "imports" && surface != "session" && surface != "dashboards" && surface != "settings" {
+            if surface != "inbox" && surface != "search" && surface != "imports" && surface != "session" && surface != "dashboards" && surface != "settings" && surface != "workflows" {
                 set_groups.set(None);
                 let session = session.clone();
                 let fetch_surface = surface.clone();
@@ -2040,7 +2041,7 @@ fn SurfacePane(
         {move || {
             let pane = current.get();
             let surface = pane.surface.clone();
-            if surface == "search" || surface == "imports" || surface == "session" || surface == "dashboards" || surface == "settings" {
+            if surface == "search" || surface == "imports" || surface == "session" || surface == "dashboards" || surface == "settings" || surface == "workflows" {
                 // No secondary structure: the pane collapses.
                 return view! { <></> }.into_any();
             }
@@ -2209,6 +2210,7 @@ fn PaneBody(pane: PaneState, active: Signal<bool>, nav: Nav) -> impl IntoView {
         "imports" => view! { <ImportsPane /> }.into_any(),
         "dashboards" => view! { <DashboardsPane /> }.into_any(),
         "settings" => view! { <SettingsPane /> }.into_any(),
+        "workflows" => view! { <WorkflowsPane /> }.into_any(),
         "export" => view! { <ExportPane /> }.into_any(),
         "search" => view! { <SearchPane nav=nav /> }.into_any(),
         "home" => view! { <FloorPane initial_arg=arg nav=nav /> }.into_any(),

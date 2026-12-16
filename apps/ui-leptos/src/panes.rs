@@ -9578,6 +9578,283 @@ pub fn SettingsPane() -> impl IntoView {
     }
 }
 
+/* ------------------------------------------------ workflows */
+
+/// Workflows are the routines seen as processes: every
+/// workflow, every run, every step, in one place. The
+/// backend has no second workflow engine — a run's steps
+/// are its session transcript — and this surface says so
+/// rather than dressing routines up as something else.
+/// No canvas: there is no workflow yet whose shape a
+/// drawing would explain better than its run history.
+#[component]
+pub fn WorkflowsPane() -> impl IntoView {
+    let session = session();
+    let (routines, set_routines) = signal(Vec::<RoutineView>::new());
+    let (runs, set_runs) =
+        signal(Vec::<(String, RoutineRunView)>::new());
+    let (open_session, set_open_session) = signal(Option::<String>::None);
+    let (steps, set_steps) =
+        signal(Vec::<TranscriptEntryView>::new());
+    let (error, set_error) = signal(Option::<String>::None);
+
+    let act: Arc<dyn Fn(ActFuture) + Send + Sync> = Arc::new(move |fut: ActFuture| {
+        spawn_local(async move {
+            if let Err(e) = fut.await {
+                set_error.set(Some(e.message));
+            }
+        });
+    });
+
+    let load = {
+        let session_l = session.clone();
+        let act_l = act.clone();
+        move || {
+            let session = session_l.clone();
+            act_l(Box::pin(async move {
+                let result = api::list_routines(&session).await?;
+                let mut all_runs: Vec<(String, RoutineRunView)> = Vec::new();
+                for routine in &result.routines {
+                    if let Ok(rr) =
+                        api::list_routine_runs(&session, &routine.id).await
+                    {
+                        for run in rr.runs {
+                            all_runs.push((routine.name.clone(), run));
+                        }
+                    }
+                }
+                all_runs.sort_by(|a, b| b.1.started_at.cmp(&a.1.started_at));
+                set_routines.set(result.routines);
+                set_runs.set(all_runs);
+                Ok(())
+            }));
+        }
+    };
+    load();
+
+    let act_run = act.clone();
+    let session_run = session.clone();
+    let act_toggle = act.clone();
+    let session_toggle = session.clone();
+    let act_steps = act.clone();
+    let session_steps = session.clone();
+    let load_after_run = load.clone();
+    let load_after_toggle = load.clone();
+
+    view! {
+        <div class="surface">
+            {move || error.get().map(|e| view! { <p class="error">{e}</p> })}
+            <h3>Workflows</h3>
+            <p class="muted">
+                {"Every routine is a workflow: a trigger, a gate, a plan. This is all of them with all of their runs — a run's steps are its session transcript, witnessed as they happened."}
+            </p>
+            {move || {
+                let act_run = act_run.clone();
+                let session_run = session_run.clone();
+                let act_toggle = act_toggle.clone();
+                let session_toggle = session_toggle.clone();
+                let load_after_run = load_after_run.clone();
+                let load_after_toggle = load_after_toggle.clone();
+                let list = routines.get();
+                if list.is_empty() {
+                    view! {
+                        <p class="muted">
+                            "No workflows yet — create one on the Routines surface."
+                        </p>
+                    }
+                        .into_any()
+                } else {
+                    let runs_now = runs.get();
+                    view! {
+                        <div>
+                            {list
+                                .iter()
+                                .map(|routine| {
+                                    let act_run = act_run.clone();
+                                    let session_run = session_run.clone();
+                                    let act_toggle = act_toggle.clone();
+                                    let session_toggle = session_toggle.clone();
+                                    let load_after_run = load_after_run.clone();
+                                    let load_after_toggle = load_after_toggle.clone();
+                                    let trigger_text = if routine.trigger.kind == "schedule" {
+                                        match routine.trigger.interval_millis {
+                                            Some(ms) if ms >= 60_000 => {
+                                                format!("Every {} min", ms / 60_000)
+                                            }
+                                            Some(ms) => format!("Every {}s", ms / 1000),
+                                            None => "Schedule".to_string(),
+                                        }
+                                    } else {
+                                        format!("On {}", routine.trigger.event_kind.clone().unwrap_or_default())
+                                    };
+                                    let condition_text = routine
+                                        .condition
+                                        .clone()
+                                        .map(|c| format!("Only run if: {c}"));
+                                    let my_runs = runs_now
+                                        .iter()
+                                        .filter(|(_, r)| r.routine_id == routine.id)
+                                        .count();
+                                    let last = runs_now
+                                        .iter()
+                                        .find(|(_, r)| r.routine_id == routine.id);
+                                    let routine_id = routine.id.clone();
+                                    let routine_id_toggle = routine.id.clone();
+                                    let enabled = routine.enabled;
+                                    view! {
+                                        <div style="padding:12px;border:1px solid var(--color-border-default);border-radius:12px;margin-bottom:10px">
+                                            <div class="row" style="justify-content:space-between">
+                                                <strong>{routine.name.clone()}</strong>
+                                                <span class="muted">
+                                                    {if enabled { "enabled" } else { "disabled" }}
+                                                </span>
+                                            </div>
+                                            <p class="muted">
+                                                {trigger_text}
+                                                {condition_text
+                                                    .map(|c| format!(" · {c}"))
+                                                    .unwrap_or_default()}
+                                            </p>
+                                            <p class="muted">
+                                                {format!("{} runs", my_runs)}
+                                                {last
+                                                    .map(|(_, r)| {
+                                                        format!(" · last: {} — {}", r.state, r.summary)
+                                                    })
+                                                    .unwrap_or_default()}
+                                                {(routine.consecutive_failures > 0)
+                                                    .then(|| {
+                                                        format!(" · {} consecutive failures", routine.consecutive_failures)
+                                                    })
+                                                    .unwrap_or_default()}
+                                            </p>
+                                            <div class="row">
+                                                <button on:click=move |_| {
+                                                    let session = session_run.clone();
+                                                    let id = routine_id.clone();
+                                                    let load = load_after_run.clone();
+                                                    act_run(Box::pin(async move {
+                                                        api::run_routine(&session, &id).await?;
+                                                        load();
+                                                        Ok(())
+                                                    }));
+                                                }>
+                                                    "Run now"
+                                                </button>
+                                                <button on:click=move |_| {
+                                                    let session = session_toggle.clone();
+                                                    let id = routine_id_toggle.clone();
+                                                    let load = load_after_toggle.clone();
+                                                    act_toggle(Box::pin(async move {
+                                                        api::set_routine_enabled(&session, &id, !enabled)
+                                                            .await?;
+                                                        load();
+                                                        Ok(())
+                                                    }));
+                                                }>
+                                                    {if enabled { "Disable" } else { "Enable" }}
+                                                </button>
+                                            </div>
+                                        </div>
+                                    }
+                                })
+                                .collect::<Vec<_>>()}
+                        </div>
+                    }
+                        .into_any()
+                }
+            }}
+            <h4>All runs</h4>
+            {move || {
+                let act = act_steps.clone();
+                let session = session_steps.clone();
+                let list = runs.get();
+                if list.is_empty() {
+                    view! { <p class="muted">"No runs yet."</p> }.into_any()
+                } else {
+                    view! {
+                        <div>
+                            {list
+                                .iter()
+                                .map(|(name, run)| {
+                                    let session_id = run.session_id.clone();
+                                    let is_open = open_session
+                                        .get()
+                                        .as_deref()
+                                        == session_id.as_deref()
+                                        && session_id.is_some();
+                                    let act_row = act.clone();
+                                    let session_row = session.clone();
+                                    view! {
+                                        <div style="margin-bottom:8px">
+                                            <div class="row">
+                                                <span>
+                                                    {format!("{} · {} · {}", name, run.state, run.trigger_kind)}
+                                                </span>
+                                                <span class="muted">
+                                                    {crate::crm::format_date_value(
+                                                        &serde_json::json!(run.started_at),
+                                                        true,
+                                                    )}
+                                                </span>
+                                                {session_id.clone().map(|sid| {
+                                                    view! {
+                                                        <button on:click=move |_| {
+                                                            let session = session_row.clone();
+                                                            let sid = sid.clone();
+                                                            if open_session.get_untracked().as_deref()
+                                                                == Some(sid.as_str())
+                                                            {
+                                                                set_open_session.set(None);
+                                                                set_steps.set(Vec::new());
+                                                                return;
+                                                            }
+                                                            act_row(Box::pin(async move {
+                                                                let view = api::get_agent_session(
+                                                                        &session, &sid,
+                                                                    )
+                                                                    .await?;
+                                                                set_steps.set(view.transcript);
+                                                                set_open_session.set(Some(sid));
+                                                                Ok(())
+                                                            }));
+                                                        }>
+                                                            "Steps"
+                                                        </button>
+                                                    }
+                                                })}
+                                            </div>
+                                            <p class="muted">{run.summary.clone()}</p>
+                                            {is_open.then(|| {
+                                                view! {
+                                                    <div style="margin-left:12px">
+                                                        {steps
+                                                            .get()
+                                                            .iter()
+                                                            .map(|entry| {
+                                                                view! {
+                                                                    <p class="muted">
+                                                                        {format!("{}: {}", entry.kind, entry.text)}
+                                                                    </p>
+                                                                }
+                                                            })
+                                                            .collect::<Vec<_>>()}
+                                                    </div>
+                                                }
+                                            })}
+                                        </div>
+                                    }
+                                })
+                                .collect::<Vec<_>>()}
+                        </div>
+                    }
+                        .into_any()
+                }
+            }}
+        </div>
+    }
+}
+
 /* ------------------------------------------------ export */
 
 fn format_bytes(bytes: u64) -> String {

@@ -3321,3 +3321,35 @@ Verified live: the settings surface renders every
 section from real data, an invitation created in the
 UI is stored server-side as Pending, and the members
 API lists the owner with their email.
+
+## 267. Workflows surface: routines seen as processes (2026-12-16)
+
+Item 29 asked for the workflow and step views "the
+backend supports", scoped honestly. The backend
+supports exactly one workflow engine: routines — a
+trigger, an optional gate, a plan — whose runs execute
+as agent sessions, and a run's steps are its session
+transcript. There is no second workflow store, and
+this surface does not invent one.
+
+The Workflows surface shows every routine as a
+workflow card — trigger in plain words ("Every 60
+min", "On call.ended"), the "only run if" gate, run
+count, last run state and summary, consecutive
+failures, with Run now and Enable/Disable — and one
+merged feed of every run across all workflows, newest
+first. A run with a session expands in place to its
+steps: the transcript entries, gate verdict first,
+exactly as the witness layer recorded them.
+
+No canvas. A node drawing earns its place when a
+workflow's shape explains something its run history
+does not; no workflow in the system is there yet, and
+the pane says the surface is list-and-runs on purpose.
+Creation and editing stay on the Routines surface —
+Workflows is the operational view, not a second
+editor.
+
+Verified live: a scheduled routine and its completed
+run render on the card and in the feed, and the run's
+steps expand to the real transcript.
