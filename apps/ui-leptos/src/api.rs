@@ -224,6 +224,99 @@ pub async fn remove_member(
     .await
 }
 
+pub async fn my_invitations(session: &Session) -> Result<Value, ApiError> {
+    call(Some(session), "GET", "/api/invitations/mine", None).await
+}
+
+pub async fn accept_invitation(
+    session: &Session,
+    invitation_id: &str,
+) -> Result<Value, ApiError> {
+    call(
+        Some(session),
+        "POST",
+        &format!("/api/invitations/{invitation_id}/accept"),
+        Some(json!({})),
+    )
+    .await
+}
+
+pub async fn item_shares(
+    session: &Session,
+    item_id: &str,
+) -> Result<ItemSharesResponse, ApiError> {
+    call(
+        Some(session),
+        "GET",
+        &format!("/api/items/{item_id}/shares"),
+        None,
+    )
+    .await
+}
+
+pub async fn grant_item_access(
+    session: &Session,
+    item_id: &str,
+    body: Value,
+) -> Result<Value, ApiError> {
+    call(
+        Some(session),
+        "POST",
+        &format!("/api/items/{item_id}/grants"),
+        Some(body),
+    )
+    .await
+}
+
+pub async fn revoke_grant(session: &Session, grant_id: &str) -> Result<Value, ApiError> {
+    call(
+        Some(session),
+        "POST",
+        &format!("/api/grants/{grant_id}/revoke"),
+        Some(json!({})),
+    )
+    .await
+}
+
+pub async fn create_public_link(
+    session: &Session,
+    item_id: &str,
+) -> Result<PublicLinkCreatedResponse, ApiError> {
+    call(
+        Some(session),
+        "POST",
+        &format!("/api/items/{item_id}/public-links"),
+        Some(json!({})),
+    )
+    .await
+}
+
+pub async fn regenerate_public_link(
+    session: &Session,
+    link_id: &str,
+) -> Result<Value, ApiError> {
+    call(
+        Some(session),
+        "POST",
+        &format!("/api/public-links/{link_id}/regenerate"),
+        Some(json!({})),
+    )
+    .await
+}
+
+pub async fn revoke_public_link(
+    session: &Session,
+    link_id: &str,
+) -> Result<Value, ApiError> {
+    call(
+        Some(session),
+        "POST",
+        &format!("/api/public-links/{link_id}/revoke"),
+        Some(json!({})),
+    )
+    .await
+}
+
 pub async fn pump_inbox(session: &Session) -> Result<ProcessedResponse, ApiError> {
     call(Some(session), "POST", "/api/inbox/pump", None).await
 }

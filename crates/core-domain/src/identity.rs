@@ -556,6 +556,21 @@ impl<S: Store> Domain<S> {
         Ok(invitation)
     }
 
+    /// The signed-in user's own pending invitations, across
+    /// workspaces — the list the accept flow is driven from.
+    pub fn my_invitations(&self, token: &str) -> DomainResult<Vec<crate::Invitation>> {
+        let (_session, user) = self.authenticate(token)?;
+        let mut mine: Vec<crate::Invitation> = self
+            .scan(coll::INVITATIONS, "")?
+            .into_iter()
+            .filter(|i: &crate::Invitation| {
+                i.email == user.email && i.state == crate::InvitationState::Pending
+            })
+            .collect();
+        mine.sort_by_key(|i| i.created_at);
+        Ok(mine)
+    }
+
     pub fn accept_invitation(
         &self,
         access_token: &str,

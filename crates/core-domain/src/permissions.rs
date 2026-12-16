@@ -328,6 +328,53 @@ impl<S: Store> Domain<S> {
         Ok(grant)
     }
 
+    /// Every grant on one Item, for the share panel. The
+    /// caller must hold some standing on the Item — sharing
+    /// state is visible to the people who can open it.
+    pub fn item_grants(
+        &self,
+        ctx: &ActorContext,
+        item_id: crate::Id,
+    ) -> DomainResult<Vec<crate::Grant>> {
+        let item = self.require_item(item_id)?;
+        if item.workspace_id != ctx.workspace_id {
+            return Err(DomainError::not_found("item not found"));
+        }
+        if self.access_level_for(ctx.user_id, &item)?.is_none() {
+            return Err(DomainError::unauthorised("no standing on this item"));
+        }
+        let mut grants: Vec<crate::Grant> = self
+            .scan(coll::GRANTS, "")?
+            .into_iter()
+            .filter(|g: &crate::Grant| g.item_id == item_id)
+            .collect();
+        grants.sort_by_key(|g| g.created_at);
+        Ok(grants)
+    }
+
+    /// Every public link on one Item (hashes never leave the
+    /// domain; the view carries no token material).
+    pub fn item_public_links(
+        &self,
+        ctx: &ActorContext,
+        item_id: crate::Id,
+    ) -> DomainResult<Vec<crate::PublicLink>> {
+        let item = self.require_item(item_id)?;
+        if item.workspace_id != ctx.workspace_id {
+            return Err(DomainError::not_found("item not found"));
+        }
+        if self.access_level_for(ctx.user_id, &item)?.is_none() {
+            return Err(DomainError::unauthorised("no standing on this item"));
+        }
+        let mut links: Vec<crate::PublicLink> = self
+            .scan(coll::PUBLIC_LINKS, "")?
+            .into_iter()
+            .filter(|l: &crate::PublicLink| l.item_id == item_id)
+            .collect();
+        links.sort_by_key(|l| l.created_at);
+        Ok(links)
+    }
+
     pub fn revoke_grant(&self, ctx: &ActorContext, grant_id: crate::Id) -> DomainResult<()> {
         let _guard = self.write_guard();
         let mut grant: crate::Grant = self

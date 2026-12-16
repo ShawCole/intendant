@@ -3353,3 +3353,51 @@ editor.
 Verified live: a scheduled routine and its completed
 run render on the card and in the feed, and the run's
 steps expand to the real transcript.
+
+## 268. Phase E opens: sharing routes and UI (item 33, 2026-12-16)
+
+The grant machinery from the sharing pass — direct
+grants, public links, the authority rules — existed
+for a year of build time with no way to reach it: no
+routes, no UI, and no way for an invited person to
+accept an invitation either, so there was nobody to
+grant anything to. Item 33 closes that.
+
+Routes: GET /api/invitations/mine and POST
+/api/invitations/{id}/accept (token-only, the domain's
+accept flow with its addressed-account check intact);
+GET /api/items/{id}/shares; POST /api/items/{id}/grants
+and /public-links; POST /api/grants/{id}/revoke and
+/api/public-links/{id}/revoke and /regenerate; GET
+/api/public/{token} resolving a link with no account
+to the item's id, title, and type. Grant creation
+keeps every domain rule: grantor needs Editor standing
+on the item, no granting above your own level, Owner
+grants only from the item's owner, grantee must be a
+workspace member. Listing an item's shares requires
+some standing on the item. Public-link tokens are
+returned exactly once — at creation, and at
+regeneration, which returns the token alone (the link
+row itself is unchanged) — because only the hash is
+stored; regeneration and revocation kill the old token
+immediately.
+
+The document view gains a Share panel: member and
+level pickers over the workspace's real member list,
+the item's grants with revoke, and the public-link
+controls with the one-time token shown in place. The
+documents header comment that said sharing rides
+workspace membership — true until this pass — is
+updated to say the grant routes have arrived.
+
+The public resolve returns metadata only (id, title,
+type): rendering an item's content to anonymous
+readers is a separate surface decision, not a side
+effect of making links work.
+
+Verified live with two accounts: invite, accept,
+membership, grant at Editor, shares read-back, revoke;
+then the link lifecycle — create, resolve without
+auth, regenerate (old token 404s), revoke (token
+404s) — and the panel rendering in the document view
+with the member offered in its picker.

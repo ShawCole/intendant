@@ -583,6 +583,174 @@ impl<S: Store + BlobStore> App<S> {
                     .map_err(domain_error)?;
                 ok(serde_json::json!({ "removed": true }))
             }
+            // ---- invitations: mine + accept (token-only) ----
+            ("GET", ["api", "invitations", "mine"]) => {
+                let token = req
+                    .header("authorization")
+                    .and_then(|h| h.strip_prefix("Bearer "))
+                    .ok_or_else(|| Response::error(401, "unauthorised", "missing access token"))?;
+                let invitations: Vec<MyInvitationView> = self
+                    .domain
+                    .my_invitations(token)
+                    .map_err(domain_error)?
+                    .into_iter()
+                    .map(|i| {
+                        let workspace_name = self
+                            .domain
+                            .workspace_by_id(i.workspace_id)
+                            .ok()
+                            .flatten()
+                            .map(|w| w.name)
+                            .unwrap_or_default();
+                        MyInvitationView {
+                            id: i.id.to_hex(),
+                            workspace_id: i.workspace_id.to_hex(),
+                            workspace_name,
+                            role: format!("{:?}", i.role),
+                            state: format!("{:?}", i.state),
+                            expires_at: i.expires_at,
+                        }
+                    })
+                    .collect();
+                ok(serde_json::json!({ "invitations": invitations }))
+            }
+            ("POST", ["api", "invitations", id, "accept"]) => {
+                let token = req
+                    .header("authorization")
+                    .and_then(|h| h.strip_prefix("Bearer "))
+                    .ok_or_else(|| Response::error(401, "unauthorised", "missing access token"))?;
+                let invitation_id = Id::parse(id)
+                    .ok_or_else(|| Response::error(400, "validation", "malformed invitation id"))?;
+                let outcome = self
+                    .domain
+                    .accept_invitation(token, invitation_id)
+                    .map_err(domain_error)?;
+                let membership_id = match outcome {
+                    intendant_core_domain::AcceptOutcome::Accepted(m) => m,
+                    intendant_core_domain::AcceptOutcome::AlreadyAccepted(m) => m,
+                };
+                ok(serde_json::json!({
+                    "membership_id": membership_id.to_hex()
+                }))
+            }
+            // ---- sharing: grants + public links ----
+            ("GET", ["api", "items", id, "shares"]) => {
+                let ctx = self.ctx(req)?;
+                let item_id = Id::parse(id)
+                    .ok_or_else(|| Response::error(400, "validation", "malformed item id"))?;
+                let grants = self
+                    .domain
+                    .item_grants(&ctx, item_id)
+                    .map_err(domain_error)?
+                    .into_iter()
+                    .map(|g| {
+                        let grantee_user_id = match g.grantee {
+                            intendant_core_domain::Grantee::User(u) => u.to_hex(),
+                            _ => String::new(),
+                        };
+                        GrantView {
+                            id: g.id.to_hex(),
+                            item_id: g.item_id.to_hex(),
+                            grantee_user_id,
+                            level: format!("{:?}", g.level),
+                            state: format!("{:?}", g.state),
+                            created_at: g.created_at,
+                        }
+                    })
+                    .collect();
+                let links = self
+                    .domain
+                    .item_public_links(&ctx, item_id)
+                    .map_err(domain_error)?
+                    .into_iter()
+                    .map(|l| PublicLinkView {
+                        id: l.id.to_hex(),
+                        item_id: l.item_id.to_hex(),
+                        state: format!("{:?}", l.state),
+                        created_at: l.created_at,
+                    })
+                    .collect();
+                ok(ItemSharesResponse { grants, links })
+            }
+            ("POST", ["api", "items", id, "grants"]) => {
+                let ctx = self.ctx(req)?;
+                let body = req
+                    .json()
+                    .map_err(|(s, m)| Response::error(s, "validation", &m))?;
+                let item_id = Id::parse(id)
+                    .ok_or_else(|| Response::error(400, "validation", "malformed item id"))?;
+                let user_id = Id::parse(body["user_id"].as_str().unwrap_or(""))
+                    .ok_or_else(|| Response::error(400, "validation", "malformed user id"))?;
+                let level = match body["level"].as_str().unwrap_or("") {
+                    "Viewer" => intendant_core_domain::AccessLevel::Viewer,
+                    "Commenter" => intendant_core_domain::AccessLevel::Commenter,
+                    "Editor" => intendant_core_domain::AccessLevel::Editor,
+                    "Owner" => intendant_core_domain::AccessLevel::Owner,
+                    _ => return Err(Response::error(400, "validation", "unknown access level")),
+                };
+                let grant = self
+                    .domain
+                    .grant_access(&ctx, item_id, user_id, level)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "grant_id": grant.id.to_hex() }))
+            }
+            ("POST", ["api", "grants", id, "revoke"]) => {
+                let ctx = self.ctx(req)?;
+                let grant_id = Id::parse(id)
+                    .ok_or_else(|| Response::error(400, "validation", "malformed grant id"))?;
+                self.domain
+                    .revoke_grant(&ctx, grant_id)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "revoked": true }))
+            }
+            ("POST", ["api", "items", id, "public-links"]) => {
+                let ctx = self.ctx(req)?;
+                let item_id = Id::parse(id)
+                    .ok_or_else(|| Response::error(400, "validation", "malformed item id"))?;
+                let (link, token) = self
+                    .domain
+                    .create_public_link(&ctx, item_id)
+                    .map_err(domain_error)?;
+                ok(PublicLinkCreatedResponse {
+                    link: PublicLinkView {
+                        id: link.id.to_hex(),
+                        item_id: link.item_id.to_hex(),
+                        state: format!("{:?}", link.state),
+                        created_at: link.created_at,
+                    },
+                    token,
+                })
+            }
+            ("POST", ["api", "public-links", id, "regenerate"]) => {
+                let ctx = self.ctx(req)?;
+                let link_id = Id::parse(id)
+                    .ok_or_else(|| Response::error(400, "validation", "malformed link id"))?;
+                let token = self
+                    .domain
+                    .regenerate_public_link(&ctx, link_id)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "token": token }))
+            }
+            ("POST", ["api", "public-links", id, "revoke"]) => {
+                let ctx = self.ctx(req)?;
+                let link_id = Id::parse(id)
+                    .ok_or_else(|| Response::error(400, "validation", "malformed link id"))?;
+                self.domain
+                    .revoke_public_link(&ctx, link_id)
+                    .map_err(domain_error)?;
+                ok(serde_json::json!({ "revoked": true }))
+            }
+            ("GET", ["api", "public", token]) => {
+                let item = self
+                    .domain
+                    .resolve_public_link(token)
+                    .map_err(domain_error)?;
+                ok(PublicItemView {
+                    id: item.id.to_hex(),
+                    title: item.title,
+                    item_type: item.item_type,
+                })
+            }
             // ---- inbox ----
             ("POST", ["api", "inbox", "pump"]) => {
                 let ctx = self.ctx(req)?;

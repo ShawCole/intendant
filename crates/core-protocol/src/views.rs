@@ -182,6 +182,88 @@ pub struct InvitationView {
     derive(ts_rs::TS),
     ts(export, export_to = "../../../apps/ui/src/api-types.ts")
 )]
+pub struct GrantView {
+    pub id: String,
+    pub item_id: String,
+    pub grantee_user_id: String,
+    pub level: String,
+    pub state: String,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
+pub struct PublicLinkView {
+    pub id: String,
+    pub item_id: String,
+    pub state: String,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
+pub struct ItemSharesResponse {
+    pub grants: Vec<GrantView>,
+    pub links: Vec<PublicLinkView>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
+pub struct PublicLinkCreatedResponse {
+    pub link: PublicLinkView,
+    /// The bearer token, returned exactly once at creation
+    /// or regeneration; only its hash is stored.
+    pub token: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
+pub struct PublicItemView {
+    pub id: String,
+    pub title: String,
+    pub item_type: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
+pub struct MyInvitationView {
+    pub id: String,
+    pub workspace_id: String,
+    pub workspace_name: String,
+    pub role: String,
+    pub state: String,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub expires_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
 pub struct MembersResponse {
     pub members: Vec<MemberView>,
     pub invitations: Vec<InvitationView>,

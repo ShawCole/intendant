@@ -312,6 +312,8 @@ export type FilesResponse = { files: Array<FileRecord>, };
 
 export type ForkedFromView = { document_id: string, version: number, };
 
+export type GrantView = { id: string, item_id: string, grantee_user_id: string, level: string, state: string, created_at: number, };
+
 export type HealthView = { status: string, };
 
 export type ImportBatch = { item_id: string, workspace_id: string, plan_id: string, importer_id: string, 
@@ -381,6 +383,8 @@ export type IssuedAgentView = { agent_id: string, credential: AgentCredentialVie
  */
 export type ItemRefView = { id: string, title: string, item_type: string, };
 
+export type ItemSharesResponse = { grants: Array<GrantView>, links: Array<PublicLinkView>, };
+
 export type LayoutDocumentView = { document: unknown, };
 
 export type LayoutView = { document: unknown, updated_at: number, };
@@ -444,6 +448,8 @@ export type MessageDirection = "inbound" | "outbound";
 export type MessageView = { id: string, space_id: string, author_id: string, author_kind: string, text: string, thread_root: string | null, position: number, edited_at: number | null, deleted: boolean, created_at: number, reply_count: number, collapsed_count: number, inline_replies: Array<InlineReplyView>, reactions: Array<ReactionView>, };
 
 export type MessagesPageView = { messages: Array<MessageView>, next_cursor: number | null, };
+
+export type MyInvitationView = { id: string, workspace_id: string, workspace_name: string, role: string, state: string, expires_at: number, };
 
 export type NamedIdView = { id: string, name: string, };
 
@@ -538,6 +544,17 @@ source_disconnected: boolean,
 parse_failures: number, created_at: number, updated_at: number, };
 
 export type ProviderKind = "mail" | "calendar";
+
+export type PublicItemView = { id: string, title: string, item_type: string, };
+
+export type PublicLinkCreatedResponse = { link: PublicLinkView, 
+/**
+ * The bearer token, returned exactly once at creation
+ * or regeneration; only its hash is stored.
+ */
+token: string, };
+
+export type PublicLinkView = { id: string, item_id: string, state: string, created_at: number, };
 
 export type QueryRunView = { sources: Array<QuerySourceRowsView>, inaccessible_sources: Array<string>, unavailable_sources: Array<string>, };
 

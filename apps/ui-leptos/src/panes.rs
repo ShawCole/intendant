@@ -1191,7 +1191,275 @@ pub fn KeymapOverlay(close: Callback<()>) -> impl IntoView {
 /// markdown export view, and the discussion on the library
 /// Composer. Sharing rides workspace membership in this
 /// domain — there is no per-document grant route, and the
-/// header says so rather than inventing one.
+/// header said so rather than inventing one — the grant
+/// routes arrived with the Phase E sharing pass, and the
+/// SharePanel below is the per-document surface for them.
+/* ------------------------------------------------ sharing */
+
+/// The share panel for one item: direct grants to members
+/// and public links. Everything shown comes from the
+/// item's real grant records; a public link's token is
+/// displayed exactly once, at creation or regeneration,
+/// because only its hash is stored.
+#[component]
+pub fn SharePanel(item_id: String) -> impl IntoView {
+    let session = session();
+    let (grants, set_grants) = signal(Vec::<GrantView>::new());
+    let (links, set_links) = signal(Vec::<PublicLinkView>::new());
+    let (members, set_members) = signal(Vec::<MemberView>::new());
+    let (pick_user, set_pick_user) = signal(String::new());
+    let (pick_level, set_pick_level) = signal("Editor".to_string());
+    let (fresh_token, set_fresh_token) = signal(Option::<String>::None);
+    let (error, set_error) = signal(Option::<String>::None);
+
+    let act: Arc<dyn Fn(ActFuture) + Send + Sync> = Arc::new(move |fut: ActFuture| {
+        spawn_local(async move {
+            if let Err(e) = fut.await {
+                set_error.set(Some(e.message));
+            }
+        });
+    });
+
+    let item_load = item_id.clone();
+    let load = {
+        let session_l = session.clone();
+        let act_l = act.clone();
+        move || {
+            let session = session_l.clone();
+            let item = item_load.clone();
+            act_l(Box::pin(async move {
+                let shares = api::item_shares(&session, &item).await?;
+                set_grants.set(shares.grants);
+                set_links.set(shares.links);
+                if let Ok(m) = api::list_members(&session).await {
+                    set_members.set(m.members);
+                }
+                Ok(())
+            }));
+        }
+    };
+    load();
+
+    let act_grant = act.clone();
+    let session_grant = session.clone();
+    let item_grant = item_id.clone();
+    let load_grant = load.clone();
+    let act_revoke = act.clone();
+    let session_revoke = session.clone();
+    let load_revoke = load.clone();
+    let act_link = act.clone();
+    let session_link = session.clone();
+    let item_link = item_id.clone();
+    let load_link = load.clone();
+    let act_links = act.clone();
+    let session_links = session.clone();
+    let load_links = load.clone();
+
+    view! {
+        <div style="margin-top:16px">
+            {move || error.get().map(|e| view! { <p class="error">{e}</p> })}
+            <div class="msg-side-head">"Share"</div>
+            <div class="row">
+                <select on:change=move |ev| set_pick_user.set(event_target_value(&ev))>
+                    <option value="">"Choose a member"</option>
+                    {move || {
+                        members
+                            .get()
+                            .iter()
+                            .map(|m| {
+                                view! {
+                                    <option value=m.user_id.clone()>
+                                        {m.email.clone()}
+                                    </option>
+                                }
+                            })
+                            .collect::<Vec<_>>()
+                    }}
+                </select>
+                <select on:change=move |ev| set_pick_level.set(event_target_value(&ev))>
+                    <option value="Viewer">"Viewer"</option>
+                    <option value="Commenter">"Commenter"</option>
+                    <option value="Editor" selected>"Editor"</option>
+                    <option value="Owner">"Owner"</option>
+                </select>
+                <button on:click=move |_| {
+                    let session = session_grant.clone();
+                    let item = item_grant.clone();
+                    let load = load_grant.clone();
+                    let user = pick_user.get_untracked();
+                    let level = pick_level.get_untracked();
+                    if user.is_empty() {
+                        set_error.set(Some("Choose a member first.".to_string()));
+                        return;
+                    }
+                    act_grant(Box::pin(async move {
+                        api::grant_item_access(
+                                &session, &item,
+                                serde_json::json!({ "user_id": user, "level": level }),
+                            )
+                            .await?;
+                        load();
+                        Ok(())
+                    }));
+                }>
+                    "Share"
+                </button>
+            </div>
+            {move || {
+                let act = act_revoke.clone();
+                let session = session_revoke.clone();
+                let load = load_revoke.clone();
+                let members_now = members.get();
+                let list = grants.get();
+                if list.is_empty() {
+                    view! { <p class="muted">"Not shared with anyone yet."</p> }.into_any()
+                } else {
+                    view! {
+                        <div>
+                            {list
+                                .iter()
+                                .map(|grant| {
+                                    let act = act.clone();
+                                    let session = session.clone();
+                                    let load = load.clone();
+                                    let grant_id = grant.id.clone();
+                                    let who = members_now
+                                        .iter()
+                                        .find(|m| m.user_id == grant.grantee_user_id)
+                                        .map(|m| m.email.clone())
+                                        .unwrap_or_else(|| grant.grantee_user_id.clone());
+                                    let active = grant.state == "Active";
+                                    view! {
+                                        <div class="row">
+                                            <span>
+                                                {format!("{} · {} · {}", who, grant.level, grant.state)}
+                                            </span>
+                                            {active.then(|| {
+                                                view! {
+                                                    <button on:click=move |_| {
+                                                        let session = session.clone();
+                                                        let load = load.clone();
+                                                        let gid = grant_id.clone();
+                                                        act(Box::pin(async move {
+                                                            api::revoke_grant(&session, &gid).await?;
+                                                            load();
+                                                            Ok(())
+                                                        }));
+                                                    }>
+                                                        "Revoke"
+                                                    </button>
+                                                }
+                                            })}
+                                        </div>
+                                    }
+                                })
+                                .collect::<Vec<_>>()}
+                        </div>
+                    }
+                        .into_any()
+                }
+            }}
+            <div class="msg-side-head">"Public link"</div>
+            <p class="muted">
+                "Anyone with the link can view this item — no account needed. The link itself is shown once; only its hash is kept."
+            </p>
+            {move || {
+                fresh_token.get().map(|token| {
+                    view! {
+                        <p>
+                            <input
+                                readonly
+                                style="width:100%"
+                                prop:value=token
+                            />
+                        </p>
+                    }
+                })
+            }}
+            <div class="row">
+                <button on:click=move |_| {
+                    let session = session_link.clone();
+                    let item = item_link.clone();
+                    let load = load_link.clone();
+                    act_link(Box::pin(async move {
+                        let created = api::create_public_link(&session, &item).await?;
+                        set_fresh_token.set(Some(created.token));
+                        load();
+                        Ok(())
+                    }));
+                }>
+                    "Create public link"
+                </button>
+            </div>
+            {move || {
+                let act = act_links.clone();
+                let session = session_links.clone();
+                let load = load_links.clone();
+                let list = links.get();
+                view! {
+                    <div>
+                        {list
+                            .iter()
+                            .map(|link| {
+                                let act_r = act.clone();
+                                let session_r = session.clone();
+                                let act_v = act.clone();
+                                let session_v = session.clone();
+                                let load_v = load.clone();
+                                let link_id = link.id.clone();
+                                let link_id_revoke = link.id.clone();
+                                let active = link.state == "Active";
+                                view! {
+                                    <div class="row">
+                                        <span class="muted">
+                                            {format!("Link · {}", link.state)}
+                                        </span>
+                                        {active.then(|| {
+                                            view! {
+                                                <span class="row">
+                                                    <button on:click=move |_| {
+                                                        let session = session_r.clone();
+                                                        let lid = link_id.clone();
+                                                        act_r(Box::pin(async move {
+                                                            let created = api::regenerate_public_link(
+                                                                    &session, &lid,
+                                                                )
+                                                                .await?;
+                                                            if let Some(tok) = created.get("token").and_then(|v| v.as_str()) {
+                                                                set_fresh_token.set(Some(tok.to_string()));
+                                                            }
+                                                            Ok(())
+                                                        }));
+                                                    }>
+                                                        "Regenerate"
+                                                    </button>
+                                                    <button on:click=move |_| {
+                                                        let session = session_v.clone();
+                                                        let load = load_v.clone();
+                                                        let lid = link_id_revoke.clone();
+                                                        act_v(Box::pin(async move {
+                                                            api::revoke_public_link(&session, &lid)
+                                                                .await?;
+                                                            load();
+                                                            Ok(())
+                                                        }));
+                                                    }>
+                                                        "Revoke"
+                                                    </button>
+                                                </span>
+                                            }
+                                        })}
+                                    </div>
+                                }
+                            })
+                            .collect::<Vec<_>>()}
+                    </div>
+                }
+            }}
+        </div>
+    }
+}
+
 #[component]
 pub fn DocumentsPane(initial_document_id: Option<String>) -> impl IntoView {
     let session = session();
@@ -1518,6 +1786,7 @@ pub fn DocumentsPane(initial_document_id: Option<String>) -> impl IntoView {
                                             set_draft.set(event_target_value(&ev))
                                         }
                                     ></textarea>
+                                    <SharePanel item_id=oid.clone() />
                                     {move || {
                                         export_md.get().map(|md| {
                                             view! {
