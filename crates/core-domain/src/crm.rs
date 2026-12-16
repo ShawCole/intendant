@@ -773,6 +773,53 @@ impl<S: Store> Domain<S> {
         Ok(None)
     }
 
+    /// The record's full association history for
+    /// agent answers (the crm.timeline protocol read).
+    /// Unlike crm_timeline — the member-facing record
+    /// timeline, which hides what the viewer cannot
+    /// open — this read is bounded by the caller's
+    /// workspace and the credential's CRM scope: an
+    /// agent asked about a record reports its history
+    /// whole, and the session transcript witnesses
+    /// exactly what was read. Opening a target still
+    /// goes through the target's own surface.
+    pub fn crm_record_history(
+        &self,
+        ctx: &ActorContext,
+        record_id: crate::Id,
+    ) -> DomainResult<Vec<TimelineEntry>> {
+        let setup = self.crm_setup(ctx.workspace_id)?;
+        let mut out = Vec::new();
+        for row in self.association_rows(&setup)? {
+            if Self::association_record_of(&row, &setup) != Some(record_id) {
+                continue;
+            }
+            if Self::association_suppressed(&row, &setup) {
+                continue;
+            }
+            let target_hex = Self::association_target(&row, &setup);
+            let Some(target_id) = crate::Id::parse(&target_hex) else {
+                continue;
+            };
+            let Some(item) = self.item_by_id(target_id)? else {
+                continue;
+            };
+            if item.deleted || item.workspace_id != ctx.workspace_id {
+                continue;
+            }
+            out.push(TimelineEntry {
+                association_id: row.id,
+                target_item_id: target_id,
+                target_kind: text_cell(&row, setup.association_target_kind_field),
+                source: text_cell(&row, setup.association_source_field),
+                at: item.updated_at,
+                target_title: item.title.clone(),
+            });
+        }
+        out.sort_by_key(|entry| std::cmp::Reverse(entry.at));
+        Ok(out)
+    }
+
     pub fn crm_timeline(
         &self,
         ctx: &ActorContext,
@@ -1596,6 +1643,112 @@ impl<S: Store + BlobStore> Domain<S> {
     /// the link — the same rows the timeline derives
     /// from, so an attached file also appears in the
     /// record's activity.
+    /// One CRM record rendered for an agent answer: its
+    /// kind, its title, and every live field as text,
+    /// with relations resolved to the linked records'
+    /// titles. The @-mention question flow reads this
+    /// together with the timeline and the discussion, so
+    /// the answer is built from the record's full
+    /// history rather than its current cells alone.
+    pub fn crm_record_detail(
+        &self,
+        ctx: &ActorContext,
+        record_id: crate::Id,
+    ) -> DomainResult<serde_json::Value> {
+        let setup = self.ensure_crm(ctx)?;
+        let record = self
+            .db_record(record_id)?
+            .ok_or_else(|| DomainError::not_found("record not found"))?;
+        let kind = if record.object_id == setup.companies_object_id {
+            "company"
+        } else if record.object_id == setup.contacts_object_id {
+            "contact"
+        } else if record.object_id == setup.opportunities_object_id {
+            "opportunity"
+        } else {
+            return Err(DomainError::not_found("not a CRM record"));
+        };
+        let object = self
+            .db_object(record.object_id)?
+            .ok_or_else(|| DomainError::not_found("record object not found"))?;
+        if object.workspace_id != ctx.workspace_id {
+            return Err(DomainError::not_found("record not found"));
+        }
+        let title = record
+            .cells
+            .get(&object.label_field_id.to_hex())
+            .map(|c| self.cell_display(c))
+            .unwrap_or_default();
+        let mut fields = Vec::new();
+        for field in self.db_fields(record.object_id)? {
+            if field.state == crate::databases::FieldState::Deleted || field.system {
+                continue;
+            }
+            let Some(cell) = record.cells.get(&field.id.to_hex()) else {
+                continue;
+            };
+            let value = self.cell_display(cell);
+            if value.is_empty() {
+                continue;
+            }
+            fields.push(serde_json::json!({
+                "field": field.label,
+                "value": value,
+            }));
+        }
+        Ok(serde_json::json!({
+            "record_id": record_id.to_hex(),
+            "kind": kind,
+            "title": title,
+            "fields": fields,
+        }))
+    }
+
+    /// A cell rendered as plain text for agent answers
+    /// and record snapshots. Relations resolve to the
+    /// linked CRM records' titles when they can be
+    /// found, and to their identifiers when they cannot.
+    fn cell_display(&self, cell: &crate::databases::CellValue) -> String {
+        use crate::databases::CellValue;
+        match cell {
+            CellValue::Text(s)
+            | CellValue::Choice(s)
+            | CellValue::Url(s)
+            | CellValue::Email(s)
+            | CellValue::Phone(s)
+            | CellValue::Date(s) => s.clone(),
+            CellValue::Number(n) => n.to_string(),
+            CellValue::Bool(b) => b.to_string(),
+            CellValue::DateTime(ms) => ms.to_string(),
+            CellValue::Choices(v) | CellValue::TextArray(v) => v.join(", "),
+            CellValue::Currency { micros, code } => {
+                format!("{:.2} {}", *micros as f64 / 1_000_000.0, code)
+            }
+            CellValue::Rating(r) => r.to_string(),
+            CellValue::Json(v) => v.to_string(),
+            CellValue::Files(ids) => format!("{} file(s)", ids.len()),
+            CellValue::Relation(ids) => ids
+                .iter()
+                .map(|id| self.record_title(*id).unwrap_or_else(|| id.to_hex()))
+                .collect::<Vec<_>>()
+                .join(", "),
+        }
+    }
+
+    /// The title of any CRM record: its object's label
+    /// field rendered as text.
+    fn record_title(&self, record_id: crate::Id) -> Option<String> {
+        let record = self.db_record(record_id).ok()??;
+        let object = self.db_object(record.object_id).ok()??;
+        let cell = record.cells.get(&object.label_field_id.to_hex())?;
+        let text = self.cell_display(cell);
+        if text.is_empty() {
+            None
+        } else {
+            Some(text)
+        }
+    }
+
     pub fn record_files(
         &self,
         ctx: &ActorContext,

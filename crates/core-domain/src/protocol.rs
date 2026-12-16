@@ -294,6 +294,9 @@ pub const METHOD_TABLE: &[(&str, &str, bool)] = &[
     ("skill.list", "Agents", false),
     ("skill.load", "Agents", true),
     ("call.transcript", "Calls", false),
+    ("crm.record", "CRM", false),
+    ("crm.timeline", "CRM", false),
+    ("crm.discussion", "CRM", false),
     ("crm.apply_call_outcome", "CRM", true),
 ];
 
@@ -701,6 +704,30 @@ impl<S: Store + BlobStore> Domain<S> {
                     "transcript": transcript,
                     "summary": summary,
                 }))
+            }
+            "crm.record" => {
+                let record_id = param_id(params, "record_id")?;
+                Ok(self.crm_record_detail(ctx, record_id)?)
+            }
+            "crm.timeline" => {
+                let record_id = param_id(params, "record_id")?;
+                let entries = self.crm_record_history(ctx, record_id)?;
+                Ok(serde_json::to_value(entries).unwrap_or(json!([])))
+            }
+            "crm.discussion" => {
+                let record_id = param_id(params, "record_id")?;
+                let comments = self.list_discussion(ctx, record_id)?;
+                let values: Vec<Value> = comments
+                    .iter()
+                    .map(|c| {
+                        json!({
+                            "author_id": c.author_id.to_hex(),
+                            "text": c.body.plain_text(),
+                            "created_at": c.created_at,
+                        })
+                    })
+                    .collect();
+                Ok(json!({ "comments": values }))
             }
             "crm.apply_call_outcome" => {
                 let call_id = param_id(params, "call_id")?;

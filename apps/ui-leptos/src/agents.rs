@@ -175,6 +175,21 @@ pub fn ApprovalCard(
 
 /* -------------------------------------------------- agents pane */
 
+/// A database cell's wire value rendered as text, for
+/// the mention picker's record labels.
+fn mention_cell_text(v: &serde_json::Value) -> String {
+    match v.get("value") {
+        Some(serde_json::Value::String(s)) => s.clone(),
+        Some(serde_json::Value::Number(n)) => n.to_string(),
+        Some(serde_json::Value::Array(items)) => items
+            .iter()
+            .filter_map(|i| i.as_str().map(str::to_string))
+            .collect::<Vec<_>>()
+            .join(", "),
+        _ => String::new(),
+    }
+}
+
 #[component]
 pub fn AgentsPane(initial_arg: Option<String>, nav: Nav) -> impl IntoView {
     let session = session();
@@ -195,6 +210,9 @@ pub fn AgentsPane(initial_arg: Option<String>, nav: Nav) -> impl IntoView {
     // Invoke form.
     let (instruction, set_instruction) = signal(String::new());
     let (invoke_persona, set_invoke_persona) = signal(String::new());
+    let (mention_records, set_mention_records) =
+        signal(Vec::<(String, String, String)>::new());
+    let (mention_pick, set_mention_pick) = signal(Option::<String>::None);
     // Standing-approval grant form.
     let (grant_gate, set_grant_gate) = signal("send_mail".to_string());
     let (grant_days, set_grant_days) = signal("30".to_string());
@@ -233,6 +251,38 @@ pub fn AgentsPane(initial_arg: Option<String>, nav: Nav) -> impl IntoView {
                     set_credentials.set(creds.credentials);
                     set_personas.set(pers.personas);
                     set_sessions.set(sess.sessions);
+                    // Mention candidates: the workspace's CRM
+                    // companies and contacts, for @-mention
+                    // questions. Best-effort — a workspace
+                    // without CRM simply has none.
+                    let mut mentions: Vec<(String, String, String)> = Vec::new();
+                    if let Ok(dbs) = api::databases(&session).await {
+                        for db in &dbs.databases {
+                            let kind = match db.name.as_str() {
+                                "Companies" => "company",
+                                "Contacts" => "contact",
+                                _ => continue,
+                            };
+                            if let Ok(view) = api::get_database(&session, &db.id).await {
+                                let label_id = view.database.label_field_id.clone();
+                                for row in &view.rows {
+                                    let label = row
+                                        .values
+                                        .get(&label_id)
+                                        .map(mention_cell_text)
+                                        .unwrap_or_default();
+                                    if !label.is_empty() {
+                                        mentions.push((
+                                            row.id.clone(),
+                                            label,
+                                            kind.to_string(),
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    set_mention_records.set(mentions);
                     Ok(())
                 }
                 .await;
@@ -610,6 +660,32 @@ pub fn AgentsPane(initial_arg: Option<String>, nav: Nav) -> impl IntoView {
                                         </select>
                                     </label>
                                     <label>
+                                        "Mention a record (optional)"
+                                        <select
+                                            on:change=move |ev| {
+                                                let v = event_target_value(&ev);
+                                                set_mention_pick.set(
+                                                    if v.is_empty() { None } else { Some(v) },
+                                                )
+                                            }
+                                        >
+                                            <option value="">"No mention"</option>
+                                            {move || {
+                                                mention_records
+                                                    .get()
+                                                    .into_iter()
+                                                    .map(|(id, label, kind)| {
+                                                        view! {
+                                                            <option value=id.clone()>
+                                                                {format!("@{label} ({kind})")}
+                                                            </option>
+                                                        }
+                                                    })
+                                                    .collect_view()
+                                            }}
+                                        </select>
+                                    </label>
+                                    <label>
                                         "Instruction"
                                         <textarea
                                             rows="5"
@@ -627,6 +703,20 @@ pub fn AgentsPane(initial_arg: Option<String>, nav: Nav) -> impl IntoView {
                                             let nav_open = nav_invoke.clone();
                                             let cred_id = cred_id.clone();
                                             let text = instruction.get_untracked();
+                                            let text = match mention_pick.get_untracked() {
+                                                Some(mid) => {
+                                                    let label = mention_records
+                                                        .get_untracked()
+                                                        .iter()
+                                                        .find(|(id, _, _)| *id == mid)
+                                                        .map(|(_, l, _)| l.clone())
+                                                        .unwrap_or_default();
+                                                    format!(
+                                                        "Question about {label}: {text}\nDO crm.record {{\"record_id\": \"{mid}\"}}\nDO crm.timeline {{\"record_id\": \"{mid}\"}}\nDO crm.discussion {{\"record_id\": \"{mid}\"}}"
+                                                    )
+                                                }
+                                                None => text,
+                                            };
                                             let persona = invoke_persona.get_untracked();
                                             spawn_local(async move {
                                                 let outcome: Result<String, api::ApiError> = async {

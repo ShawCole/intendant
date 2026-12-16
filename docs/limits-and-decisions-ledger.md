@@ -3169,3 +3169,54 @@ from the record carries the record's origin; a file
 attaches and the link reads back; the Calls tab lists
 a call the company joined; zero page errors. Bundle
 964 KB gz.
+
+## 264. Phase D pass 5: @-mention questions in agent chat (2026-12-16)
+
+The tutorial's other signature moment — "@Northpeak
+what's the status of this deal and what should I do
+next?", answered from the record's full history with
+the tool calls visible — now exists in the Agents
+pane. The Start-a-session form gained a "Mention a
+record" picker over the workspace's companies and
+contacts. Choosing one composes the invocation: the
+member's question as prose, then three planned reads
+— crm.record, crm.timeline, crm.discussion — so the
+session transcript shows the question, the calls, and
+the gathered facts as the answer. Prose synthesis of
+those facts into a recommendation is the live-model
+wire (Phase E); the simulated runner's answer is the
+witnessed reads themselves, labelled as such by the
+runner's standing "simulated" mark.
+
+The three reads are new protocol methods, all
+read-only on the CRM surface. crm.record renders one
+record readably: kind, title, and every live field as
+text with relations resolved to the linked records'
+titles. crm.discussion returns the record's
+discussion comments as plain text.
+
+crm.timeline deliberately does not reuse the
+member-facing crm_timeline. That function hides what
+the viewer cannot open (wp17's test stands, as does
+wp21's pair: total attribution to the agent, and an
+agent never inherits its invoker's private access —
+an early draft of this pass defaulted invoked
+sessions to delegate mode and both tests failed it;
+the default stays None, with machines and routines
+setting their own holders). The protocol read uses
+crm_record_history instead: the same entries, bounded
+by the caller's workspace and the credential's CRM
+scope rather than the reader's per-item access, so
+an agent asked about a record reports its history
+whole — and the transcript witnesses exactly what
+was read. Opening a target still goes through the
+target's own surface and its access rules.
+
+Verified in the live UI (~/capture-runner/
+agent-verify.mjs, all 9 checks pass): the picker
+offers the seeded company and contact; the session
+for "what's the status of this deal and what should
+I do next?" shows all three calls, and the results
+carry the company's domain, a discussion note posted
+to the record, and the file linked to it; zero page
+errors.
