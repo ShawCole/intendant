@@ -209,11 +209,12 @@ pub struct App<S: Store + BlobStore> {
     /// routes take precedence; other GET paths serve files from
     /// here, falling back to index.html for the shell's routes.
     pub dist: PathBuf,
-    /// The deployment's provider adapter behind the WP14 port.
-    /// This build wires the faithful simulated provider; a
-    /// deployment with real provider adapters replaces it here
+    /// The deployment's provider adapter behind the WP14 port:
+    /// a dispatcher routing "imap" connections to the real
+    /// IMAP/SMTP adapter and the rest to the faithful simulated
+    /// provider (Phase E, item 32).
     /// (ledger entry 138).
-    pub provider: std::sync::Arc<intendant_core_domain::syncprov::SimulatedProvider>,
+    pub provider: std::sync::Arc<dyn intendant_core_domain::syncprov::ProviderPort + Send + Sync>,
     /// The deployment's sign-in code delivery mode.
     pub signin_delivery: SignInDelivery,
 }

@@ -3401,3 +3401,56 @@ then the link lifecycle — create, resolve without
 auth, regenerate (old token 404s), revoke (token
 404s) — and the panel rendering in the document view
 with the member offered in its picker.
+
+## 269. Phase E item 32: the IMAP/SMTP provider adapter (2026-12-16)
+
+The port gets its first real adapter. App.provider is
+now a dispatcher behind the WP14 ProviderPort: a
+connection whose provider is "imap" routes to the new
+adapter; everything else keeps the faithful simulated
+provider, so demo connections and the acceptance suites
+behave exactly as before.
+
+The adapter is hand-rolled in the server crate, in the
+house style (std networking, no protocol crates):
+IMAP4rev1 — LOGIN, SELECT, UID SEARCH, UID FETCH with
+literal handling — for reading, and SMTP — EHLO, AUTH
+LOGIN, MAIL/RCPT/DATA — for submission, both over TLS
+via rustls with the ring provider (the environment has
+no system OpenSSL development libraries; the aws-lc-rs
+default was deselected, and the dependency audit gained
+the entry). A minimal RFC 822 reader does the rest:
+header unfolding, RFC 2047 encoded-words, transfer
+decoding, multipart text/plain preference, threading
+by References then In-Reply-To then the message's own
+id, direction by From, and RFC 2822 dates to millis.
+
+Credentials never touch the database. A connection's
+credential_ref names an environment prefix —
+IMAP_<REF>_HOST/_PORT/_TLS/_USER/_PASS and the SMTP
+companions — read from the server process environment
+at sync or send time. Checkpoints are
+"{uidvalidity}:{highest uid}"; a validity change
+re-reads the folder and the domain's per-message
+idempotency absorbs the duplicates.
+
+Stated limits of this adapter: one folder per stream
+(the stream's object id is the folder name), text
+bodies only (attachments are not ingested — the
+payload carries none), address lists split on commas,
+calendar untouched (CalDAV is a different adapter),
+and revoke is a local act because an app password has
+nothing to revoke server-side.
+
+Acceptance ran against a local server pair speaking
+the real wire protocols (a minimal IMAP server with
+two canned messages and an SMTP sink, both stdlib):
+backfill ingested both messages as one thread with
+subject, sender, body, date, and outbound direction on
+the reply all parsed; an incremental sync added
+nothing; a draft send arrived in the sink with the
+right recipient, subject, body, and an
+idempotency-derived Message-ID. What this does not
+prove is a real external account — that step needs a
+mailbox and its app password in the server environment
+under a credential_ref, which is the owner's to place.

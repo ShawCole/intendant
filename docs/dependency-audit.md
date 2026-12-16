@@ -569,3 +569,25 @@ ICU/unicode data crates). One election recorded: r-efi 7.2.0 is licensed
 MIT OR Apache-2.0 OR LGPL-2.1-or-later; the project elects MIT (it is a
 platform-only transitive entry and is never compiled into the wasm build).
 No copyleft-only, unclear, or missing licenses are present.
+
+### 2026-12-16 — Phase E item 32: TLS for the IMAP/SMTP adapter (server crate)
+
+The real provider adapter speaks IMAP and SMTP over TLS. This
+environment has no system OpenSSL development libraries, so the
+TLS stack is pure-Rust rustls with the ring crypto provider
+(the aws-lc-rs default was explicitly deselected):
+
+- rustls 0.23.49 — Apache-2.0 OR ISC OR MIT (elect Apache-2.0).
+- ring (rustls's crypto provider) — ISC-style license, recorded
+  here as the provider crate for the entry above.
+- rustls-webpki 0.103.17 — ISC.
+- rustls-pki-types 1.16.0 — MIT OR Apache-2.0 (elect Apache-2.0).
+- webpki-roots 0.26.11 — CDLA-Permissive-2.0 (Mozilla root
+  certificates; permissive, no copyleft).
+- subtle 2.6.1 — BSD-3-Clause.
+- untrusted 0.9.0 — ISC.
+- zeroize 1.9.2 — Apache-2.0 OR MIT (elect Apache-2.0).
+- windows_i686_gnullvm 0.52.6 — MIT OR Apache-2.0; a target-only
+  transitive of ring, never built on this platform.
+
+No copyleft (GPL/AGPL family) license appears anywhere in the set.

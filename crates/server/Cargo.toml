@@ -13,3 +13,5 @@ intendant-core-protocol = { path = "../core-protocol" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 postgres = "0.19"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+webpki-roots = "0.26"

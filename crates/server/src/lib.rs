@@ -3,6 +3,7 @@
 //! store boundary, workers, and provider integrations.
 
 pub mod http;
+pub mod imap_provider;
 pub mod pgstore;
 
 pub use http::{serve_listener, App, SignInDelivery};

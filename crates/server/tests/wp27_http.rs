@@ -79,7 +79,7 @@ fn two_sessions_converge_live_and_share_presence() {
     let app = Arc::new(App {
         domain: Domain::with_defaults(MemStore::new()),
         dist: std::path::PathBuf::from("/nonexistent-dist"),
-        provider: Default::default(),
+        provider: std::sync::Arc::new(intendant_core_domain::syncprov::SimulatedProvider::new()),
         signin_delivery: SignInDelivery::Dev,
     });
     std::thread::spawn(move || {
