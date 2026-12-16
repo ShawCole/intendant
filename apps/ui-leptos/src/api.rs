@@ -1298,6 +1298,91 @@ pub async fn crm_list_pipelines(
     call(Some(session), "GET", "/api/crm/pipelines", None).await
 }
 
+/// One row of the workspace call list (Phase D): the
+/// server's CallListEntry, mirrored for the record
+/// page's Calls tab.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct CallListEntry {
+    pub id: String,
+    pub title: String,
+    pub state: String,
+    pub started_at: Option<i64>,
+    pub ended_at: Option<i64>,
+    pub participants: Vec<String>,
+}
+
+pub async fn list_calls(session: &Session) -> Result<Vec<CallListEntry>, ApiError> {
+    call(Some(session), "GET", "/api/calls", None).await
+}
+
+pub async fn crm_record_comments(
+    session: &Session,
+    record_id: &str,
+) -> Result<CommentsResponse, ApiError> {
+    call(
+        Some(session),
+        "GET",
+        &format!("/api/crm/records/{record_id}/comments"),
+        None,
+    )
+    .await
+}
+
+pub async fn crm_add_record_comment(
+    session: &Session,
+    record_id: &str,
+    text: &str,
+) -> Result<CreatedCommentView, ApiError> {
+    call(
+        Some(session),
+        "POST",
+        &format!("/api/crm/records/{record_id}/comments"),
+        Some(json!({ "text": text })),
+    )
+    .await
+}
+
+pub async fn crm_record_files(
+    session: &Session,
+    record_id: &str,
+) -> Result<RecordFilesResponse, ApiError> {
+    call(
+        Some(session),
+        "GET",
+        &format!("/api/crm/records/{record_id}/files"),
+        None,
+    )
+    .await
+}
+
+pub async fn crm_link_record_file(
+    session: &Session,
+    record_id: &str,
+    file_id: &str,
+) -> Result<RecordFilesResponse, ApiError> {
+    call(
+        Some(session),
+        "POST",
+        &format!("/api/crm/records/{record_id}/files"),
+        Some(json!({ "file_id": file_id })),
+    )
+    .await
+}
+
+pub async fn create_task_for_record(
+    session: &Session,
+    title: &str,
+    record_id: &str,
+) -> Result<TaskView, ApiError> {
+    call(
+        Some(session),
+        "POST",
+        "/api/tasks",
+        Some(json!({ "title": title, "origin_item_id": record_id })),
+    )
+    .await
+}
+
 pub async fn crm_board(session: &Session, pipeline_id: &str) -> Result<BoardResponse, ApiError> {
     call(
         Some(session),

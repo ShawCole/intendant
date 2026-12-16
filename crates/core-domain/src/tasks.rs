@@ -343,7 +343,8 @@ impl Project {
 pub struct DiscussionComment {
     pub id: crate::Id,
     pub workspace_id: crate::Id,
-    /// The Task or Project Item this Discussion belongs to.
+    /// The Task, Project, or CRM record this Discussion
+    /// belongs to.
     pub owner_item_id: crate::Id,
     pub author_id: crate::Id,
     pub body: RichText,
@@ -1688,13 +1689,18 @@ impl<S: Store> Domain<S> {
         owner_item_id: crate::Id,
         body: RichText,
     ) -> DomainResult<DiscussionComment> {
-        // Owner must be a Task or Project the actor can view.
+        // Owner must be a Task or Project the actor can view,
+        // or a database record in the workspace (Phase D: the
+        // CRM record page's Discussion).
         let is_task = self.task_by_id(owner_item_id)?.is_some();
         let is_project = self.project_by_id(owner_item_id)?.is_some();
         if is_task {
             let _ = self.require_task(ctx, owner_item_id)?;
         } else if is_project {
             let _ = self.require_project(ctx, owner_item_id)?;
+        } else if self.is_db_record(ctx, owner_item_id)? {
+            // Workspace membership is the standing, as it is
+            // for the record itself.
         } else {
             return Err(DomainError::not_found("discussion owner not found"));
         }
@@ -1765,6 +1771,8 @@ impl<S: Store> Domain<S> {
             let _ = self.require_task(ctx, owner_item_id)?;
         } else if self.project_by_id(owner_item_id)?.is_some() {
             let _ = self.require_project(ctx, owner_item_id)?;
+        } else if self.is_db_record(ctx, owner_item_id)? {
+            // As in add_discussion_comment.
         } else {
             return Err(DomainError::not_found("discussion owner not found"));
         }
@@ -2322,5 +2330,20 @@ impl<S: Store> Domain<S> {
             Ok(task) => Ok(Some((task.title, task.status, task.priority))),
             Err(_) => Ok(None),
         }
+    }
+}
+
+impl<S: Store> Domain<S> {
+    /// Whether the id names a row of one of the workspace's
+    /// databases (Phase D): discussions attach to records
+    /// as they do to tasks and projects.
+    fn is_db_record(&self, ctx: &ActorContext, id: crate::Id) -> DomainResult<bool> {
+        let Some(record) = self.db_record(id)? else {
+            return Ok(false);
+        };
+        let Some(object) = self.db_object(record.object_id)? else {
+            return Ok(false);
+        };
+        Ok(object.workspace_id == ctx.workspace_id)
     }
 }

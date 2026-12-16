@@ -293,6 +293,18 @@ pub struct CallParticipantView {
 /// exists. The Recording is reached through
 /// `call.recording_file_id`, under exactly the same access (the
 /// Record shares as a unit, pass rule 5).
+/// A call as a list row (Phase D): identity, state,
+/// times, and participant display names.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CallListEntry {
+    pub id: String,
+    pub title: String,
+    pub state: String,
+    pub started_at: Option<i64>,
+    pub ended_at: Option<i64>,
+    pub participants: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CallRecordView {
     pub call: Call,
@@ -1429,6 +1441,36 @@ impl<S: Store + BlobStore> Domain<S> {
             .filter(|c: &Call| c.workspace_id == ctx.workspace_id)
             .collect();
         out.sort_by_key(|c| std::cmp::Reverse(c.created_at));
+        Ok(out)
+    }
+
+    /// One row of the workspace's call list (Phase D):
+    /// the call, who was on it, and when — enough for a
+    /// record page's Calls tab to match participants
+    /// against a CRM record.
+    pub fn list_call_summaries(&self, ctx: &ActorContext) -> DomainResult<Vec<CallListEntry>> {
+        let mut out = Vec::new();
+        for call in self.list_calls(ctx)? {
+            let view = self.call_record_for_scope(ctx, call.id)?;
+            let title = match &call.origin {
+                CallOrigin::Instant { .. } => "Instant call",
+                CallOrigin::Event { .. } => "Event call",
+                CallOrigin::Space { .. } => "Space call",
+                CallOrigin::MeetingLink { .. } => "Meeting call",
+            };
+            out.push(CallListEntry {
+                id: call.id.to_hex(),
+                title: title.to_string(),
+                state: format!("{:?}", call.state),
+                started_at: call.started_at,
+                ended_at: call.ended_at,
+                participants: view
+                    .participants
+                    .iter()
+                    .map(|p| p.display_name.clone())
+                    .collect(),
+            });
+        }
         Ok(out)
     }
 

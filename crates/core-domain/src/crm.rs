@@ -1588,3 +1588,65 @@ impl<S: Store + BlobStore> Domain<S> {
         }))
     }
 }
+
+impl<S: Store + BlobStore> Domain<S> {
+    /// The files linked to a CRM record (Phase D):
+    /// live association rows whose target kind is
+    /// "file", in link order. The association store is
+    /// the link — the same rows the timeline derives
+    /// from, so an attached file also appears in the
+    /// record's activity.
+    pub fn record_files(
+        &self,
+        ctx: &ActorContext,
+        record_id: crate::Id,
+    ) -> DomainResult<Vec<crate::Id>> {
+        let setup = self.crm_setup(ctx.workspace_id)?;
+        let mut out = Vec::new();
+        for row in self.association_rows(&setup)? {
+            if Self::association_record_of(&row, &setup) != Some(record_id)
+                || Self::association_suppressed(&row, &setup)
+            {
+                continue;
+            }
+            let kind = text_cell(&row, setup.association_target_kind_field);
+            if kind != "file" {
+                continue;
+            }
+            if let Some(id) = crate::Id::parse(&Self::association_target(&row, &setup)) {
+                out.push(id);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Link a workspace file to a CRM record (Phase D).
+    /// The file must exist in this workspace; the link
+    /// itself is crm_associate, so it is idempotent and
+    /// a suppressed link is never silently re-created.
+    pub fn link_record_file(
+        &self,
+        ctx: &ActorContext,
+        record_id: crate::Id,
+        file_id: crate::Id,
+    ) -> DomainResult<Vec<crate::Id>> {
+        let _ = self.crm_setup(ctx.workspace_id)?;
+        let record = self
+            .db_record(record_id)?
+            .ok_or_else(|| DomainError::not_found("record not found"))?;
+        let object = self
+            .db_object(record.object_id)?
+            .ok_or_else(|| DomainError::not_found("record not found"))?;
+        if object.workspace_id != ctx.workspace_id {
+            return Err(DomainError::not_found("record not found"));
+        }
+        let file = self
+            .file_by_id(file_id)?
+            .ok_or_else(|| DomainError::not_found("file not found"))?;
+        if file.workspace_id != ctx.workspace_id {
+            return Err(DomainError::not_found("file not found"));
+        }
+        self.crm_associate(ctx, record_id, file_id, "file", "manual")?;
+        self.record_files(ctx, record_id)
+    }
+}

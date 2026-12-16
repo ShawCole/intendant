@@ -3114,3 +3114,58 @@ board agreeing; a contact dragged Lead → Customer on
 the people board and the cell read back as Customer;
 a pipeline created through the form; zero page
 errors. Bundle 942 KB gz.
+
+## 263. Phase D pass 4: the record page serves every CRM kind (2026-12-16)
+
+The record page the tutorial lives on — one company,
+its enriched summary, its people and deals, and tabs
+for its mail, files, tasks and calls — now exists,
+and it serves contacts and opportunities as well as
+companies (before this pass the panel rendered
+companies only; the People and Opportunities tables
+did not even wire row-open, which this pass also
+fixes).
+
+A Summary section heads the page, composed
+deterministically from the record's own data: title
+and stage, counts of people and opportunities, the
+domain, the contact's company and emails, the deal's
+pipeline, stage and value, and the last activity from
+the timeline. There is no external firmographic
+source behind it; the enrichment queue remains the
+path for outside data, and the summary recomposes
+from whatever the record holds.
+
+Discussion is open on records. The discussion store
+already served tasks and projects; its owner guard
+now also accepts a database record in the caller's
+workspace, and records gained comment routes beside
+the CRM timeline route. Discussions are flat — the
+tutorial's channel threading has no counterpart in
+the store, and that is the recorded limit.
+
+The remaining tabs ride existing machinery rather
+than new stores. Emails lists the record's MailThread
+associations, which mail ingest already creates when
+a thread matches a contact or its company. Files
+links ride the same associations store (kind "file",
+source "manual"), so a linked file also appears in
+the record's timeline; linking checks both records
+live in the caller's workspace. Tasks filed from the
+record carry its origin — the task create route now
+accepts an origin item and stamps it as a manual
+origin link, and TaskView exposes it. Calls lists
+the workspace's calls whose participants match the
+record or its linked records by name; the list
+endpoint answers with per-call summaries read through
+the scope-gated record path, so one inaccessible call
+cannot fail the whole list.
+
+Verified in the live UI (~/capture-runner/
+record-verify.mjs, all 20 checks pass): the company,
+contact and opportunity pages render their summaries;
+a discussion comment posts and persists; a task filed
+from the record carries the record's origin; a file
+attaches and the link reads back; the Calls tab lists
+a call the company joined; zero page errors. Bundle
+964 KB gz.

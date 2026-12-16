@@ -428,6 +428,10 @@ pub struct TaskView {
     /// time, or 09:00 local for a bare date).
     pub due_millis: Option<i64>,
     pub team_shared: bool,
+    /// The item a task was created from, when it has an
+    /// origin (Phase D: a CRM record's Tasks tab files
+    /// its tasks this way).
+    pub origin_item_id: Option<String>,
     #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub deleted_at: Option<i64>,
     #[cfg_attr(feature = "ts", ts(type = "number"))]
@@ -457,6 +461,11 @@ impl From<&Task> for TaskView {
             due_date: task.due_date.as_ref().map(|d| d.date.clone()),
             due_millis: task.due_date.as_ref().and_then(|d| d.effective_millis()),
             team_shared: task.team_shared,
+            origin_item_id: task
+                .origin
+                .as_ref()
+                .and_then(|o| o.target_item_id)
+                .map(|id| id.to_hex()),
             deleted_at: task.deleted_at,
             created_at: task.created_at,
             updated_at: task.updated_at,
@@ -549,6 +558,17 @@ pub struct DiscussionCommentView {
     pub created_at: i64,
     #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub edited_at: Option<i64>,
+}
+
+/// The files linked to one CRM record (Phase D).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(export, export_to = "../../../apps/ui/src/api-types.ts")
+)]
+pub struct RecordFilesResponse {
+    pub files: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

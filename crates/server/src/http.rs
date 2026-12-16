@@ -678,7 +678,10 @@ impl<S: Store + BlobStore> App<S> {
             }
             ("GET", ["api", "calls"]) => {
                 let ctx = self.ctx(req)?;
-                let calls = self.domain.list_calls(&ctx).map_err(domain_error)?;
+                let calls = self
+                    .domain
+                    .list_call_summaries(&ctx)
+                    .map_err(domain_error)?;
                 ok(calls)
             }
             ("POST", ["api", "calls", id, "guest"]) => {
@@ -760,6 +763,12 @@ impl<S: Store + BlobStore> App<S> {
                                 .unwrap_or_default(),
                             priority,
                             project_id,
+                            origin: body["origin_item_id"].as_str().and_then(Id::parse).map(
+                                |item_id| intendant_core_domain::tasks::OriginLink {
+                                    kind: intendant_core_domain::tasks::OriginKind::Manual,
+                                    target_item_id: Some(item_id),
+                                },
+                            ),
                             team_shared: body["team_shared"].as_bool(),
                             team_context: body["team_context"].as_bool().unwrap_or(true),
                             ..Default::default()
@@ -2680,6 +2689,59 @@ impl<S: Store + BlobStore> App<S> {
                     .crm_timeline(&ctx, id_at(3)?)
                     .map_err(domain_error)?;
                 ok(TimelineResponse { timeline })
+            }
+            ("GET", ["api", "crm", "records", id, "comments"]) => {
+                let ctx = self.ctx(req)?;
+                let record_id = parse_id(id)?;
+                let comments = self
+                    .domain
+                    .list_discussion(&ctx, record_id)
+                    .map_err(domain_error)?;
+                ok(CommentsResponse {
+                    comments: comments.iter().map(DiscussionCommentView::from).collect(),
+                })
+            }
+            ("POST", ["api", "crm", "records", id, "comments"]) => {
+                let ctx = self.ctx(req)?;
+                let record_id = parse_id(id)?;
+                let body = req
+                    .json()
+                    .map_err(|(s, m)| Response::error(s, "validation", &m))?;
+                let comment = self
+                    .domain
+                    .add_discussion_comment(
+                        &ctx,
+                        record_id,
+                        RichText::from_plain(body["text"].as_str().unwrap_or("")),
+                    )
+                    .map_err(domain_error)?;
+                ok(CreatedCommentView::from(&comment))
+            }
+            ("GET", ["api", "crm", "records", id, "files"]) => {
+                let ctx = self.ctx(req)?;
+                let record_id = parse_id(id)?;
+                let files = self
+                    .domain
+                    .record_files(&ctx, record_id)
+                    .map_err(domain_error)?;
+                ok(RecordFilesResponse {
+                    files: files.iter().map(|f| f.to_hex()).collect(),
+                })
+            }
+            ("POST", ["api", "crm", "records", id, "files"]) => {
+                let ctx = self.ctx(req)?;
+                let record_id = parse_id(id)?;
+                let body = req
+                    .json()
+                    .map_err(|(s, m)| Response::error(s, "validation", &m))?;
+                let file_id = parse_id(body["file_id"].as_str().unwrap_or(""))?;
+                let files = self
+                    .domain
+                    .link_record_file(&ctx, record_id, file_id)
+                    .map_err(domain_error)?;
+                ok(RecordFilesResponse {
+                    files: files.iter().map(|f| f.to_hex()).collect(),
+                })
             }
             ("POST", ["api", "crm", "associations"]) => {
                 let ctx = self.ctx(req)?;

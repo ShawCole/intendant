@@ -543,6 +543,11 @@ export type ReadPositionResponse = { read_position: number, };
 
 export type RecentItemView = { item_id: string, title: string, item_type: string, };
 
+/**
+ * The files linked to one CRM record (Phase D).
+ */
+export type RecordFilesResponse = { files: Array<string>, };
+
 export type RedeemResponse = { user: UserAccount, access_token: string, refresh_token: string, access_expires_at: number, };
 
 /**
@@ -670,7 +675,13 @@ due_date: string | null,
  * The due instant in epoch milliseconds (the stated
  * time, or 09:00 local for a bare date).
  */
-due_millis: bigint | null, team_shared: boolean, deleted_at: number | null, created_at: number, updated_at: number, };
+due_millis: bigint | null, team_shared: boolean, 
+/**
+ * The item a task was created from, when it has an
+ * origin (Phase D: a CRM record's Tasks tab files
+ * its tasks this way).
+ */
+origin_item_id: string | null, deleted_at: number | null, created_at: number, updated_at: number, };
 
 /**
  * A thread reply: the message fields the thread surface

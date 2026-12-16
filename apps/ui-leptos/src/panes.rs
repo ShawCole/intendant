@@ -5537,6 +5537,18 @@ pub fn CrmPane(
     let (open_id, set_open_id) = signal(Option::<String>::None);
     let (create_kind, set_create_kind) = signal(Option::<&'static str>::None);
     let (record_tab, set_record_tab) = signal("timeline".to_string());
+    // The open record's parity-tab data (Phase D): fetched
+    // by the open-record effect below.
+    let (record_comments, set_record_comments) = signal(Vec::<DiscussionCommentView>::new());
+    let (record_calls, set_record_calls) = signal(Vec::<api::CallListEntry>::new());
+    let (record_tasks, set_record_tasks) = signal(Vec::<TaskView>::new());
+    let (record_files, set_record_files) = signal(Vec::<String>::new());
+    let (workspace_files, set_workspace_files) =
+        signal(Vec::<intendant_core_domain::FileRecord>::new());
+    let (record_refresh, set_record_refresh) = signal(0u32);
+    let (comment_draft, set_comment_draft) = signal(String::new());
+    let (task_draft, set_task_draft) = signal(String::new());
+    let (attach_pick, set_attach_pick) = signal(Option::<String>::None);
     let (full_page, set_full_page) = signal(false);
     let (create_error, set_create_error) = signal(Option::<String>::None);
     let (timeline, set_timeline) =
@@ -5678,18 +5690,50 @@ pub fn CrmPane(
         });
     }
 
-    // The open record's timeline.
+    // The open record's timeline and parity-tab data.
     {
         let session_t = session.clone();
         Effect::new(move |_| {
+            let _ = record_refresh.get();
             match open_id.get() {
-                None => set_timeline.set(Vec::new()),
+                None => {
+                    set_timeline.set(Vec::new());
+                    set_record_comments.set(Vec::new());
+                    set_record_calls.set(Vec::new());
+                    set_record_tasks.set(Vec::new());
+                    set_record_files.set(Vec::new());
+                }
                 Some(id) => {
                     let session = session_t.clone();
                     spawn_local(async move {
                         match api::crm_timeline(&session, &id).await {
                             Ok(result) => set_timeline.set(result.timeline),
                             Err(_) => set_timeline.set(Vec::new()),
+                        }
+                        match api::crm_record_comments(&session, &id).await {
+                            Ok(result) => set_record_comments.set(result.comments),
+                            Err(_) => set_record_comments.set(Vec::new()),
+                        }
+                        match api::list_calls(&session).await {
+                            Ok(result) => set_record_calls.set(result),
+                            Err(_) => set_record_calls.set(Vec::new()),
+                        }
+                        match api::tasks(&session, "all", "none").await {
+                            Ok(page) => set_record_tasks.set(
+                                page.groups
+                                    .into_iter()
+                                    .flat_map(|g| g.tasks)
+                                    .collect(),
+                            ),
+                            Err(_) => set_record_tasks.set(Vec::new()),
+                        }
+                        match api::crm_record_files(&session, &id).await {
+                            Ok(result) => set_record_files.set(result.files),
+                            Err(_) => set_record_files.set(Vec::new()),
+                        }
+                        match api::files(&session).await {
+                            Ok(result) => set_workspace_files.set(result.files),
+                            Err(_) => set_workspace_files.set(Vec::new()),
                         }
                     });
                 }
@@ -6224,6 +6268,11 @@ pub fn CrmPane(
                                         fields=people_fields.clone()
                                         records=people_records_sig
                                         title_field_id=people_title_id.clone()
+                                        on_open_record=Callback::new(
+                                            move |rec: crate::crm::RecordData| {
+                                                set_open_id.set(Some(rec.id.clone()))
+                                            },
+                                        )
                                     />
                                     <crate::crm::AggregateFooter
                                         fields=people_fields.clone()
@@ -6421,6 +6470,11 @@ pub fn CrmPane(
                                                         .to_string(),
                                                 ))
                                             })
+                                            on_open_record=Callback::new(
+                                                move |rec: crate::crm::RecordData| {
+                                                    set_open_id.set(Some(rec.id.clone()))
+                                                },
+                                            )
                                             row_numbers=true
                                         />
                                         <crate::crm::AggregateFooter
@@ -6564,27 +6618,99 @@ pub fn CrmPane(
                     .iter()
                     .flat_map(|view| view.rows.iter().map(|r| (r.id.clone(), r.label.clone())))
                     .collect();
-                let company_fields_all = db_field_defs(&objs.companies);
+                // The record page serves all three CRM kinds
+                // (Phase D): find the open record in whichever
+                // object holds it.
                 let company_records = db_records(&objs.companies, &names);
-                let record = company_records.iter().find(|r| r.id == open_rec_id)?.clone();
-                let visible_companies = crate::crm::apply_view(
-                    &company_records,
-                    &company_fields_all,
-                    &company_view.get_untracked(),
-                );
+                let contact_records_all = db_records(&objs.contacts, &names);
+                let opp_records_all = db_records(&objs.opportunities, &names);
+                let (kind, company_fields_all, record, visible_companies) =
+                    if let Some(rec) = company_records.iter().find(|r| r.id == open_rec_id) {
+                        let fields = db_field_defs(&objs.companies);
+                        let visible = crate::crm::apply_view(
+                            &company_records,
+                            &fields,
+                            &company_view.get_untracked(),
+                        );
+                        ("company", fields, rec.clone(), visible)
+                    } else if let Some(rec) =
+                        contact_records_all.iter().find(|r| r.id == open_rec_id)
+                    {
+                        (
+                            "contact",
+                            db_field_defs(&objs.contacts),
+                            rec.clone(),
+                            contact_records_all.clone(),
+                        )
+                    } else if let Some(rec) =
+                        opp_records_all.iter().find(|r| r.id == open_rec_id)
+                    {
+                        (
+                            "opportunity",
+                            db_field_defs(&objs.opportunities),
+                            rec.clone(),
+                            opp_records_all.clone(),
+                        )
+                    } else {
+                        return None;
+                    };
                 let open_index = visible_companies
                     .iter()
                     .position(|r| r.id == record.id)
                     .map(|i| i as i64)
                     .unwrap_or(-1);
-                let company_title_id = objs.companies.database.label_field_id.clone();
+                let company_title_id = match kind {
+                    "contact" => objs.contacts.database.label_field_id.clone(),
+                    "opportunity" => objs.opportunities.database.label_field_id.clone(),
+                    _ => objs.companies.database.label_field_id.clone(),
+                };
                 let title = {
                     let t = js_string(&record.get(&company_title_id));
                     if t.is_empty() { "Record".to_string() } else { t }
                 };
-                let stage_field = field_id_by_name(&objs.companies, "stage")
-                    .and_then(|id| company_fields_all.iter().find(|f| f.id == id).cloned());
-                let last_interaction_id = field_id_by_name(&objs.companies, "lastInteraction");
+                let stage_field = if kind == "opportunity" {
+                    None
+                } else {
+                    let stage_obj = if kind == "contact" {
+                        &objs.contacts
+                    } else {
+                        &objs.companies
+                    };
+                    field_id_by_name(stage_obj, "stage")
+                        .and_then(|id| company_fields_all.iter().find(|f| f.id == id).cloned())
+                };
+                let last_interaction_id = if kind == "company" {
+                    field_id_by_name(&objs.companies, "lastInteraction")
+                } else {
+                    None
+                };
+                let opp_pipeline_fid = field_id_by_name(&objs.opportunities, "pipeline");
+                let opp_stage_fid = field_id_by_name(&objs.opportunities, "stage");
+                let pipelines_now = pipelines.get_untracked();
+                let (opp_pipeline_name, opp_stage_label) = if kind == "opportunity" {
+                    let pid = opp_pipeline_fid
+                        .as_ref()
+                        .map(|fid| js_string(&record.get(fid)))
+                        .unwrap_or_default();
+                    let sid = opp_stage_fid
+                        .as_ref()
+                        .map(|fid| js_string(&record.get(fid)))
+                        .unwrap_or_default();
+                    match pipelines_now.iter().find(|p| p.id == pid) {
+                        Some(p) => {
+                            let label = p
+                                .stage_ids
+                                .iter()
+                                .position(|s| *s == sid)
+                                .and_then(|i| p.stages.get(i).cloned())
+                                .unwrap_or(sid);
+                            (p.name.clone(), label)
+                        }
+                        None => (String::new(), sid),
+                    }
+                } else {
+                    (String::new(), String::new())
+                };
                 let open_last = last_interaction_id
                     .as_ref()
                     .and_then(|id| record.get(id).as_i64());
@@ -6600,65 +6726,211 @@ pub fn CrmPane(
                     }
                     m
                 });
-                let domain_id = field_id_by_name(&objs.companies, "domain");
-                let domain_label = domain_id
-                    .as_ref()
-                    .and_then(|id| record.get(id).get("domain").and_then(|d| d.as_str()).map(|s| s.to_string()))
-                    .unwrap_or_else(|| "No domain".to_string());
+                let meta = meta.or_else(|| {
+                    latest.as_ref().map(|l| {
+                        format!(
+                            "Last activity {} · via {}",
+                            crate::crm::format_date_value(&serde_json::json!(l.at), true),
+                            l.source
+                        )
+                    })
+                });
+                let domain_label = if kind == "company" {
+                    let domain_id = field_id_by_name(&objs.companies, "domain");
+                    domain_id
+                        .as_ref()
+                        .and_then(|id| {
+                            record
+                                .get(id)
+                                .get("domain")
+                                .and_then(|d| d.as_str())
+                                .map(|s| s.to_string())
+                        })
+                        .unwrap_or_else(|| "No domain".to_string())
+                } else if kind == "contact" {
+                    stage_field
+                        .as_ref()
+                        .map(|sf| js_string(&record.get(&sf.id)))
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| "Contact".to_string())
+                } else if opp_pipeline_name.is_empty() {
+                    "Opportunity".to_string()
+                } else {
+                    format!("{} · {}", opp_pipeline_name, opp_stage_label)
+                };
                 let people_records = db_records(&objs.contacts, &names);
                 let people_title_id = objs.contacts.database.label_field_id.clone();
-                let linked_people: Vec<crate::crm::LinkedRecord> = {
-                    let company_rel_id = field_id_by_name(&objs.contacts, "company");
-                    let contacts_rel_id = field_id_by_name(&objs.companies, "contacts");
-                    let mut out: Vec<crate::crm::LinkedRecord> = Vec::new();
-                    if let Some(crid) = &contacts_rel_id {
-                        out.extend(crate::crm::as_linked_records(&record.get(crid)));
-                    }
-                    if let Some(crid) = &company_rel_id {
-                        for p in &people_records {
-                            if crate::crm::as_linked_records(&p.get(crid))
-                                .iter()
-                                .any(|x| x.id == record.id)
-                            {
-                                let name = js_string(&p.get(&people_title_id));
-                                out.push(crate::crm::LinkedRecord {
-                                    id: p.id.clone(),
-                                    name: if name.is_empty() { p.id.clone() } else { name },
-                                });
+                // A record's linked records, resolved to names.
+                let resolve_links = |links: Vec<crate::crm::LinkedRecord>| -> Vec<crate::crm::LinkedRecord> {
+                    links
+                        .into_iter()
+                        .map(|mut l| {
+                            if let Some(n) = names.get(&l.id) {
+                                if !n.is_empty() {
+                                    l.name = n.clone();
+                                }
                             }
-                        }
-                    }
-                    let mut seen = std::collections::HashSet::new();
-                    out.into_iter()
-                        .filter(|x| seen.insert(x.id.clone()))
+                            l
+                        })
                         .collect()
                 };
-                let linked_opps: Vec<crate::crm::LinkedRecord> = {
-                    let opp_company_id = field_id_by_name(&objs.opportunities, "company");
-                    let opp_title_id = objs.opportunities.database.label_field_id.clone();
-                    let opp_records = db_records(&objs.opportunities, &names);
-                    match opp_company_id {
-                        Some(ocid) => opp_records
+                // Two titled relation sections, per kind.
+                let (section1_title, section1_records, section2_title, section2_records) =
+                    if kind == "contact" {
+                        let company_links = field_id_by_name(&objs.contacts, "company")
+                            .map(|fid| {
+                                resolve_links(crate::crm::as_linked_records(&record.get(&fid)))
+                            })
+                            .unwrap_or_default();
+                        let opp_contact_fid = field_id_by_name(&objs.opportunities, "contact");
+                        let my_opps = opp_records_all
                             .iter()
                             .filter(|o| {
-                                crate::crm::as_linked_records(&o.get(&ocid))
-                                    .iter()
-                                    .any(|x| x.id == record.id)
+                                opp_contact_fid.as_ref().is_some_and(|fid| {
+                                    crate::crm::as_linked_records(&o.get(fid))
+                                        .iter()
+                                        .any(|x| x.id == record.id)
+                                })
                             })
                             .map(|o| {
-                                let name = js_string(&o.get(&opp_title_id));
+                                let name = js_string(
+                                    &o.get(&objs.opportunities.database.label_field_id),
+                                );
                                 crate::crm::LinkedRecord {
                                     id: o.id.clone(),
                                     name: if name.is_empty() { o.id.clone() } else { name },
                                 }
                             })
-                            .collect(),
-                        None => Vec::new(),
-                    }
-                };
+                            .collect::<Vec<_>>();
+                        (
+                            "Company".to_string(),
+                            company_links,
+                            "Opportunities".to_string(),
+                            my_opps,
+                        )
+                    } else if kind == "opportunity" {
+                        let company_links = field_id_by_name(&objs.opportunities, "company")
+                            .map(|fid| {
+                                resolve_links(crate::crm::as_linked_records(&record.get(&fid)))
+                            })
+                            .unwrap_or_default();
+                        let contact_links = field_id_by_name(&objs.opportunities, "contact")
+                            .map(|fid| {
+                                resolve_links(crate::crm::as_linked_records(&record.get(&fid)))
+                            })
+                            .unwrap_or_default();
+                        (
+                            "Company".to_string(),
+                            company_links,
+                            "Contact".to_string(),
+                            contact_links,
+                        )
+                    } else {
+                        let linked_people: Vec<crate::crm::LinkedRecord> = {
+                            let company_rel_id = field_id_by_name(&objs.contacts, "company");
+                            let contacts_rel_id = field_id_by_name(&objs.companies, "contacts");
+                            let mut out: Vec<crate::crm::LinkedRecord> = Vec::new();
+                            if let Some(crid) = &contacts_rel_id {
+                                out.extend(crate::crm::as_linked_records(&record.get(crid)));
+                            }
+                            if let Some(crid) = &company_rel_id {
+                                for p in &people_records {
+                                    if crate::crm::as_linked_records(&p.get(crid))
+                                        .iter()
+                                        .any(|x| x.id == record.id)
+                                    {
+                                        let name = js_string(&p.get(&people_title_id));
+                                        out.push(crate::crm::LinkedRecord {
+                                            id: p.id.clone(),
+                                            name: if name.is_empty() {
+                                                p.id.clone()
+                                            } else {
+                                                name
+                                            },
+                                        });
+                                    }
+                                }
+                            }
+                            let mut seen = std::collections::HashSet::new();
+                            out.into_iter()
+                                .filter(|x| seen.insert(x.id.clone()))
+                                .collect()
+                        };
+                        let linked_opps: Vec<crate::crm::LinkedRecord> = {
+                            let opp_company_id = field_id_by_name(&objs.opportunities, "company");
+                            let opp_title_id = objs.opportunities.database.label_field_id.clone();
+                            let opp_records = db_records(&objs.opportunities, &names);
+                            match opp_company_id {
+                                Some(ocid) => opp_records
+                                    .iter()
+                                    .filter(|o| {
+                                        crate::crm::as_linked_records(&o.get(&ocid))
+                                            .iter()
+                                            .any(|x| x.id == record.id)
+                                    })
+                                    .map(|o| {
+                                        let name = js_string(&o.get(&opp_title_id));
+                                        let base = if name.is_empty() {
+                                            o.id.clone()
+                                        } else {
+                                            name
+                                        };
+                                        // The board's language on the
+                                        // record page: name — stage.
+                                        let pid = opp_pipeline_fid
+                                            .as_ref()
+                                            .map(|fid| js_string(&o.get(fid)))
+                                            .unwrap_or_default();
+                                        let sid = opp_stage_fid
+                                            .as_ref()
+                                            .map(|fid| js_string(&o.get(fid)))
+                                            .unwrap_or_default();
+                                        let label = pipelines_now
+                                            .iter()
+                                            .find(|p| p.id == pid)
+                                            .and_then(|p| {
+                                                p.stage_ids
+                                                    .iter()
+                                                    .position(|s| *s == sid)
+                                                    .and_then(|i| p.stages.get(i).cloned())
+                                            })
+                                            .unwrap_or(sid);
+                                        crate::crm::LinkedRecord {
+                                            id: o.id.clone(),
+                                            name: if label.is_empty() {
+                                                base
+                                            } else {
+                                                format!("{} \u{2014} {}", base, label)
+                                            },
+                                        }
+                                    })
+                                    .collect(),
+                                None => Vec::new(),
+                            }
+                        };
+                        (
+                            "People".to_string(),
+                            linked_people,
+                            "Opportunities".to_string(),
+                            linked_opps,
+                        )
+                    };
                 let general_fields: Vec<crate::crm::FieldDef> = company_fields_all
                     .iter()
-                    .filter(|f| f.ty != "Relation" && f.ty != "Select")
+                    .filter(|f| {
+                        if f.ty == "Relation" || f.ty == "Select" {
+                            return false;
+                        }
+                        // An opportunity's pipeline and stage
+                        // get their own section below.
+                        if kind == "opportunity"
+                            && (opp_pipeline_fid.as_ref() == Some(&f.id)
+                                || opp_stage_fid.as_ref() == Some(&f.id))
+                        {
+                            return false;
+                        }
+                        true
+                    })
                     .cloned()
                     .collect();
                 let record_for_stage = record.clone();
@@ -6669,6 +6941,83 @@ pub fn CrmPane(
                 let session_general = session_panel.clone();
                 let visible_for_nav = visible_companies.clone();
                 let visible_for_prev = visible_companies.clone();
+                let summary_text = {
+                    let mut parts: Vec<String> = Vec::new();
+                    let stage_text = stage_field
+                        .as_ref()
+                        .map(|sf| js_string(&record.get(&sf.id)))
+                        .unwrap_or_default();
+                    if kind == "company" {
+                        let mut lead = title.clone();
+                        if !stage_text.is_empty() {
+                            lead = format!("{} \u{00b7} {}", lead, stage_text);
+                        }
+                        parts.push(lead);
+                        if !section1_records.is_empty() {
+                            parts.push(format!("{} people", section1_records.len()));
+                        }
+                        if !section2_records.is_empty() {
+                            parts.push(format!("{} opportunities", section2_records.len()));
+                        }
+                        if domain_label != "No domain" {
+                            parts.push(domain_label.clone());
+                        }
+                    } else if kind == "contact" {
+                        let mut lead = title.clone();
+                        if !stage_text.is_empty() {
+                            lead = format!("{} \u{00b7} {}", lead, stage_text);
+                        }
+                        parts.push(lead);
+                        if let Some(company) = section1_records.first() {
+                            parts.push(format!("at {}", company.name));
+                        }
+                        if let Some(eid) = field_id_by_name(&objs.contacts, "emails") {
+                            let emails = record
+                                .get(&eid)
+                                .get("value")
+                                .and_then(|v| v.as_array())
+                                .map(|arr| {
+                                    arr.iter()
+                                        .filter_map(|e| e.as_str())
+                                        .collect::<Vec<_>>()
+                                        .join(", ")
+                                })
+                                .unwrap_or_default();
+                            if !emails.is_empty() {
+                                parts.push(emails);
+                            }
+                        }
+                        if !section2_records.is_empty() {
+                            parts.push(format!("{} opportunities", section2_records.len()));
+                        }
+                    } else {
+                        let mut lead = title.clone();
+                        if !opp_pipeline_name.is_empty() {
+                            lead = format!(
+                                "{} \u{00b7} {} \u{00b7} {}",
+                                lead, opp_pipeline_name, opp_stage_label
+                            );
+                        }
+                        parts.push(lead);
+                        if let Some(company) = section1_records.first() {
+                            parts.push(format!("for {}", company.name));
+                        }
+                        if let Some(vid) = field_id_by_name(&objs.opportunities, "value") {
+                            let v = record.get(&vid);
+                            if v.get("type").and_then(|t| t.as_str()) == Some("Currency") {
+                                parts.push(crate::crm::format_currency(&v));
+                            }
+                        }
+                    }
+                    if let Some(l) = &latest {
+                        parts.push(format!(
+                            "last activity {} via {}",
+                            crate::crm::format_date_value(&serde_json::json!(l.at), true),
+                            l.source
+                        ));
+                    }
+                    parts.join(" \u{00b7} ")
+                };
                 let header_name = js_string(&record.get(&company_title_id));
                 let header = match meta {
                     Some(meta_text) => view! {
@@ -6739,10 +7088,21 @@ pub fn CrmPane(
                         })
                     />
                 };
-                let tab_people = linked_people.clone();
-                let tab_opps = linked_opps.clone();
+                let tab_people = section1_records.clone();
+                let tab_opps = section2_records.clone();
+                let tab_people_title = section1_title.clone();
+                let tab_opps_title = section2_title.clone();
+                let call_names: Vec<String> = {
+                    let mut v = vec![title.clone()];
+                    v.extend(section1_records.iter().map(|r| r.name.clone()));
+                    v.extend(section2_records.iter().map(|r| r.name.clone()));
+                    v
+                };
                 let left = view! {
                     <>
+                        <crate::crm2::FieldGroupSection title="Summary".to_string()>
+                            <p class="muted">{summary_text.clone()}</p>
+                        </crate::crm2::FieldGroupSection>
                         <crate::crm2::FieldGroupSection title="General".to_string()>
                             {general_fields
                                 .iter()
@@ -6801,10 +7161,13 @@ pub fn CrmPane(
                             let act = act_stage.clone();
                             let session = session_stage.clone();
                             let rec_id = record_for_stage.id.clone();
+                            let kind_is_company = kind == "company";
+                            let sf_id = sf.id.clone();
                             let stage_commit = Callback::new(
                                 move |v: serde_json::Value| {
                                     let session = session.clone();
                                     let rec_id = rec_id.clone();
+                                    let sf_id = sf_id.clone();
                                     act(Box::pin(async move {
                                         let stage = match &v {
                                             serde_json::Value::String(s) => {
@@ -6812,12 +7175,22 @@ pub fn CrmPane(
                                             }
                                             _ => None,
                                         };
-                                        api::crm_set_stage(
+                                        if kind_is_company {
+                                            api::crm_set_stage(
                                                 &session,
                                                 &rec_id,
                                                 stage.as_deref(),
                                             )
                                             .await?;
+                                        } else if let Some(stage) = stage {
+                                            api::set_cell(
+                                                &session,
+                                                &rec_id,
+                                                &sf_id,
+                                                &serde_json::json!({"type": "Choice", "value": stage}),
+                                            )
+                                            .await?;
+                                        }
                                         Ok(())
                                     }));
                                 },
@@ -6833,13 +7206,46 @@ pub fn CrmPane(
                                 </crate::crm2::FieldGroupSection>
                             }
                         })}
+                        {if kind == "opportunity" {
+                            let pipe_f = company_fields_all
+                                .iter()
+                                .find(|f| opp_pipeline_fid.as_ref() == Some(&f.id))
+                                .cloned();
+                            let stage_f = company_fields_all
+                                .iter()
+                                .find(|f| opp_stage_fid.as_ref() == Some(&f.id))
+                                .cloned();
+                            view! {
+                                <crate::crm2::FieldGroupSection title="Pipeline".to_string()>
+                                    {pipe_f.clone().map(|f| {
+                                        view! {
+                                            <crate::crm2::FieldRow
+                                                field=f
+                                                value=serde_json::json!({"type": "Text", "value": opp_pipeline_name.clone()})
+                                            />
+                                        }
+                                    })}
+                                    {stage_f.clone().map(|f| {
+                                        view! {
+                                            <crate::crm2::FieldRow
+                                                field=f
+                                                value=serde_json::json!({"type": "Text", "value": opp_stage_label.clone()})
+                                            />
+                                        }
+                                    })}
+                                </crate::crm2::FieldGroupSection>
+                            }
+                                .into_any()
+                        } else {
+                            view! { <></> }.into_any()
+                        }}
                         <crate::crm2::RelationSection
-                            title="People".to_string()
-                            records=linked_people
+                            title=section1_title.clone()
+                            records=section1_records
                         />
                         <crate::crm2::RelationSection
-                            title="Opportunities".to_string()
-                            records=linked_opps
+                            title=section2_title.clone()
+                            records=section2_records
                         />
                     </>
                 };
@@ -6848,20 +7254,336 @@ pub fn CrmPane(
                     let entries = entries.clone();
                     let tab_people = tab_people.clone();
                     let tab_opps = tab_opps.clone();
+                    let tab_people_title = tab_people_title.clone();
+                    let tab_opps_title = tab_opps_title.clone();
                     let active_tab_now = active_tab_now.clone();
+                    let comments_now = record_comments.get();
+                    let email_entries: Vec<_> = entries
+                        .iter()
+                        .filter(|e| e.target_kind == "MailThread")
+                        .cloned()
+                        .collect();
+                    let calls_now: Vec<api::CallListEntry> = record_calls
+                        .get()
+                        .into_iter()
+                        .filter(|c| {
+                            c.participants
+                                .iter()
+                                .any(|p| call_names.iter().any(|n| n == p))
+                        })
+                        .collect();
+                    let tasks_now: Vec<TaskView> = record_tasks
+                        .get()
+                        .into_iter()
+                        .filter(|t| t.origin_item_id.as_deref() == Some(record.id.as_str()))
+                        .collect();
+                    let files_now = record_files.get();
+                    let ws_files = workspace_files.get();
+                    let record_id_now = record.id.clone();
+                    let act_tab = act_panel.clone();
+                    let session_tab = session_panel.clone();
                     std::sync::Arc::new(move || {
+                        let session_tab = session_tab.clone();
+                        let record_id_now = record_id_now.clone();
+                        let act_tab = act_tab.clone();
                         if active_tab_now == "related" {
                             return view! {
                                 <>
                                     <crate::crm2::RelationSection
-                                        title="People".to_string()
+                                        title=tab_people_title.clone()
                                         records=tab_people.clone()
                                     />
                                     <crate::crm2::RelationSection
-                                        title="Opportunities".to_string()
+                                        title=tab_opps_title.clone()
                                         records=tab_opps.clone()
                                     />
                                 </>
+                            }
+                                .into_any();
+                        }
+                        if active_tab_now == "discussion" {
+                            let list = if comments_now.is_empty() {
+                                view! {
+                                    <crate::components::InlineEmptyText>
+                                        No comments yet
+                                    </crate::components::InlineEmptyText>
+                                }
+                                    .into_any()
+                            } else {
+                                view! {
+                                    <div>
+                                        {comments_now
+                                            .iter()
+                                            .map(|c| {
+                                                view! {
+                                                    <p class="muted">
+                                                        {format!(
+                                                            "{} \u{00b7} {}",
+                                                            c.text,
+                                                            crate::crm::format_date_value(
+                                                                &serde_json::json!(c.created_at),
+                                                                true,
+                                                            ),
+                                                        )}
+                                                    </p>
+                                                }
+                                            })
+                                            .collect::<Vec<_>>()}
+                                    </div>
+                                }
+                                    .into_any()
+                            };
+                            return view! {
+                                <div>
+                                    {list}
+                                    <div class="row">
+                                        <input
+                                            placeholder="Add a comment"
+                                            prop:value=move || comment_draft.get()
+                                            on:input=move |ev| {
+                                                set_comment_draft
+                                                    .set(event_target_value(&ev))
+                                            }
+                                        />
+                                        <crate::components::PrimaryButton
+                                            on_click=                                            
+Callback::new(move |_| {
+                                                let text = comment_draft.get_untracked();
+                                                if text.trim().is_empty() {
+                                                    return;
+                                                }
+                                                set_comment_draft.set(String::new());
+                                                let session = session_tab.clone();
+                                                let rid = record_id_now.clone();
+                                                act_tab(Box::pin(async move {
+                                                    api::crm_add_record_comment(
+                                                        &session, &rid, &text,
+                                                    )
+                                                    .await?;
+                                                    set_record_refresh
+                                                        .update(|n| *n += 1);
+                                                    Ok(())
+                                                }));
+                                            })>
+                                                "Post"
+                                            </crate::components::PrimaryButton>
+                                    </div>
+                                </div>
+                            }
+                                .into_any();
+                        }
+                        if active_tab_now == "emails" {
+                            return if email_entries.is_empty() {
+                                view! {
+                                    <crate::components::InlineEmptyText>
+                                        "No email threads linked yet \u{2014} threads link automatically when mail matches this record"
+                                    </crate::components::InlineEmptyText>
+                                }
+                                    .into_any()
+                            } else {
+                                view! {
+                                    <div>
+                                        {email_entries
+                                            .iter()
+                                            .map(|entry| {
+                                                view! {
+                                                    <p class="muted">
+                                                        {format!(
+                                                            "{} \u{00b7} {} \u{00b7} {}",
+                                                            entry.target_title,
+                                                            entry.source,
+                                                            crate::crm::format_date_value(
+                                                                &serde_json::json!(entry.at),
+                                                                true,
+                                                            ),
+                                                        )}
+                                                    </p>
+                                                }
+                                            })
+                                            .collect::<Vec<_>>()}
+                                    </div>
+                                }
+                                    .into_any()
+                            };
+                        }
+                        if active_tab_now == "calls" {
+                            return if calls_now.is_empty() {
+                                view! {
+                                    <crate::components::InlineEmptyText>
+                                        No calls with this record yet
+                                    </crate::components::InlineEmptyText>
+                                }
+                                    .into_any()
+                            } else {
+                                view! {
+                                    <div>
+                                        {calls_now
+                                            .iter()
+                                            .map(|c| {
+                                                view! {
+                                                    <p class="muted">
+                                                        {format!(
+                                                            "{} \u{00b7} {} \u{00b7} {}",
+                                                            c.title,
+                                                            c.participants.join(", "),
+                                                            crate::crm::format_date_value(
+                                                                &serde_json::json!(
+                                                                    c.started_at.unwrap_or(0)
+                                                                ),
+                                                                true,
+                                                            ),
+                                                        )}
+                                                    </p>
+                                                }
+                                            })
+                                            .collect::<Vec<_>>()}
+                                    </div>
+                                }
+                                    .into_any()
+                            };
+                        }
+                        if active_tab_now == "tasks" {
+                            let list = if tasks_now.is_empty() {
+                                view! {
+                                    <crate::components::InlineEmptyText>
+                                        No tasks filed from this record yet
+                                    </crate::components::InlineEmptyText>
+                                }
+                                    .into_any()
+                            } else {
+                                view! {
+                                    <div>
+                                        {tasks_now
+                                            .iter()
+                                            .map(|t| {
+                                                view! {
+                                                    <p class="muted">
+                                                        {format!("{} \u{00b7} {}", t.title, t.status)}
+                                                    </p>
+                                                }
+                                            })
+                                            .collect::<Vec<_>>()}
+                                    </div>
+                                }
+                                    .into_any()
+                            };
+                            return view! {
+                                <div>
+                                    {list}
+                                    <div class="row">
+                                        <input
+                                            placeholder="New task title"
+                                            prop:value=move || task_draft.get()
+                                            on:input=move |ev| {
+                                                set_task_draft
+                                                    .set(event_target_value(&ev))
+                                            }
+                                        />
+                                        <crate::components::PrimaryButton
+                                            on_click=                                            
+Callback::new(move |_| {
+                                                let title = task_draft.get_untracked();
+                                                if title.trim().is_empty() {
+                                                    return;
+                                                }
+                                                set_task_draft.set(String::new());
+                                                let session = session_tab.clone();
+                                                let rid = record_id_now.clone();
+                                                act_tab(Box::pin(async move {
+                                                    api::create_task_for_record(
+                                                        &session, &title, &rid,
+                                                    )
+                                                    .await?;
+                                                    set_record_refresh
+                                                        .update(|n| *n += 1);
+                                                    Ok(())
+                                                }));
+                                            })>
+                                                "Add task"
+                                            </crate::components::PrimaryButton>
+                                    </div>
+                                </div>
+                            }
+                                .into_any();
+                        }
+                        if active_tab_now == "files" {
+                            let linked: Vec<(String, String)> = files_now
+                                .iter()
+                                .map(|fid| {
+                                    let name = ws_files
+                                        .iter()
+                                        .find(|f| f.item_id.to_hex() == *fid)
+                                        .map(|f| f.name.clone())
+                                        .unwrap_or_else(|| fid.clone());
+                                    (fid.clone(), name)
+                                })
+                                .collect();
+                            let unlinked: Vec<crate::crm::FieldOption> = ws_files
+                                .iter()
+                                .filter(|f| !files_now.contains(&f.item_id.to_hex()))
+                                .map(|f| crate::crm::FieldOption {
+                                    value: f.item_id.to_hex(),
+                                    label: f.name.clone(),
+                                    stage: None,
+                                })
+                                .collect();
+                            let list = if linked.is_empty() {
+                                view! {
+                                    <crate::components::InlineEmptyText>
+                                        No files linked yet
+                                    </crate::components::InlineEmptyText>
+                                }
+                                    .into_any()
+                            } else {
+                                view! {
+                                    <div>
+                                        {linked
+                                            .iter()
+                                            .map(|(_, name)| {
+                                                view! { <p class="muted">{name.clone()}</p> }
+                                            })
+                                            .collect::<Vec<_>>()}
+                                    </div>
+                                }
+                                    .into_any()
+                            };
+                            return view! {
+                                <div>
+                                    {list}
+                                    <div class="row">
+                                        <crate::crm::SelectField
+                                            value=Signal::derive(move || attach_pick.get())
+                                            options=unlinked
+                                            on_change=Callback::new(move |v: Option<String>| {
+                                                set_attach_pick.set(v)
+                                            })
+                                            variant="pill"
+                                            placeholder="Choose a file"
+                                        />
+                                        <crate::components::PrimaryButton
+                                            on_click=                                            
+Callback::new(move |_| {
+                                                let Some(fid) = attach_pick.get_untracked()
+                                                else {
+                                                    return;
+                                                };
+                                                set_attach_pick.set(None);
+                                                let session = session_tab.clone();
+                                                let rid = record_id_now.clone();
+                                                act_tab(Box::pin(async move {
+                                                    api::crm_link_record_file(
+                                                        &session, &rid, &fid,
+                                                    )
+                                                    .await?;
+                                                    set_record_refresh
+                                                        .update(|n| *n += 1);
+                                                    Ok(())
+                                                }));
+                                            })>
+                                                "Attach"
+                                            </crate::components::PrimaryButton>
+                                    </div>
+                                </div>
                             }
                                 .into_any();
                         }
@@ -6881,7 +7603,7 @@ pub fn CrmPane(
                                             view! {
                                                 <p class="muted">
                                                     {format!(
-                                                        "{} · {} · {}",
+                                                        "{} \u{00b7} {} \u{00b7} {}",
                                                         entry.target_kind,
                                                         entry.source,
                                                         crate::crm::format_date_value(
@@ -6907,6 +7629,26 @@ pub fn CrmPane(
                                 crate::shell::RecordTab {
                                     id: "timeline".to_string(),
                                     label: "Timeline".to_string(),
+                                },
+                                crate::shell::RecordTab {
+                                    id: "discussion".to_string(),
+                                    label: "Discussion".to_string(),
+                                },
+                                crate::shell::RecordTab {
+                                    id: "emails".to_string(),
+                                    label: "Emails".to_string(),
+                                },
+                                crate::shell::RecordTab {
+                                    id: "calls".to_string(),
+                                    label: "Calls".to_string(),
+                                },
+                                crate::shell::RecordTab {
+                                    id: "tasks".to_string(),
+                                    label: "Tasks".to_string(),
+                                },
+                                crate::shell::RecordTab {
+                                    id: "files".to_string(),
+                                    label: "Files".to_string(),
                                 },
                                 crate::shell::RecordTab {
                                     id: "related".to_string(),
