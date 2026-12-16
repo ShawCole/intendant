@@ -1265,12 +1265,29 @@ pub async fn crm_create_pipeline(
     session: &Session,
     name: &str,
     stages: Vec<String>,
+    tracks: &str,
 ) -> Result<PipelineResponse, ApiError> {
     call(
         Some(session),
         "POST",
         "/api/crm/pipelines",
-        Some(json!({ "name": name, "stages": stages })),
+        Some(json!({ "name": name, "stages": stages, "tracks": tracks })),
+    )
+    .await
+}
+
+/// Move one opportunity to a pipeline stage (the board's
+/// drop): the domain records the stage history.
+pub async fn crm_move_opportunity(
+    session: &Session,
+    opportunity_id: &str,
+    stage_id: &str,
+) -> Result<OpportunityResponse, ApiError> {
+    call(
+        Some(session),
+        "POST",
+        &format!("/api/crm/opportunities/{opportunity_id}/move"),
+        Some(json!({ "stage_id": stage_id })),
     )
     .await
 }

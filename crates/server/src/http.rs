@@ -2730,9 +2730,18 @@ impl<S: Store + BlobStore> App<S> {
                             .collect()
                     })
                     .unwrap_or_default();
+                let tracks = match body["tracks"].as_str() {
+                    Some("contacts") => "contacts",
+                    _ => "opportunities",
+                };
                 let pipeline = self
                     .domain
-                    .create_pipeline(&ctx, body["name"].as_str().unwrap_or("Pipeline"), stages)
+                    .create_pipeline(
+                        &ctx,
+                        body["name"].as_str().unwrap_or("Pipeline"),
+                        stages,
+                        tracks,
+                    )
                     .map_err(domain_error)?;
                 ok(PipelineResponse { pipeline })
             }

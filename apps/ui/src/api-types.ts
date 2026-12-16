@@ -149,7 +149,13 @@ export type ContactsResponse = { contacts: Array<DbRecord>, };
  */
 export type CreatedCommentView = { id: string, text: string, created_at: number, };
 
-export type CrmPipeline = { id: string, workspace_id: string, name: string, stages: Array<PipelineStage>, created_by: string, created_at: number, };
+export type CrmPipeline = { id: string, 
+/**
+ * What the pipeline tracks (Phase D): "opportunities"
+ * (deals; the default every earlier pipeline has) or
+ * "contacts" (people on the People board).
+ */
+tracks: string, workspace_id: string, name: string, stages: Array<PipelineStage>, created_by: string, created_at: number, };
 
 export type CrmSetupView = { companies_object_id: string, contacts_object_id: string, opportunities_object_id: string, auto_create_enabled: boolean, };
 

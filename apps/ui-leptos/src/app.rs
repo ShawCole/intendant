@@ -1926,6 +1926,8 @@ async fn surface_pane_groups(session: &Session, surface: &str) -> Vec<SidebarGro
                             id: p.id.to_hex(),
                             name: p.name.clone(),
                             stages: p.stages.iter().map(|s| s.label.clone()).collect(),
+                            stage_ids: p.stages.iter().map(|s| s.id.clone()).collect(),
+                            tracks: p.tracks.clone(),
                         })
                         .collect(),
                     Err(_) => Vec::new(),

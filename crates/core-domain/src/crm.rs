@@ -29,6 +29,11 @@ use serde::{Deserialize, Serialize};
 
 pub const COMPANY_STAGES: [&str; 4] = ["Lead", "Demo", "Customer", "Churned"];
 
+/// The lifecycle stages a fresh Contacts object carries
+/// (Phase D): people move through stages too, and a
+/// contacts pipeline's board groups by this field.
+pub const CONTACT_STAGES: [&str; 3] = ["Lead", "Subscriber", "Customer"];
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CrmSetup {
     pub workspace_id: crate::Id,
@@ -69,6 +74,10 @@ pub struct PipelineStage {
     pub label: String,
 }
 
+fn default_pipeline_tracks() -> String {
+    "opportunities".to_string()
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
@@ -78,6 +87,11 @@ pub struct PipelineStage {
 pub struct CrmPipeline {
     #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub id: crate::Id,
+    /// What the pipeline tracks (Phase D): "opportunities"
+    /// (deals; the default every earlier pipeline has) or
+    /// "contacts" (people on the People board).
+    #[serde(default = "default_pipeline_tracks")]
+    pub tracks: String,
     #[cfg_attr(feature = "ts", ts(type = "string"))]
     pub workspace_id: crate::Id,
     pub name: String,
@@ -199,6 +213,28 @@ impl<S: Store> Domain<S> {
         if let Some(setup) = self.crm_setup_record(ctx.workspace_id)? {
             if matches!(ctx.role, crate::Role::Admin | crate::Role::Owner) {
                 self.grant_crm_team_access(ctx, &setup)?;
+                // Phase D: workspaces set up before contacts
+                // had stages gain the field here, so a
+                // contacts pipeline can group people by it.
+                let has_stage = self
+                    .db_fields(setup.contacts_object_id)?
+                    .iter()
+                    .any(|f| f.name == "stage");
+                if !has_stage {
+                    let select = |options: &[&str]| {
+                        options
+                            .iter()
+                            .map(|o| SelectOption {
+                                value: o.to_string(),
+                                label: o.to_string(),
+                                active: true,
+                            })
+                            .collect::<Vec<_>>()
+                    };
+                    let mut spec = FieldSpec::new("stage", "Stage", FieldType::Select);
+                    spec.options = select(&CONTACT_STAGES);
+                    self.create_field(ctx, setup.contacts_object_id, spec)?;
+                }
             }
             return Ok(setup);
         }
@@ -224,6 +260,8 @@ impl<S: Store> Domain<S> {
                 FieldSpec::new("lastInteraction", "Last Interaction", FieldType::DateTime),
             ],
         )?;
+        let mut contact_stage_spec = FieldSpec::new("stage", "Stage", FieldType::Select);
+        contact_stage_spec.options = select(&CONTACT_STAGES);
         let contacts = self.create_database(
             ctx,
             "Contacts",
@@ -231,6 +269,7 @@ impl<S: Store> Domain<S> {
                 FieldSpec::new("name", "Name", FieldType::Text),
                 FieldSpec::new("emails", "Emails", FieldType::TextArray),
                 FieldSpec::new("phone", "Phone", FieldType::Phone),
+                contact_stage_spec,
             ],
         )?;
         let (contact_company_field, _) = self.create_relation_pair(
@@ -869,9 +908,15 @@ impl<S: Store> Domain<S> {
         ctx: &ActorContext,
         name: &str,
         stage_labels: Vec<String>,
+        tracks: &str,
     ) -> DomainResult<CrmPipeline> {
         let _guard = self.write_guard();
         let _ = self.crm_setup(ctx.workspace_id)?;
+        if tracks != "opportunities" && tracks != "contacts" {
+            return Err(DomainError::validation(
+                "a pipeline tracks opportunities or contacts",
+            ));
+        }
         let stages = stage_labels
             .iter()
             .enumerate()
@@ -882,6 +927,7 @@ impl<S: Store> Domain<S> {
             .collect();
         let pipeline = CrmPipeline {
             id: self.new_id(),
+            tracks: tracks.to_string(),
             workspace_id: ctx.workspace_id,
             name: name.to_string(),
             stages,

@@ -168,6 +168,7 @@ fn test_pipeline_moves_board_and_history() {
                 "Qualified".to_string(),
                 "Won".to_string(),
             ],
+            "opportunities",
         )
         .unwrap();
     let opp = rig
@@ -217,7 +218,12 @@ fn test_stage_rename_and_reorder_keep_assignments() {
     rig.domain.ensure_crm(&rig.owner_ctx).unwrap();
     let pipeline = rig
         .domain
-        .create_pipeline(&rig.owner_ctx, "Sales", vec!["New".into(), "Won".into()])
+        .create_pipeline(
+            &rig.owner_ctx,
+            "Sales",
+            vec!["New".into(), "Won".into()],
+            "opportunities",
+        )
         .unwrap();
     let opp = rig
         .domain
@@ -269,6 +275,7 @@ fn test_stage_removal_needs_a_destination_for_holders() {
             &rig.owner_ctx,
             "Sales",
             vec!["New".into(), "Won".into(), "Lost".into()],
+            "opportunities",
         )
         .unwrap();
     let opp = rig
@@ -317,7 +324,7 @@ fn test_negative_opportunity_value_is_rejected() {
     rig.domain.ensure_crm(&rig.owner_ctx).unwrap();
     let pipeline = rig
         .domain
-        .create_pipeline(&rig.owner_ctx, "Sales", vec!["New".into()])
+        .create_pipeline(&rig.owner_ctx, "Sales", vec!["New".into()], "opportunities")
         .unwrap();
     assert!(rig
         .domain

@@ -33,6 +33,10 @@ pub struct PipelineRef {
     pub name: String,
     #[serde(default)]
     pub stages: Vec<String>,
+    #[serde(default)]
+    pub stage_ids: Vec<String>,
+    #[serde(default)]
+    pub tracks: String,
 }
 
 fn err_text(e: &api::ApiError, fallback: &str) -> String {
@@ -5553,6 +5557,12 @@ pub fn CrmPane(
     let (pipeline_stages, set_pipeline_stages) =
         signal("New, Qualified, Won".to_string());
     let (pipeline_filter, set_pipeline_filter) = signal(Option::<String>::None);
+    let (pipeline_tracks, set_pipeline_tracks) =
+        signal(Some("opportunities".to_string()));
+    let (opp_board_mode, set_opp_board_mode) = signal(false);
+    let (board_pipeline, set_board_pipeline) = signal(Option::<String>::None);
+    let (people_board_mode, set_people_board_mode) = signal(false);
+    let (contact_pipeline, set_contact_pipeline) = signal(Option::<String>::None);
 
     // Futures this pane spawns may complete after the pane has
     // been swapped away; their completions must not touch this
@@ -5607,6 +5617,9 @@ pub fn CrmPane(
                                     name: p.name.clone(),
                                     stages:
                                         p.stages.iter().map(|s| s.label.clone()).collect(),
+                                    stage_ids:
+                                        p.stages.iter().map(|s| s.id.clone()).collect(),
+                                    tracks: p.tracks.clone(),
                                 })
                                 .collect(),
                         );
@@ -5725,9 +5738,18 @@ pub fn CrmPane(
             if name.is_empty() || stages.is_empty() {
                 return;
             }
+            let tracks = pipeline_tracks
+                .get_untracked()
+                .unwrap_or_else(|| "opportunities".to_string());
             let session = session.clone();
             spawn_local(async move {
-                match api::crm_create_pipeline(&session, &name, stages.clone()).await {
+                if tracks == "contacts" {
+                    // The ensure pass gives Contacts its stage
+                    // field on workspaces set up before it
+                    // existed; the board groups people by it.
+                    let _ = api::crm_setup(&session).await;
+                }
+                match api::crm_create_pipeline(&session, &name, stages.clone(), &tracks).await {
                     Ok(result) => {
                         let next: Vec<PipelineRef> = pipelines
                             .get_untracked()
@@ -5736,6 +5758,13 @@ pub fn CrmPane(
                                 id: result.pipeline.id.to_hex(),
                                 name: name.clone(),
                                 stages,
+                                stage_ids: result
+                                    .pipeline
+                                    .stages
+                                    .iter()
+                                    .map(|s| s.id.clone())
+                                    .collect(),
+                                tracks: tracks.clone(),
                             }])
                             .collect();
                         set_pipelines.set(next);
@@ -5756,6 +5785,7 @@ pub fn CrmPane(
     let company_view_sig: Signal<crate::crm::ViewState> = company_view.into();
     let opp_view_sig: Signal<crate::crm::ViewState> = opp_view.into();
     let pipeline_filter_sig: Signal<Option<String>> = pipeline_filter.into();
+    let pipeline_tracks_sig: Signal<Option<String>> = pipeline_tracks.into();
 
     view! {
         <div class="surface">
@@ -5905,6 +5935,32 @@ pub fn CrmPane(
                 let act_enrich = act_main.clone();
                 let session_board = session_main.clone();
                 let session_enrich = session_main.clone();
+                let act_opp_board = act_main.clone();
+                let session_opp_board = session_main.clone();
+                let act_people_board = act_main.clone();
+                let session_people_board = session_main.clone();
+                let people_stage_id = field_id_by_name(&objs.contacts, "stage");
+                let people_stage_base = people_stage_id.as_ref().and_then(|sid| {
+                    people_fields_all.iter().find(|f| &f.id == sid).cloned()
+                });
+                let people_card_fields: Vec<crate::crm::FieldDef> = people_fields
+                    .iter()
+                    .filter(|f| Some(&f.id) != people_stage_id.as_ref())
+                    .cloned()
+                    .collect();
+                let opp_stage_base = opp_stage_id
+                    .as_ref()
+                    .and_then(|sid| opp_fields.iter().find(|f| &f.id == sid).cloned());
+                let opp_board_card_fields: Vec<crate::crm::FieldDef> = opp_fields
+                    .iter()
+                    .filter(|f| {
+                        Some(&f.id) != opp_stage_id.as_ref()
+                            && Some(&f.id) != opp_pipeline_id.as_ref()
+                    })
+                    .cloned()
+                    .collect();
+                let opp_raw_for_board = opp_records_raw.clone();
+                let opp_pipeline_id_for_board = opp_pipeline_id.clone();
                 let company_fields_frame = company_fields_all.clone();
                 let opp_fields_frame = opp_fields.clone();
                 let stage_field_for_board = stage_field.clone();
@@ -6028,6 +6084,21 @@ pub fn CrmPane(
 
                         <h3 id="crm-people">People</h3>
                         <div class="row">
+                            {people_stage_base.is_some().then(|| {
+                                view! {
+                                    <crate::components::SecondaryButton on_click=Callback::new(
+                                        move |_| set_people_board_mode.update(|v| *v = !*v),
+                                    )>
+                                        {move || {
+                                            if people_board_mode.get() {
+                                                "Show table"
+                                            } else {
+                                                "Show board"
+                                            }
+                                        }}
+                                    </crate::components::SecondaryButton>
+                                }
+                            })}
                             <crate::components::PrimaryButton
                                 icon="plus"
                                 on_click=Callback::new(move |_| {
@@ -6037,18 +6108,131 @@ pub fn CrmPane(
                             >
                                 New person
                             </crate::components::PrimaryButton>
+                            {move || {
+                                if !people_board_mode.get() {
+                                    return None;
+                                }
+                                let contact_pipes: Vec<PipelineRef> = pipelines
+                                    .get()
+                                    .into_iter()
+                                    .filter(|p| p.tracks == "contacts")
+                                    .collect();
+                                (!contact_pipes.is_empty()).then(|| {
+                                    let options: Vec<crate::crm::FieldOption> =
+                                        contact_pipes
+                                            .iter()
+                                            .map(|p| {
+                                                crate::crm::FieldOption::new(&p.id, &p.name)
+                                            })
+                                            .collect();
+                                    view! {
+                                        <crate::crm::SelectField
+                                            value=Signal::derive(move || {
+                                                contact_pipeline.get().or_else(|| {
+                                                    pipelines
+                                                        .get()
+                                                        .into_iter()
+                                                        .find(|p| p.tracks == "contacts")
+                                                        .map(|p| p.id)
+                                                })
+                                            })
+                                            options=options
+                                            on_change=Callback::new(move |v: Option<String>| {
+                                                set_contact_pipeline.set(v)
+                                            })
+                                            variant="pill"
+                                            placeholder="Contacts pipeline"
+                                        />
+                                    }
+                                })
+                            }}
                         </div>
-                        <div class="stage2-frame">
-                            <crate::crm2::DataTable
-                                fields=people_fields.clone()
-                                records=people_records_sig
-                                title_field_id=people_title_id.clone()
-                            />
-                            <crate::crm::AggregateFooter
-                                fields=people_fields.clone()
-                                records=people_records_sig
-                            />
-                        </div>
+                        {move || {
+                            if people_board_mode.get() {
+                                if let Some(base) = people_stage_base.clone() {
+                                    let chosen = contact_pipeline
+                                        .get()
+                                        .and_then(|id| {
+                                            pipelines
+                                                .get()
+                                                .into_iter()
+                                                .find(|p| p.id == id && p.tracks == "contacts")
+                                        })
+                                        .or_else(|| {
+                                            pipelines
+                                                .get()
+                                                .into_iter()
+                                                .find(|p| p.tracks == "contacts")
+                                        });
+                                    let mut group_field = base;
+                                    if let Some(pipe) = &chosen {
+                                        group_field.options = pipe
+                                            .stages
+                                            .iter()
+                                            .enumerate()
+                                            .map(|(i, label)| crate::crm::FieldOption {
+                                                value: label.clone(),
+                                                label: label.clone(),
+                                                stage: Some(((i % 5) + 1) as u8),
+                                            })
+                                            .collect();
+                                    }
+                                    let stage_id = group_field.id.clone();
+                                    let act = act_people_board.clone();
+                                    let session = session_people_board.clone();
+                                    return view! {
+                                        <div class="stage2-frame">
+                                            <crate::crm2::KanbanBoard
+                                                group_field=group_field
+                                                records=people_records_sig
+                                                card_fields=people_card_fields.clone()
+                                                title_field_id=people_title_id.clone()
+                                                on_move=Callback::new(move |(rec, to): (
+                                                    crate::crm::RecordData,
+                                                    String,
+                                                )| {
+                                                    let session = session.clone();
+                                                    let stage_id = stage_id.clone();
+                                                    act(Box::pin(async move {
+                                                        api::set_cell(
+                                                                &session,
+                                                                &rec.id,
+                                                                &stage_id,
+                                                                &serde_json::json!({
+                                                                    "type": "Choice",
+                                                                    "value": to,
+                                                                }),
+                                                            )
+                                                            .await?;
+                                                        Ok(())
+                                                    }));
+                                                })
+                                                on_open_record=Callback::new(
+                                                    move |rec: crate::crm::RecordData| {
+                                                        set_open_id.set(Some(rec.id.clone()))
+                                                    },
+                                                )
+                                            />
+                                        </div>
+                                    }
+                                        .into_any();
+                                }
+                            }
+                            view! {
+                                <div class="stage2-frame">
+                                    <crate::crm2::DataTable
+                                        fields=people_fields.clone()
+                                        records=people_records_sig
+                                        title_field_id=people_title_id.clone()
+                                    />
+                                    <crate::crm::AggregateFooter
+                                        fields=people_fields.clone()
+                                        records=people_records_sig
+                                    />
+                                </div>
+                            }
+                                .into_any()
+                        }}
 
                         <h3 id="crm-opportunities">Opportunities</h3>
                         <div class="row">
@@ -6081,8 +6265,127 @@ pub fn CrmPane(
                                     }
                                 })
                             }}
+                            <crate::components::SecondaryButton on_click=Callback::new(
+                                move |_| set_opp_board_mode.update(|v| *v = !*v),
+                            )>
+                                {move || if opp_board_mode.get() { "Show table" } else { "Show board" }}
+                            </crate::components::SecondaryButton>
                         </div>
-                        <div class="stage2-frame">
+{move || {
+                            let opp_fields_frame = opp_fields_frame.clone();
+                            let opp_fields = opp_fields.clone();
+                            let opp_title_id = opp_title_id.clone();
+                            if opp_board_mode.get() {
+                                let deals: Vec<PipelineRef> = pipelines
+                                    .get()
+                                    .into_iter()
+                                    .filter(|p| p.tracks != "contacts")
+                                    .collect();
+                                let chosen = board_pipeline
+                                    .get()
+                                    .and_then(|id| deals.iter().find(|p| p.id == id).cloned())
+                                    .or_else(|| deals.first().cloned());
+                                if let (Some(pipe), Some(base)) =
+                                    (chosen, opp_stage_base.clone())
+                                {
+                                    let mut group_field = base;
+                                    group_field.options = pipe
+                                        .stage_ids
+                                        .iter()
+                                        .zip(pipe.stages.iter())
+                                        .enumerate()
+                                        .map(|(i, (id, label))| crate::crm::FieldOption {
+                                            value: id.clone(),
+                                            label: label.clone(),
+                                            stage: Some(((i % 5) + 1) as u8),
+                                        })
+                                        .collect();
+                                    let pipe_id = pipe.id.clone();
+                                    let pipe_id_sig = pipe.id.clone();
+                                    let raw = opp_raw_for_board.clone();
+                                    let pid_field = opp_pipeline_id_for_board.clone();
+                                    let records_sig = Signal::derive(move || {
+                                        let raw = raw.clone();
+                                        match &pid_field {
+                                            Some(pid) => raw
+                                                .iter()
+                                                .filter(|r| {
+                                                    js_string(&r.get(pid)) == pipe_id_sig
+                                                })
+                                                .cloned()
+                                                .collect(),
+                                            None => Vec::new(),
+                                        }
+                                    });
+                                    let act = act_opp_board.clone();
+                                    let session = session_opp_board.clone();
+                                    let selector_options: Vec<crate::crm::FieldOption> =
+                                        deals
+                                            .iter()
+                                            .map(|p| {
+                                                crate::crm::FieldOption::new(&p.id, &p.name)
+                                            })
+                                            .collect();
+                                    return view! {
+                                        <div class="stage2-frame">
+                                            <div class="row">
+                                                <crate::crm::SelectField
+                                                    value=Signal::derive(move || {
+                                                        board_pipeline
+                                                            .get()
+                                                            .or_else(|| Some(pipe_id.clone()))
+                                                    })
+                                                    options=selector_options
+                                                    on_change=Callback::new(
+                                                        move |v: Option<String>| {
+                                                            set_board_pipeline.set(v)
+                                                        },
+                                                    )
+                                                    variant="pill"
+                                                    placeholder="Pipeline"
+                                                />
+                                            </div>
+                                            <crate::crm2::KanbanBoard
+                                                group_field=group_field
+                                                records=records_sig
+                                                card_fields=opp_board_card_fields.clone()
+                                                title_field_id=opp_title_id.clone()
+                                                on_move=Callback::new(move |(rec, to): (
+                                                    crate::crm::RecordData,
+                                                    String,
+                                                )| {
+                                                    let session = session.clone();
+                                                    act(Box::pin(async move {
+                                                        api::crm_move_opportunity(
+                                                                &session,
+                                                                &rec.id,
+                                                                &to,
+                                                            )
+                                                            .await?;
+                                                        Ok(())
+                                                    }));
+                                                })
+                                                on_open_record=Callback::new(
+                                                    move |rec: crate::crm::RecordData| {
+                                                        set_open_id.set(Some(rec.id.clone()))
+                                                    },
+                                                )
+                                            />
+                                        </div>
+                                    }
+                                        .into_any();
+                                }
+                                return view! {
+                                    <div class="stage2-frame">
+                                        <crate::components::InlineEmptyText>
+                                            Create a pipeline to see its board
+                                        </crate::components::InlineEmptyText>
+                                    </div>
+                                }
+                                    .into_any();
+                            }
+                            view! {
+                                                        <div class="stage2-frame">
                             <crate::crm::ViewBar
                                 view_name="Pipeline".to_string()
                                 count=opp_count_sig
@@ -6128,6 +6431,9 @@ pub fn CrmPane(
                                 }
                             }}
                         </div>
+                            }
+                                .into_any()
+                        }}
 
                         <h3 id="crm-pipelines">Pipelines</h3>
                         <div class="row">
@@ -6144,6 +6450,18 @@ pub fn CrmPane(
                                     set_pipeline_stages.set(v)
                                 })
                                 placeholder="Stages, comma separated".to_string()
+                            />
+                            <crate::crm::SelectField
+                                value=pipeline_tracks_sig
+                                options=vec![
+                                    crate::crm::FieldOption::new("opportunities", "Opportunities"),
+                                    crate::crm::FieldOption::new("contacts", "Contacts"),
+                                ]
+                                on_change=Callback::new(move |v: Option<String>| {
+                                    set_pipeline_tracks.set(v)
+                                })
+                                variant="pill"
+                                placeholder="Track"
                             />
                             <crate::components::PrimaryButton on_click=Callback::new(
                                 {
@@ -6174,6 +6492,11 @@ pub fn CrmPane(
                                                         <div class="entry-main">
                                                             <span>{p.name.clone()}</span>
                                                             <span class="muted">
+                                                                {if p.tracks == "contacts" {
+                                                                    "People · "
+                                                                } else {
+                                                                    "Deals · "
+                                                                }}
                                                                 {p.stages.join(" → ")}
                                                             </span>
                                                         </div>

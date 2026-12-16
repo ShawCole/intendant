@@ -3073,3 +3073,44 @@ the gate answered yes with its basis, the plan read
 the transcript and applied the outcome, and the deal
 sat in Negotiation on the board. A second call with
 a stranger was skipped at the gate and moved nothing.
+
+## 262. Phase D pass 3: pipeline boards — deals and people (2026-12-16)
+
+The board the tutorial works on now exists for both
+kinds of pipeline. A CrmPipeline records what it
+tracks ("opportunities" by default — every earlier
+pipeline reads as one — or "contacts"); creating one
+in the CRM pane's Pipelines form takes a Track choice
+alongside the name and stages, and the list shows
+"Deals ·" / "People ·" before the stage chain.
+
+Opportunities gained a Board/Table toggle. The board
+is the existing Kanban component fed by a synthetic
+group field whose options are the selected pipeline's
+stages (value = stage id, label = label), so a drop
+calls the move route with the real stage id and the
+domain records the stage history — the same write the
+call-outcome routine makes. A pipeline selector sits
+over the board; the table keeps its own filter.
+
+Contacts gained stages. The Contacts object now
+carries a Stage select (Lead / Subscriber / Customer)
+from setup, and ensure_crm adds the field to
+workspaces set up before it existed (on the
+admin/owner ensure pass). A contacts pipeline's board
+groups people by that field with the pipeline's own
+stage labels, and a drop writes the cell through the
+generic row-cells route. Creating a contacts pipeline
+from the form runs the setup ensure first, so the
+field is there when the board opens. Companies keep
+their built-in stage board; the create flow offers
+the two tracks that map to real pipeline objects,
+and that mapping is the recorded limit.
+
+Verified in the live UI (~/capture-runner/
+board-verify.mjs, all checks pass): a deal dragged
+Discovery → Negotiation on the board and the server's
+board agreeing; a contact dragged Lead → Customer on
+the people board and the cell read back as Customer;
+a pipeline created through the form; zero page
+errors. Bundle 942 KB gz.
