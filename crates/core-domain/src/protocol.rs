@@ -40,6 +40,7 @@ pub const SURFACES: &[&str] = &[
     "Calendar",
     "Databases",
     "CRM",
+    "Calls",
     "Memory",
     "Agents",
     "Administration",
@@ -292,6 +293,8 @@ pub const METHOD_TABLE: &[(&str, &str, bool)] = &[
     ("agent.session.get", "Agents", false),
     ("skill.list", "Agents", false),
     ("skill.load", "Agents", true),
+    ("call.transcript", "Calls", false),
+    ("crm.apply_call_outcome", "CRM", true),
 ];
 
 fn method_spec(method: &str) -> Option<(&'static str, &'static str, bool)> {
@@ -663,6 +666,45 @@ impl<S: Store + BlobStore> Domain<S> {
                 };
                 self.set_property_value(ctx, item_id, definition_id, value)?;
                 Ok(json!({ "ok": true }))
+            }
+            "call.transcript" => {
+                let call_id = param_id(params, "call_id")?;
+                let view = self.call_record_for_scope(ctx, call_id)?;
+                let call = &view.call;
+                let transcript = view
+                    .transcript
+                    .as_ref()
+                    .map(|t| {
+                        t.segments
+                            .iter()
+                            .map(|s| match &s.speaker_label {
+                                Some(label) => format!("{label}: {}", s.text),
+                                None => s.text.clone(),
+                            })
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    })
+                    .unwrap_or_default();
+                let summary = view
+                    .call
+                    .summary
+                    .as_ref()
+                    .map(|s| {
+                        s.edited_text
+                            .clone()
+                            .unwrap_or_else(|| s.generated_text.clone())
+                    })
+                    .unwrap_or_default();
+                Ok(json!({
+                    "call_id": call.id.to_hex(),
+                    "title": view.call.title,
+                    "transcript": transcript,
+                    "summary": summary,
+                }))
+            }
+            "crm.apply_call_outcome" => {
+                let call_id = param_id(params, "call_id")?;
+                Ok(self.apply_call_outcome(ctx, call_id)?)
             }
             "inbox.list" => {
                 let entries = self.list_inbox(ctx, crate::inbox::InboxView::Default, None, 0)?;

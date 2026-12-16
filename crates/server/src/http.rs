@@ -662,6 +662,76 @@ impl<S: Store + BlobStore> App<S> {
                     .map_err(domain_error)?;
                 ok(CommandMenuView::from(&menu))
             }
+            // ---- calls (Phase D: the calls transport) ----
+            ("POST", ["api", "calls"]) => {
+                let ctx = self.ctx(req)?;
+                let call = self
+                    .domain
+                    .start_call(
+                        &ctx,
+                        intendant_core_domain::calls::CallOrigin::Instant {
+                            invitees: Vec::new(),
+                        },
+                    )
+                    .map_err(domain_error)?;
+                ok(call)
+            }
+            ("GET", ["api", "calls"]) => {
+                let ctx = self.ctx(req)?;
+                let calls = self.domain.list_calls(&ctx).map_err(domain_error)?;
+                ok(calls)
+            }
+            ("POST", ["api", "calls", id, "guest"]) => {
+                let ctx = self.ctx(req)?;
+                let body = req
+                    .json()
+                    .map_err(|(s, m)| Response::error(s, "validation", &m))?;
+                let call_id = parse_id(id)?;
+                let (_link, token) = self
+                    .domain
+                    .create_meeting_link(
+                        &ctx,
+                        intendant_core_domain::calls::MeetingLinkTarget::ExistingCall(call_id),
+                    )
+                    .map_err(domain_error)?;
+                let participant = self
+                    .domain
+                    .join_via_link(&token, body["display_name"].as_str().unwrap_or(""))
+                    .map_err(domain_error)?;
+                ok(participant)
+            }
+            ("POST", ["api", "calls", id, "utterances"]) => {
+                // The media seam: any workspace member may feed
+                // the simulated stream (ledger 260).
+                let _ctx = self.ctx(req)?;
+                let body = req
+                    .json()
+                    .map_err(|(s, m)| Response::error(s, "validation", &m))?;
+                let participant_ref = parse_id(body["participant_id"].as_str().unwrap_or(""))?;
+                self.domain.note_utterance(
+                    parse_id(id)?,
+                    participant_ref,
+                    body["text"].as_str().unwrap_or(""),
+                    body["at_offset_ms"].as_i64().unwrap_or(0),
+                );
+                ok(serde_json::json!({ "ok": true }))
+            }
+            ("POST", ["api", "calls", id, "end"]) => {
+                let ctx = self.ctx(req)?;
+                let call = self
+                    .domain
+                    .end_call(&ctx, parse_id(id)?)
+                    .map_err(domain_error)?;
+                ok(call)
+            }
+            ("GET", ["api", "calls", id, "record"]) => {
+                let ctx = self.ctx(req)?;
+                let view = self
+                    .domain
+                    .call_record_by_call(&ctx, parse_id(id)?)
+                    .map_err(domain_error)?;
+                ok(view)
+            }
             // ---- tasks & projects (S12) ----
             ("POST", ["api", "tasks"]) => {
                 let ctx = self.ctx(req)?;
@@ -2068,6 +2138,7 @@ impl<S: Store + BlobStore> App<S> {
                         credential_id,
                         grant,
                         trigger,
+                        body["condition"].as_str().map(|s| s.to_string()),
                     )
                     .map_err(domain_error)?;
                 ok(RoutineView::from(&routine))
@@ -2092,7 +2163,7 @@ impl<S: Store + BlobStore> App<S> {
                 let ctx = self.ctx(req)?;
                 let run = self
                     .domain
-                    .run_routine(&ctx, parse_id(id)?, "manual")
+                    .run_routine(&ctx, parse_id(id)?, "manual", None)
                     .map_err(domain_error)?;
                 ok(RoutineRunView::from(&run))
             }

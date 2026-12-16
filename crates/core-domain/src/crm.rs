@@ -24,7 +24,7 @@ use crate::coll;
 use crate::databases::{CellValue, FieldSpec, FieldType, OnDelete, SelectOption};
 use crate::mail::{MailMessageRec, MailThreadRec};
 use crate::{ActorContext, Domain, DomainError, DomainResult};
-use intendant_core_store::Store;
+use intendant_core_store::{BlobStore, Store};
 use serde::{Deserialize, Serialize};
 
 pub const COMPANY_STAGES: [&str; 4] = ["Lead", "Demo", "Customer", "Churned"];
@@ -1307,5 +1307,238 @@ impl<S: Store> Domain<S> {
         self.set_cell(ctx, record_id, field_id, Some(value))?;
         self.load(coll::CRM_ENRICHMENT, &offer_id.to_hex())?
             .ok_or_else(|| DomainError::not_found("enrichment offer not found"))
+    }
+}
+
+// ------------------------------------------------------------
+// Phase D (ledger 259): the call-ended routine's domain steps —
+// the gate evaluation and the outcome application the
+// protocol vocabulary exposes to agent plans. Both are
+// deterministic fact lookups over real records, in keeping
+// with the simulated runner: no model judgement is claimed.
+
+impl<S: Store + BlobStore> Domain<S> {
+    /// The first Relation target of a cell, if any.
+    fn relation_first(
+        record: &crate::databases::DbRecord,
+        field_id: crate::Id,
+    ) -> Option<crate::Id> {
+        match record.cells.get(&field_id.to_hex()) {
+            Some(CellValue::Relation(targets)) => targets.first().copied(),
+            _ => None,
+        }
+    }
+
+    /// Match a call's participants against the workspace CRM:
+    /// a participant whose name matches a company, or a
+    /// contact, is a customer. Returns the matched company
+    /// (through the contact's company where the match is a
+    /// person; None where that contact has no company) and
+    /// the basis sentence the witness layer records.
+    fn match_call_customer(
+        &self,
+        ctx: &ActorContext,
+        participants: &[crate::calls::CallParticipant],
+    ) -> DomainResult<Option<(Option<crate::Id>, String)>> {
+        let setup = self.crm_setup(ctx.workspace_id)?;
+        let companies = self.list_companies(ctx)?;
+        let contacts = self.list_contacts(ctx)?;
+        for participant in participants {
+            let name = participant.display_name.trim();
+            if name.is_empty() {
+                continue;
+            }
+            for company in &companies {
+                let company_name = text_cell(company, setup.company_name_field);
+                if !company_name.is_empty() && company_name.eq_ignore_ascii_case(name) {
+                    return Ok(Some((
+                        Some(company.id),
+                        format!("participant {name} is the CRM company {company_name}"),
+                    )));
+                }
+            }
+            for contact in &contacts {
+                let contact_name = text_cell(contact, setup.contact_name_field);
+                if !contact_name.is_empty() && contact_name.eq_ignore_ascii_case(name) {
+                    let company_id = Self::relation_first(contact, setup.contact_company_field);
+                    return Ok(Some((
+                        company_id,
+                        format!("participant {name} is the CRM contact {contact_name}"),
+                    )));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// The "only run if" gate for a call (Phase D, ledger
+    /// 259): yes exactly when the call was with a customer.
+    /// An unreadable or non-call object answers no, with the
+    /// reason as the basis — the run log shows its working
+    /// either way.
+    pub fn evaluate_call_gate(
+        &self,
+        ctx: &ActorContext,
+        call_id: crate::Id,
+    ) -> DomainResult<(bool, String)> {
+        let call: Option<crate::calls::Call> = self
+            .scan(crate::calls::CALLS, "")?
+            .into_iter()
+            .find(|c: &crate::calls::Call| c.id == call_id);
+        let Some(call) = call else {
+            return Ok((
+                false,
+                "the triggering object is not a call; no gate rule covers it".to_string(),
+            ));
+        };
+        let view = match self.get_call_record(ctx, call.record_item_id) {
+            Ok(view) => view,
+            Err(_) => {
+                return Ok((
+                    false,
+                    "the call record is not readable by the routine owner".to_string(),
+                ));
+            }
+        };
+        match self.match_call_customer(ctx, &view.participants)? {
+            Some((_, basis)) => Ok((true, basis)),
+            None => Ok((
+                false,
+                "no participant matches a CRM company or contact".to_string(),
+            )),
+        }
+    }
+
+    /// The deal-moving step: find the company the call was
+    /// with, take its opportunity, read the stage the call's
+    /// summary names, and move the opportunity through
+    /// move_opportunity (stage history records the mover).
+    /// No stage named, or already there, is a reported
+    /// no-op, never an error.
+    pub fn apply_call_outcome(
+        &self,
+        ctx: &ActorContext,
+        call_id: crate::Id,
+    ) -> DomainResult<serde_json::Value> {
+        let call: Option<crate::calls::Call> = self
+            .scan(crate::calls::CALLS, "")?
+            .into_iter()
+            .find(|c: &crate::calls::Call| c.id == call_id);
+        let call = call.ok_or_else(|| DomainError::not_found("call not found"))?;
+        let view = self.call_record_for_scope(ctx, call.id)?;
+        let (company_id, _basis) = match self.match_call_customer(ctx, &view.participants)? {
+            Some((Some(company_id), basis)) => (company_id, basis),
+            Some((None, _)) => {
+                return Ok(serde_json::json!({
+                    "moved": false,
+                    "reason": "the matched contact has no company",
+                }));
+            }
+            None => {
+                return Ok(serde_json::json!({
+                    "moved": false,
+                    "reason": "no participant matches a CRM company",
+                }));
+            }
+        };
+        let setup = self.crm_setup(ctx.workspace_id)?;
+        let companies = self.list_companies(ctx)?;
+        let company_name = companies
+            .iter()
+            .find(|c| c.id == company_id)
+            .map(|c| text_cell(c, setup.company_name_field))
+            .unwrap_or_default();
+        let company_field = self
+            .db_fields(setup.opportunities_object_id)?
+            .into_iter()
+            .find(|f| f.name == "company")
+            .map(|f| f.id)
+            .ok_or_else(|| DomainError::not_found("opportunity company field not found"))?;
+        let opportunity = self
+            .scan::<crate::databases::DbRecord>(coll::DB_RECORDS, "")?
+            .into_iter()
+            .filter(|r| r.object_id == setup.opportunities_object_id && !r.deleted)
+            .find(|r| Self::relation_first(r, company_field) == Some(company_id));
+        let Some(opportunity) = opportunity else {
+            return Ok(serde_json::json!({
+                "moved": false,
+                "company": company_name,
+                "reason": "the company has no opportunity",
+            }));
+        };
+        let pipeline_hex = text_cell(&opportunity, setup.opportunity_pipeline_field);
+        let pipeline_id = crate::Id::parse(&pipeline_hex)
+            .ok_or_else(|| DomainError::not_found("the opportunity's pipeline is gone"))?;
+        let pipeline = self
+            .crm_pipeline(pipeline_id)?
+            .ok_or_else(|| DomainError::not_found("pipeline not found"))?;
+        let summary_text = view
+            .call
+            .summary
+            .as_ref()
+            .map(|s| {
+                s.edited_text
+                    .clone()
+                    .unwrap_or_else(|| s.generated_text.clone())
+            })
+            .unwrap_or_default();
+        let transcript_text = view
+            .transcript
+            .as_ref()
+            .map(|t| {
+                t.segments
+                    .iter()
+                    .map(|s| s.text.clone())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .unwrap_or_default();
+        let haystack = format!("{summary_text} {transcript_text}").to_lowercase();
+        let stage = pipeline
+            .stages
+            .iter()
+            .filter(|s| haystack.contains(&s.label.to_lowercase()))
+            .max_by_key(|s| s.label.len());
+        let Some(stage) = stage else {
+            return Ok(serde_json::json!({
+                "moved": false,
+                "company": company_name,
+                "reason": "the call outcome names no pipeline stage",
+            }));
+        };
+        let from_id = text_cell(&opportunity, setup.opportunity_stage_field);
+        let from_label = pipeline
+            .stages
+            .iter()
+            .find(|s| s.id == from_id)
+            .map(|s| s.label.clone())
+            .unwrap_or_else(|| from_id.clone());
+        if from_id == stage.id {
+            return Ok(serde_json::json!({
+                "moved": false,
+                "company": company_name,
+                "opportunity_id": opportunity.id.to_hex(),
+                "reason": format!("already at {}", stage.label),
+            }));
+        }
+        self.move_opportunity(ctx, opportunity.id, &stage.id)?;
+        let evidence = summary_text
+            .split(". ")
+            .find(|sentence| {
+                sentence
+                    .to_lowercase()
+                    .contains(&stage.label.to_lowercase())
+            })
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| format!("the call outcome names {}", stage.label));
+        Ok(serde_json::json!({
+            "moved": true,
+            "company": company_name,
+            "opportunity_id": opportunity.id.to_hex(),
+            "from_stage": from_label,
+            "to_stage": stage.label.clone(),
+            "evidence": evidence,
+        }))
     }
 }

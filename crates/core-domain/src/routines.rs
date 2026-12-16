@@ -44,6 +44,12 @@ pub struct Routine {
     /// sessions run under grant ∩ persona ∩ credential.
     pub grant_scope: Scope,
     pub trigger: Trigger,
+    /// The "only run if" condition (Phase D, ledger 259): a
+    /// plain yes/no question evaluated against the triggering
+    /// object before an event-triggered run does any work.
+    /// Absent on routines created before Phase D.
+    #[serde(default)]
+    pub condition: Option<String>,
     pub enabled: bool,
     pub disabled_reason: Option<String>,
     pub consecutive_failures: u32,
@@ -107,6 +113,7 @@ impl<S: Store + BlobStore> Domain<S> {
         credential_id: Id,
         grant_scope: Scope,
         trigger: Trigger,
+        condition: Option<String>,
     ) -> DomainResult<Routine> {
         let _guard = self.write_guard();
         let name = crate::foundation::validate_name(name, "routine name")?;
@@ -127,6 +134,7 @@ impl<S: Store + BlobStore> Domain<S> {
             credential_id,
             grant_scope,
             trigger,
+            condition,
             enabled: true, // start-enabled
             disabled_reason: None,
             consecutive_failures: 0,
@@ -304,6 +312,7 @@ impl<S: Store + BlobStore> Domain<S> {
         ctx: &ActorContext,
         routine_id: Id,
         trigger_kind: &str,
+        event_object: Option<Id>,
     ) -> DomainResult<RoutineRun> {
         let routine = self.require_routine(ctx, routine_id)?;
         let started = self.now();
@@ -322,8 +331,39 @@ impl<S: Store + BlobStore> Domain<S> {
             self.save(crate::coll::ROUTINE_RUNS, &run.id.to_hex(), &run)?;
             return Ok(run);
         }
-        let plan: Vec<PlannedCall> = crate::agents::plan_from_instruction(&routine.instruction);
-        let session = self.invoke_agent(
+        // The "only run if" gate (Phase D, ledger 259): for an
+        // event-triggered run carrying a condition, the question
+        // is evaluated against the triggering object before any
+        // work happens. A "no" ends the run as Skipped with the
+        // gate answer as its summary; a "yes" is written as the
+        // session's gate entry, so the run shows its working.
+        let mut gate_note: Option<String> = None;
+        if let (Some(question), Some(object_id)) = (routine.condition.as_ref(), event_object) {
+            let (answer, basis) = self.evaluate_call_gate(ctx, object_id)?;
+            if !answer {
+                let run = RoutineRun {
+                    id: self.new_id(),
+                    workspace_id: ctx.workspace_id,
+                    routine_id,
+                    session_id: None,
+                    trigger_kind: trigger_kind.to_string(),
+                    state: RoutineRunState::Skipped,
+                    summary: format!("gate: {question} \u{2192} no \u{2014} {basis}"),
+                    started_at: started,
+                    ended_at: Some(started),
+                };
+                self.save(crate::coll::ROUTINE_RUNS, &run.id.to_hex(), &run)?;
+                return Ok(run);
+            }
+            gate_note = Some(format!("{question} \u{2192} yes \u{2014} {basis}"));
+        }
+        let mut plan: Vec<PlannedCall> = crate::agents::plan_from_instruction(&routine.instruction);
+        if let Some(object_id) = event_object {
+            for call in plan.iter_mut() {
+                bind_event_object(&mut call.params, &object_id.to_hex());
+            }
+        }
+        let mut session = self.invoke_agent(
             ctx,
             routine.credential_id,
             routine.persona_id,
@@ -333,8 +373,63 @@ impl<S: Store + BlobStore> Domain<S> {
             Some(routine_id),
             Some(routine.grant_scope.clone()),
         )?;
+        // A routine acts as its owner (Phase D, ledger 261):
+        // the session runs in delegate mode, so member access
+        // rules (database standing, record sharing) apply to
+        // the owner who configured it, while the scope stays
+        // grant ∩ persona ∩ credential and the gates keep
+        // answering to the session's own approvals.
+        session.delegate_holder = Some(routine.owner_id);
+        self.save_session(&session)?;
+        if let Some(note) = &gate_note {
+            self.push_transcript(&mut session, "gate", note);
+            self.save_session(&session)?;
+        }
         let session = self.run_session(session.id)?;
         self.finish_run(ctx, &routine, session, trigger_kind, started)
+    }
+
+    /// The server driver's entry (Phase D, ledger 259): for
+    /// every workspace with enabled routines, tick schedule
+    /// routines and consume events for event routines, each
+    /// under its owner's own context. This is what makes
+    /// routines fire on their own; the server calls it on a
+    /// timer. One owner's failure never stops the others.
+    pub fn drive_routines(&self) -> DomainResult<Vec<RoutineRun>> {
+        let mut runs = Vec::new();
+        let routines: Vec<Routine> = self.scan(crate::coll::ROUTINES, "")?;
+        let mut owners: Vec<(Id, Id)> = Vec::new();
+        for r in &routines {
+            let key = (r.workspace_id, r.owner_id);
+            if r.enabled && !owners.contains(&key) {
+                owners.push(key);
+            }
+        }
+        for (workspace_id, owner_id) in owners {
+            let membership = match self.active_membership(workspace_id, owner_id) {
+                Ok(Some(m)) => m,
+                _ => continue,
+            };
+            let ctx = ActorContext {
+                user_id: owner_id,
+                workspace_id,
+                membership_id: membership.id,
+                role: membership.role,
+            };
+            if let Ok(mut due) = self.tick_routines(&ctx) {
+                runs.append(&mut due);
+            }
+            if let Ok(list) = self.list_routines(&ctx) {
+                for routine in list {
+                    if matches!(routine.trigger, Trigger::Event { .. }) {
+                        if let Ok(Some(run)) = self.process_routine_events(&ctx, routine.id) {
+                            runs.push(run);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(runs)
     }
 
     fn finish_run(
@@ -416,7 +511,7 @@ impl<S: Store + BlobStore> Domain<S> {
             } = routine.trigger
             {
                 if self.now() >= next_run_at {
-                    let run = self.run_routine(ctx, routine.id, "schedule")?;
+                    let run = self.run_routine(ctx, routine.id, "schedule", None)?;
                     let mut updated = self.require_routine(ctx, routine.id)?;
                     updated.trigger = Trigger::Schedule {
                         interval_millis,
@@ -453,24 +548,34 @@ impl<S: Store + BlobStore> Domain<S> {
             .map(|e| e.seq)
             .max()
             .unwrap_or(routine.event_watermark);
-        let matched = events.iter().any(|e| {
-            e.workspace_id == routine.workspace_id
-                && e.kind == *event_kind
-                && match object_id {
-                    None => true,
-                    Some(oid) => {
-                        e.data.get("object_id").and_then(|v| v.as_str())
+        let mut matched = false;
+        let mut matched_object: Option<Id> = None;
+        for e in &events {
+            if e.workspace_id != routine.workspace_id || e.kind != *event_kind {
+                continue;
+            }
+            let hit = match object_id {
+                None => true,
+                Some(oid) => {
+                    e.data.get("object_id").and_then(|v| v.as_str()) == Some(oid.to_hex().as_str())
+                        || e.data.get("item_id").and_then(|v| v.as_str())
                             == Some(oid.to_hex().as_str())
-                            || e.data.get("item_id").and_then(|v| v.as_str())
-                                == Some(oid.to_hex().as_str())
-                    }
                 }
-        });
+            };
+            if hit {
+                matched = true;
+                matched_object = ["object_id", "item_id", "call_id", "record_item_id"]
+                    .iter()
+                    .find_map(|key| e.data.get(*key).and_then(|v| v.as_str()))
+                    .and_then(Id::parse);
+                break;
+            }
+        }
         let mut updated = routine.clone();
         updated.event_watermark = head;
         self.save(crate::coll::ROUTINES, &updated.id.to_hex(), &updated)?;
         if matched && routine.enabled {
-            let run = self.run_routine(ctx, routine_id, "event")?;
+            let run = self.run_routine(ctx, routine_id, "event", matched_object)?;
             // Self-trigger suppression: the watermark advances
             // past the events the run itself produced, so a
             // Routine never fires on its own output.
@@ -505,5 +610,28 @@ impl<S: Store + BlobStore> Domain<S> {
             .collect();
         out.sort_by_key(|r| std::cmp::Reverse(r.started_at));
         Ok(out)
+    }
+}
+
+/// Plan binding (Phase D, ledger 259): a parameter value
+/// equal to "$event.object_id" is replaced by the triggering
+/// event's object identifier, so one template serves every
+/// object its trigger fires for.
+fn bind_event_object(value: &mut serde_json::Value, object_hex: &str) {
+    match value {
+        serde_json::Value::String(s) if s == "$event.object_id" => {
+            *s = object_hex.to_string();
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                bind_event_object(item, object_hex);
+            }
+        }
+        serde_json::Value::Object(map) => {
+            for item in map.values_mut() {
+                bind_event_object(item, object_hex);
+            }
+        }
+        _ => {}
     }
 }

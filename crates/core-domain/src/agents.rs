@@ -359,7 +359,7 @@ impl<S: Store + BlobStore> Domain<S> {
         Ok(out)
     }
 
-    fn push_transcript(&self, session: &mut AgentSession, kind: &str, text: &str) {
+    pub(crate) fn push_transcript(&self, session: &mut AgentSession, kind: &str, text: &str) {
         let seq = session.transcript.len() as u64 + 1;
         session.transcript.push(TranscriptEntry {
             seq,
@@ -369,7 +369,7 @@ impl<S: Store + BlobStore> Domain<S> {
         });
     }
 
-    fn save_session(&self, session: &AgentSession) -> DomainResult<()> {
+    pub(crate) fn save_session(&self, session: &AgentSession) -> DomainResult<()> {
         self.save(crate::coll::AGENT_SESSIONS, &session.id.to_hex(), session)
     }
 
@@ -546,7 +546,7 @@ impl<S: Store + BlobStore> Domain<S> {
         );
         match self.dispatch_as(&credential, &ctx, &call.method, &call.params) {
             Ok(result) => {
-                for key in ["id", "task_id", "item_id"] {
+                for key in ["id", "task_id", "item_id", "opportunity_id"] {
                     if let Some(v) = result.get(key).and_then(|v| v.as_str()) {
                         if !session.changed_items.iter().any(|x| x == v) {
                             session.changed_items.push(v.to_string());

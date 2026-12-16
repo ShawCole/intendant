@@ -1418,6 +1418,54 @@ impl<S: Store + BlobStore> Domain<S> {
     /// Open a Call Record (pass §2.1): participants and attendance,
     /// the Recording reference, the Transcript, and the Summary
     /// (on the Call record) — one unit, under one scope.
+    /// The workspace's calls, newest first (Phase D: the
+    /// calls transport's list; the record page's Calls tab
+    /// filters by participant match client-side until calls
+    /// carry record links of their own).
+    pub fn list_calls(&self, ctx: &ActorContext) -> DomainResult<Vec<Call>> {
+        let mut out: Vec<Call> = self
+            .scan(CALLS, "")?
+            .into_iter()
+            .filter(|c: &Call| c.workspace_id == ctx.workspace_id)
+            .collect();
+        out.sort_by_key(|c| std::cmp::Reverse(c.created_at));
+        Ok(out)
+    }
+
+    /// A call's full record, addressed by the call's own id.
+    pub fn call_record_by_call(
+        &self,
+        ctx: &ActorContext,
+        call_id: crate::Id,
+    ) -> DomainResult<CallRecordView> {
+        let call = self.require_call(call_id)?;
+        self.get_call_record(ctx, call.record_item_id)
+    }
+
+    /// The protocol read (Phase D, ledger 260): a call's
+    /// record for an agent acting under a protocol scope
+    /// grant. Authorization is the credential's scope,
+    /// checked by the dispatcher before this is reached;
+    /// the workspace is the boundary. Member access keeps
+    /// the unit-sharing rule in get_call_record.
+    pub fn call_record_for_scope(
+        &self,
+        ctx: &ActorContext,
+        call_id: crate::Id,
+    ) -> DomainResult<CallRecordView> {
+        let call = self.require_call(call_id)?;
+        if call.workspace_id != ctx.workspace_id {
+            return Err(DomainError::not_found("call not found"));
+        }
+        let participants = self.call_participants(call.id)?;
+        let transcript = self.load_transcript(call.record_item_id)?;
+        Ok(CallRecordView {
+            call,
+            participants,
+            transcript,
+        })
+    }
+
     pub fn get_call_record(
         &self,
         ctx: &ActorContext,

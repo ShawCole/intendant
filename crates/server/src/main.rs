@@ -53,6 +53,36 @@ fn main() {
             std::process::exit(2);
         }
     };
+    // Phase D (ledger 259): the routine driver. Every five
+    // seconds it ticks schedule routines and consumes events
+    // for event routines in every workspace, so routines fire
+    // on their own \u{2014} the CRM keeps itself up to date
+    // without anyone pressing Run now. A failure is logged;
+    // the loop and the server carry on.
+    match PgStore::connect(&connection) {
+        Ok(driver_store) => {
+            let driver_domain = Domain::with_defaults(driver_store);
+            std::thread::spawn(move || loop {
+                std::thread::sleep(std::time::Duration::from_secs(5));
+                match driver_domain.drive_routines() {
+                    Ok(runs) => {
+                        if !runs.is_empty() {
+                            eprintln!(
+                                "intendant-server: routine driver completed {} run(s)",
+                                runs.len()
+                            );
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("intendant-server: routine driver error: {e}");
+                    }
+                }
+            });
+        }
+        Err(e) => {
+            eprintln!("intendant-server: routine driver store connection failed: {e}");
+        }
+    }
     println!("intendant-server: listening on {bind}");
     if let Err(e) = serve_listener(app, listener) {
         eprintln!("intendant-server: serve failed: {e}");

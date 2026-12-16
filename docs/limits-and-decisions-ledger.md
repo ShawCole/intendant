@@ -2918,3 +2918,158 @@ mail provider; the pane is verified live in its
 empty state with zero page errors, and the new
 rendering sits on the same row path the populated
 inbox already used.
+
+## 258. Phase D re-sequenced: CRM parity with the reference tutorial, workflows first (2026-12-16)
+
+Shaw's direction, in two steps. First (2026-12-16
+morning) he approved the workflows-first re-sequence of
+Phase D proposed in the morning brief. Then he widened
+it: "build our version such that it does every single
+thing that the reference product does" — the reference CRM
+tutorial video watched frame by frame on 2026-12-15
+(the frame-by-frame watch record, kept outside
+this repo) is the
+parity checklist, not just inspiration for one surface.
+And he corrected the brief's framing: the observation
+"no run, run log, or transcript is ever shown
+executing" is not a defect to beat — "that's the point.
+This is being pitched as the CRM that just works.
+Things move for you." So the product posture is:
+the CRM surface stays clean and things move on their
+own; the witness layer underneath (Phase B) is where
+anyone who wants to check finds the run, the gate
+answer, and the evidence. The acceptance test is
+therefore behavioural, not theatrical: fire the
+call-ended event in the live app and the deal actually
+moves on the board, the record updates, and the run is
+in the log — no cut, and no narration required.
+
+Parity audit (verified in code, 2026-12-16). Exists:
+companies table with the Lead/Demo/Customer stages
+(COMPANY_STAGES), CRM pipelines with stages, stage
+history, move_opportunity, the call.ended domain event,
+event-triggered routines with watermark consumption
+(process_routine_events), routines transport, agent
+sessions with tool-call transcripts, discussion
+comments (tasks/documents), mail drafts with
+approve/send. Gaps, in build order: (1) nothing on the
+server ever fires routines — no driver calls
+tick_routines or process_routine_events, so "things
+move for you" is false today; (2) the calls domain has
+no HTTP transport at all, so no call can be created,
+ended, or given a transcript in the live app, and the
+record has no Calls tab; (3) routines have no
+"only run if" condition; (4) the protocol vocabulary
+has no way to read a call transcript or move a deal;
+(5) no pipeline board (Kanban) or board/table toggle
+in the UI, no drag-to-move; (6) pipelines cannot track
+contacts in the UI flow; (7) no enriched summary on the
+company record; (8) record page lacks Emails/Files/
+Tasks/Calls tabs and a record discussion; (9) the
+agent composer has no @mention of a company and no
+company-scoped question flow. Phase D's remaining
+items (import dialog, dashboards, settings shell)
+keep their order after the parity build.
+
+## 259. Phase D parity design: the self-updating core (2026-12-16)
+
+Decisions for gap items (1)-(4), the core the rest
+stands on. (a) A server driver thread calls a new
+Domain::drive_routines every few seconds: for each
+workspace it builds the owner's context, ticks schedule
+routines, and processes event routines. Driver errors
+log to stderr and never stop the server. (b) Routine
+gains `condition: Option<String>` — the plain yes/no
+question from the reference UI ("Was this a call with
+a customer?"). For event runs it is evaluated
+deterministically against the triggering object: for a
+call, the answer is yes when the call is linked to a
+CRM company or has a participant who is one; the
+question, answer, and basis are written as a gate entry
+at the head of the run's session transcript, and a "no"
+ends the run as Skipped with the gate answer as its
+summary — visible in the run log either way. This is
+the simulated runner's honest evaluation: a domain
+fact lookup, not a model judgement, and labelled as
+such. (c) Plan binding: a plan parameter value equal
+to "$event.object_id" is replaced by the triggering
+event's object id when the run starts, so one template
+serves every call. (d) Two protocol methods join the
+vocabulary, both real domain calls: `call.transcript`
+{call_id} returns the call's transcript text and its
+recorded outcome; `crm.apply_call_outcome` {call_id}
+finds the opportunity linked to the call's company,
+reads the stage the call's outcome names, and moves it
+through move_opportunity (stage history records the
+agent as the mover), returning from/to and the outcome
+line as the evidence. A CRM stage write is not in the
+gate taxonomy, so it proceeds under scope — things
+move — with the session transcript and stage history
+as the witness. The call's outcome is simulated data
+(the calls themselves are simulated in this
+environment); the move it drives is real.
+
+## 260. Phase D pass 1: the calls transport (2026-12-16)
+
+The calls domain had no HTTP transport at all; the
+parity build needs calls that can be created, spoken
+into, and ended in the live app. Added: POST /api/calls
+(start an instant call), GET /api/calls (the
+workspace's calls, newest first, via a new list_calls),
+POST /api/calls/{id}/guest (a meeting link is created
+for the call and the guest joins through it with a
+display name — the customer on a sales call),
+POST /api/calls/{id}/utterances (the media seam:
+note_utterance stands in for the stream a live adapter
+would carry; any workspace member may feed it, which
+is recorded here as the seam's deliberate limit),
+POST /api/calls/{id}/end (end_call: attendance closes
+and the recording, transcript, and summary artifacts
+produce), GET /api/calls/{id}/record (the full
+CallRecordView, via a new call_record_by_call). The
+simulated summary's derivation is the media port's
+own rule — attendance plus the segments whose text
+contains "decided" or "agreed" — so a call's outcome
+is authored by what was said on it, not by a field
+anyone fills in.
+
+## 261. Phase D pass 2: routines act as their owner; two scope-gated reads (2026-12-16)
+
+The acceptance run surfaced three access facts, and
+the fixes are decisions, recorded here. (1) The new
+"Calls" surface joins the SURFACES registry (CRM was
+already there), so the uniform scope presets cover
+the new protocol methods; credentials issued before
+this change carry scope maps without "Calls" and
+must be re-issued to use call.transcript. (2) Member
+access to a call record follows the unit-sharing rule
+(get_call_record); an agent acting under a protocol
+scope grant reads through call_record_for_scope —
+authorization is the credential's scope, checked by
+the dispatcher, with the workspace as the boundary.
+Only the two new protocol methods use it. (3) A
+routine's session now runs in delegate mode as the
+routine's owner (session.delegate_holder = owner).
+A routine is its owner's standing instruction — "the
+CRM that just works" acts as you — so member access
+rules (database standing, record sharing) apply to
+the owner who configured it, while the effective
+scope stays grant ∩ persona ∩ credential and the
+gates keep answering to the session's own standing
+approvals, which are keyed to the session, not the
+acting identity. Before this, crm.apply_call_outcome
+died on the database layer's per-item standing,
+which an agent actor never holds; the alternative —
+granting agents item standing — has no reachable
+surface today and would scatter grants the owner
+never sees.
+
+Verified end to end against the live server
+(~/phaseD/acceptance.mjs, all checks pass): a fresh
+workspace with the Northpeak fixture — the routine
+created before the call, the call ended, and with
+nobody pressing Run now the driver fired the routine,
+the gate answered yes with its basis, the plan read
+the transcript and applied the outcome, and the deal
+sat in Negotiation on the board. A second call with
+a stranger was skipped at the gate and moved nothing.

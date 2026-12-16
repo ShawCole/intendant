@@ -87,6 +87,7 @@ fn schedule_routine(rig: &Rig, instruction: &str) -> intendant_core_domain::rout
                 interval_millis: HOUR,
                 next_run_at: T0,
             },
+            None,
         )
         .unwrap()
 }
@@ -119,7 +120,7 @@ fn run_history_belongs_to_the_owner() {
     let rig = rig();
     let routine = schedule_routine(&rig, "DO task.create {\"title\": \"T\"}");
     rig.domain
-        .run_routine(&rig.owner_ctx, routine.id, "manual")
+        .run_routine(&rig.owner_ctx, routine.id, "manual", None)
         .unwrap();
     let history = rig
         .domain
@@ -158,11 +159,12 @@ fn grant_intersect_persona_bounds_the_session() {
                 interval_millis: HOUR,
                 next_run_at: T0,
             },
+            None,
         )
         .unwrap();
     let run = rig
         .domain
-        .run_routine(&rig.owner_ctx, routine.id, "manual")
+        .run_routine(&rig.owner_ctx, routine.id, "manual", None)
         .unwrap();
     let session = rig
         .domain
@@ -183,7 +185,7 @@ fn gates_hold_without_standing_approval_and_are_covered_with_one() {
     let routine = schedule_routine(&rig, "DO mail.send {\"draft_id\": \"abc\"}");
     let run = rig
         .domain
-        .run_routine(&rig.owner_ctx, routine.id, "manual")
+        .run_routine(&rig.owner_ctx, routine.id, "manual", None)
         .unwrap();
     let session = rig
         .domain
@@ -206,7 +208,7 @@ fn gates_hold_without_standing_approval_and_are_covered_with_one() {
         .unwrap();
     let run2 = rig
         .domain
-        .run_routine(&rig.owner_ctx, routine.id, "manual")
+        .run_routine(&rig.owner_ctx, routine.id, "manual", None)
         .unwrap();
     let session2 = rig
         .domain
@@ -262,7 +264,7 @@ fn three_consecutive_failures_disable_the_routine() {
     for _ in 0..3 {
         let run = rig
             .domain
-            .run_routine(&rig.owner_ctx, routine.id, "manual")
+            .run_routine(&rig.owner_ctx, routine.id, "manual", None)
             .unwrap();
         assert_eq!(run.state, RoutineRunState::Failed);
     }
@@ -272,7 +274,7 @@ fn three_consecutive_failures_disable_the_routine() {
     // A disabled routine's run is a recorded skip, not a session.
     let run = rig
         .domain
-        .run_routine(&rig.owner_ctx, routine.id, "manual")
+        .run_routine(&rig.owner_ctx, routine.id, "manual", None)
         .unwrap();
     assert_eq!(run.state, RoutineRunState::Skipped);
 }
@@ -293,6 +295,7 @@ fn event_trigger_fires_once_and_the_watermark_advances() {
                 event_kind: "item.created".to_string(),
                 object_id: None,
             },
+            None,
         )
         .unwrap();
     // No events yet: nothing fires.

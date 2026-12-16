@@ -560,7 +560,7 @@ export type RoutineStandingApprovalListView = { standing_approvals: Array<Routin
 
 export type RoutineStandingApprovalView = { id: string, routine_id: string, gate_class: string, gate_label: string, granted_by: string, created_at: number, expires_at: number, revoked_at: number | null, };
 
-export type RoutineView = { id: string, name: string, instruction: string, persona_id: string | null, credential_id: string, grant_scope: { [key in string]?: string }, trigger: TriggerView, enabled: boolean, disabled_reason: string | null, consecutive_failures: number, created_at: number, last_run_at: number | null, };
+export type RoutineView = { id: string, name: string, instruction: string, condition: string | null, persona_id: string | null, credential_id: string, grant_scope: { [key in string]?: string }, trigger: TriggerView, enabled: boolean, disabled_reason: string | null, consecutive_failures: number, created_at: number, last_run_at: number | null, };
 
 /**
  * One row of a database view. `values` maps Field hex ids to
