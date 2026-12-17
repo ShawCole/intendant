@@ -215,6 +215,11 @@ pub struct App<S: Store + BlobStore> {
     /// provider (Phase E, item 32).
     /// (ledger entry 138).
     pub provider: std::sync::Arc<dyn intendant_core_domain::syncprov::ProviderPort + Send + Sync>,
+    /// The deployment's plan-derivation runner behind the
+    /// RunnerPort (Phase E, item 35): the built-in simulated
+    /// runner by default, the fleet-seat runner when the
+    /// deployment configures one.
+    pub runner: std::sync::Arc<dyn intendant_core_domain::agents::RunnerPort + Send + Sync>,
     /// The deployment's sign-in code delivery mode.
     pub signin_delivery: SignInDelivery,
 }
@@ -2203,10 +2208,17 @@ impl<S: Store + BlobStore> App<S> {
                     None => None,
                 };
                 let instruction = body["instruction"].as_str().unwrap_or("");
-                let plan = intendant_core_domain::agents::plan_from_instruction(instruction);
+                let plan = self
+                    .runner
+                    .derive_plan(&intendant_core_domain::agents::RunnerRequest {
+                        instruction: instruction.to_string(),
+                        workspace_id: ctx.workspace_id,
+                        methods: intendant_core_domain::agents::runner_vocabulary(),
+                    })
+                    .map_err(|e| Response::error(502, "runner", &e))?;
                 let session = self
                     .domain
-                    .invoke_agent(
+                    .invoke_agent_with_runner(
                         &ctx,
                         credential_id,
                         persona_id,
@@ -2215,6 +2227,7 @@ impl<S: Store + BlobStore> App<S> {
                         None,
                         None,
                         None,
+                        self.runner.name(),
                     )
                     .map_err(domain_error)?;
                 ok(AgentSessionView::from(&session))
@@ -2401,7 +2414,7 @@ impl<S: Store + BlobStore> App<S> {
                 let ctx = self.ctx(req)?;
                 let run = self
                     .domain
-                    .run_routine(&ctx, parse_id(id)?, "manual", None)
+                    .run_routine(&ctx, parse_id(id)?, "manual", None, &*self.runner)
                     .map_err(domain_error)?;
                 ok(RoutineRunView::from(&run))
             }

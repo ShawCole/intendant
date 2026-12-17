@@ -95,6 +95,7 @@ fn http_end_to_end_sign_in_workspace_home_layout() {
         domain: Domain::with_defaults(MemStore::new()),
         dist: std::path::PathBuf::from("/nonexistent-dist"),
         provider: std::sync::Arc::new(intendant_core_domain::syncprov::SimulatedProvider::new()),
+        runner: std::sync::Arc::new(intendant_core_domain::agents::SimulatedRunner),
         signin_delivery: SignInDelivery::Dev,
     });
     std::thread::spawn(move || {
@@ -186,6 +187,7 @@ fn http_tasks_projects_end_to_end() {
         domain: Domain::with_defaults(MemStore::new()),
         dist: std::path::PathBuf::from("/nonexistent-dist"),
         provider: std::sync::Arc::new(intendant_core_domain::syncprov::SimulatedProvider::new()),
+        runner: std::sync::Arc::new(intendant_core_domain::agents::SimulatedRunner),
         signin_delivery: SignInDelivery::Dev,
     });
     std::thread::spawn(move || {
@@ -297,6 +299,7 @@ fn http_documents_end_to_end() {
         domain: Domain::with_defaults(MemStore::new()),
         dist: std::path::PathBuf::from("/nonexistent-dist"),
         provider: std::sync::Arc::new(intendant_core_domain::syncprov::SimulatedProvider::new()),
+        runner: std::sync::Arc::new(intendant_core_domain::agents::SimulatedRunner),
         signin_delivery: SignInDelivery::Dev,
     });
     std::thread::spawn(move || {
@@ -424,6 +427,7 @@ fn http_messaging_end_to_end() {
         domain: Domain::with_defaults(MemStore::new()),
         dist: std::path::PathBuf::from("/nonexistent-dist"),
         provider: std::sync::Arc::new(intendant_core_domain::syncprov::SimulatedProvider::new()),
+        runner: std::sync::Arc::new(intendant_core_domain::agents::SimulatedRunner),
         signin_delivery: SignInDelivery::Dev,
     });
     std::thread::spawn(move || {
@@ -603,6 +607,7 @@ fn http_databases_end_to_end() {
         domain: Domain::with_defaults(MemStore::new()),
         dist: std::path::PathBuf::from("/nonexistent-dist"),
         provider: std::sync::Arc::new(intendant_core_domain::syncprov::SimulatedProvider::new()),
+        runner: std::sync::Arc::new(intendant_core_domain::agents::SimulatedRunner),
         signin_delivery: SignInDelivery::Dev,
     });
     std::thread::spawn(move || {
@@ -784,6 +789,7 @@ fn http_m3_mail_end_to_end() {
         domain: Domain::with_defaults(MemStore::new()),
         dist: std::path::PathBuf::from("/nonexistent-dist"),
         provider: std::sync::Arc::new(intendant_core_domain::syncprov::SimulatedProvider::new()),
+        runner: std::sync::Arc::new(intendant_core_domain::agents::SimulatedRunner),
         signin_delivery: SignInDelivery::Dev,
     });
     std::thread::spawn(move || {
@@ -900,6 +906,7 @@ fn http_m3_calendar_booking_end_to_end() {
         domain: Domain::with_defaults(MemStore::new()),
         dist: std::path::PathBuf::from("/nonexistent-dist"),
         provider: std::sync::Arc::new(intendant_core_domain::syncprov::SimulatedProvider::new()),
+        runner: std::sync::Arc::new(intendant_core_domain::agents::SimulatedRunner),
         signin_delivery: SignInDelivery::Dev,
     });
     std::thread::spawn(move || {
@@ -996,6 +1003,7 @@ fn http_m3_crm_end_to_end() {
         domain: Domain::with_defaults(MemStore::new()),
         dist: std::path::PathBuf::from("/nonexistent-dist"),
         provider: std::sync::Arc::new(intendant_core_domain::syncprov::SimulatedProvider::new()),
+        runner: std::sync::Arc::new(intendant_core_domain::agents::SimulatedRunner),
         signin_delivery: SignInDelivery::Dev,
     });
     std::thread::spawn(move || {
@@ -1099,6 +1107,7 @@ fn http_m3_imports_end_to_end() {
         domain: Domain::with_defaults(MemStore::new()),
         dist: std::path::PathBuf::from("/nonexistent-dist"),
         provider: std::sync::Arc::new(intendant_core_domain::syncprov::SimulatedProvider::new()),
+        runner: std::sync::Arc::new(intendant_core_domain::agents::SimulatedRunner),
         signin_delivery: SignInDelivery::Dev,
     });
     std::thread::spawn(move || {
@@ -1222,6 +1231,7 @@ fn http_m3_plans_and_export_end_to_end() {
         domain: Domain::with_defaults(MemStore::new()),
         dist: std::path::PathBuf::from("/nonexistent-dist"),
         provider: std::sync::Arc::new(intendant_core_domain::syncprov::SimulatedProvider::new()),
+        runner: std::sync::Arc::new(intendant_core_domain::agents::SimulatedRunner),
         signin_delivery: SignInDelivery::Dev,
     });
     std::thread::spawn(move || {

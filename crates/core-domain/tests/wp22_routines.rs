@@ -99,7 +99,13 @@ fn routines_start_enabled_and_tick_runs_them_once_with_catch_up_once() {
     assert!(routine.enabled, "start-enabled by default");
     // Miss three intervals; the tick still runs the routine once.
     rig.clock.advance(3 * HOUR);
-    let runs = rig.domain.tick_routines(&rig.owner_ctx).unwrap();
+    let runs = rig
+        .domain
+        .tick_routines(
+            &rig.owner_ctx,
+            &intendant_core_domain::agents::SimulatedRunner,
+        )
+        .unwrap();
     assert_eq!(
         runs.len(),
         1,
@@ -112,7 +118,14 @@ fn routines_start_enabled_and_tick_runs_them_once_with_catch_up_once() {
         .unwrap();
     assert_eq!(tasks.len(), 1);
     // Not due again immediately.
-    assert!(rig.domain.tick_routines(&rig.owner_ctx).unwrap().is_empty());
+    assert!(rig
+        .domain
+        .tick_routines(
+            &rig.owner_ctx,
+            &intendant_core_domain::agents::SimulatedRunner
+        )
+        .unwrap()
+        .is_empty());
 }
 
 #[test]
@@ -120,7 +133,13 @@ fn run_history_belongs_to_the_owner() {
     let rig = rig();
     let routine = schedule_routine(&rig, "DO task.create {\"title\": \"T\"}");
     rig.domain
-        .run_routine(&rig.owner_ctx, routine.id, "manual", None)
+        .run_routine(
+            &rig.owner_ctx,
+            routine.id,
+            "manual",
+            None,
+            &intendant_core_domain::agents::SimulatedRunner,
+        )
         .unwrap();
     let history = rig
         .domain
@@ -164,7 +183,13 @@ fn grant_intersect_persona_bounds_the_session() {
         .unwrap();
     let run = rig
         .domain
-        .run_routine(&rig.owner_ctx, routine.id, "manual", None)
+        .run_routine(
+            &rig.owner_ctx,
+            routine.id,
+            "manual",
+            None,
+            &intendant_core_domain::agents::SimulatedRunner,
+        )
         .unwrap();
     let session = rig
         .domain
@@ -185,7 +210,13 @@ fn gates_hold_without_standing_approval_and_are_covered_with_one() {
     let routine = schedule_routine(&rig, "DO mail.send {\"draft_id\": \"abc\"}");
     let run = rig
         .domain
-        .run_routine(&rig.owner_ctx, routine.id, "manual", None)
+        .run_routine(
+            &rig.owner_ctx,
+            routine.id,
+            "manual",
+            None,
+            &intendant_core_domain::agents::SimulatedRunner,
+        )
         .unwrap();
     let session = rig
         .domain
@@ -208,7 +239,13 @@ fn gates_hold_without_standing_approval_and_are_covered_with_one() {
         .unwrap();
     let run2 = rig
         .domain
-        .run_routine(&rig.owner_ctx, routine.id, "manual", None)
+        .run_routine(
+            &rig.owner_ctx,
+            routine.id,
+            "manual",
+            None,
+            &intendant_core_domain::agents::SimulatedRunner,
+        )
         .unwrap();
     let session2 = rig
         .domain
@@ -264,7 +301,13 @@ fn three_consecutive_failures_disable_the_routine() {
     for _ in 0..3 {
         let run = rig
             .domain
-            .run_routine(&rig.owner_ctx, routine.id, "manual", None)
+            .run_routine(
+                &rig.owner_ctx,
+                routine.id,
+                "manual",
+                None,
+                &intendant_core_domain::agents::SimulatedRunner,
+            )
             .unwrap();
         assert_eq!(run.state, RoutineRunState::Failed);
     }
@@ -274,7 +317,13 @@ fn three_consecutive_failures_disable_the_routine() {
     // A disabled routine's run is a recorded skip, not a session.
     let run = rig
         .domain
-        .run_routine(&rig.owner_ctx, routine.id, "manual", None)
+        .run_routine(
+            &rig.owner_ctx,
+            routine.id,
+            "manual",
+            None,
+            &intendant_core_domain::agents::SimulatedRunner,
+        )
         .unwrap();
     assert_eq!(run.state, RoutineRunState::Skipped);
 }
@@ -301,7 +350,11 @@ fn event_trigger_fires_once_and_the_watermark_advances() {
     // No events yet: nothing fires.
     assert!(rig
         .domain
-        .process_routine_events(&rig.owner_ctx, routine.id)
+        .process_routine_events(
+            &rig.owner_ctx,
+            routine.id,
+            &intendant_core_domain::agents::SimulatedRunner
+        )
         .unwrap()
         .is_none());
     rig.domain
@@ -309,13 +362,21 @@ fn event_trigger_fires_once_and_the_watermark_advances() {
         .unwrap();
     let run = rig
         .domain
-        .process_routine_events(&rig.owner_ctx, routine.id)
+        .process_routine_events(
+            &rig.owner_ctx,
+            routine.id,
+            &intendant_core_domain::agents::SimulatedRunner,
+        )
         .unwrap();
     assert!(run.is_some());
     // The watermark advanced: the same event never re-fires.
     assert!(rig
         .domain
-        .process_routine_events(&rig.owner_ctx, routine.id)
+        .process_routine_events(
+            &rig.owner_ctx,
+            routine.id,
+            &intendant_core_domain::agents::SimulatedRunner
+        )
         .unwrap()
         .is_none());
     let tasks: Vec<intendant_core_domain::tasks::Task> = rig

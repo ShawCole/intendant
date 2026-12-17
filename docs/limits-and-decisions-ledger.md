@@ -3537,3 +3537,59 @@ second sync a clean no-op. As with mail, a real
 external account is Shaw's credential step — the
 adapter is live in the shipped server, waiting on a
 credential_ref that names a real collection.
+
+## 272. Phase E item 35: the runner port and the fleet-seat adapter (2026-12-17)
+
+Shaw's call, made the same day the question was put to
+him as a brief: do not choose between a fleet seat and
+a model endpoint permanently — build the port, fleet
+adapter first, endpoint later behind the same port when
+Intendant must stand alone.
+
+Plan derivation now sits behind a RunnerPort in the
+domain, the way provider sync sits behind the
+ProviderPort. A runner receives the instruction and
+the method vocabulary (the protocol table restated) —
+no credentials, no invoker identity — and returns the
+session's fixed plan. Execution does not move: the
+domain runs whatever plan comes back through the same
+scope intersection and approval gates, and the session
+records which runner derived it. The built-in
+simulated runner (the DO-line templates) is the port's
+first implementation and stays as the default and the
+test double. The port governs the session entry points
+— the invoke route and routines (the driver threads it
+through). Two derivations stay in-domain by design:
+nested agent.invoke (its instruction is authored by an
+executing plan, and the fixed-plan invariant forbids
+re-targeting from content) and machine sessions (the
+paired agent's own bridge speaks the plan language
+already).
+
+The fleet adapter speaks one round trip: POST /plan
+with the instruction, workspace, and vocabulary; the
+seat answers a plan array, plan_text (parsed by the
+same templates), or an error. Endpoint and optional
+bearer token come from the server environment
+(FLEET_RUNNER_URL/_TOKEN); INTENDANT_RUNNER=fleet
+selects it, and selecting it without its endpoint is a
+startup error — never a silent fall-back to simulation.
+A seat that declines or cannot be reached fails the
+invocation with the reason and creates no session; a
+routine whose runner cannot derive records a failed
+run with finish_run's failure bookkeeping, so a
+failing seat disables a routine on the same terms as
+any other failure instead of retrying forever.
+
+Accepted against a local reference seat: the seat
+received the instruction and the vocabulary, its read
+executed and landed in the transcript, its gated
+mail.send parked in AwaitingApproval under the same
+gate a simulated plan faces, the session is stamped
+runner "fleet", and a declining seat surfaced as a
+runner error with no session created. The reference
+seat proves the protocol and the witness path; a real
+OrchestraOS seat bridge on the fleet side is the
+follow-on, and until one is configured the live
+deployment runs the simulated runner exactly as
+before.

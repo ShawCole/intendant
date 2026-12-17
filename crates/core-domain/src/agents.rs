@@ -4,8 +4,10 @@
 //! and its persona's scope — never the union, and never the
 //! invoker's access. Sessions execute a plan that is fixed at
 //! invocation: the plan comes from the invoker's instruction via
-//! the runner contract (the agent-host crate's simulated runner
-//! derives it by declared templates); content a session reads
+//! the runner contract (a RunnerPort derives it — the
+//! built-in simulated runner by declared templates, a real
+//! runner behind the same port since Phase E item 35);
+//! content a session reads
 //! while executing is data and cannot add, remove, or re-target a
 //! call. Approval gates (S20 4.4) are enforced here, in the
 //! domain, before dispatch — not by the runner.
@@ -266,6 +268,36 @@ impl<S: Store + BlobStore> Domain<S> {
         routine_id: Option<Id>,
         scope_cap: Option<Scope>,
     ) -> DomainResult<AgentSession> {
+        self.invoke_agent_with_runner(
+            ctx,
+            credential_id,
+            persona_id,
+            instruction,
+            plan,
+            task_id,
+            routine_id,
+            scope_cap,
+            "simulated",
+        )
+    }
+
+    /// invoke_agent with the executing runner's name stamped
+    /// on the session (Phase E, item 35): provenance for
+    /// which runner derived the plan, recorded in the
+    /// witness record.
+    #[allow(clippy::too_many_arguments)]
+    pub fn invoke_agent_with_runner(
+        &self,
+        ctx: &ActorContext,
+        credential_id: Id,
+        persona_id: Option<Id>,
+        instruction: &str,
+        plan: Vec<PlannedCall>,
+        task_id: Option<Id>,
+        routine_id: Option<Id>,
+        scope_cap: Option<Scope>,
+        runner_name: &str,
+    ) -> DomainResult<AgentSession> {
         let _guard = self.write_guard();
         let credential: ProtocolCredential = self
             .load(crate::coll::PROTOCOL_CREDENTIALS, &credential_id.to_hex())?
@@ -321,7 +353,7 @@ impl<S: Store + BlobStore> Domain<S> {
             routine_id,
             delegate_holder: None,
             connection_ref: None,
-            runner: "simulated".to_string(),
+            runner: runner_name.to_string(),
             result_summary: None,
             failure: None,
             created_at: self.now(),
@@ -892,6 +924,71 @@ impl<S: Store + BlobStore> Domain<S> {
             self.save_session(&session)?;
         }
         self.run_session(session.id)
+    }
+}
+
+// ------------------------------------------------------------ the runner port
+
+/// One method in the vocabulary a runner may plan with:
+/// the protocol method table, restated for the port.
+#[derive(Debug, Clone)]
+pub struct RunnerMethod {
+    pub name: String,
+    pub surface: String,
+    pub mutating: bool,
+}
+
+/// What a runner is asked to derive a plan from: the
+/// invoker's instruction and the method vocabulary. The
+/// runner sees no credentials and no invoker identity —
+/// execution stays in the domain, under the session's
+/// effective scope and the approval gates, whoever
+/// derived the plan.
+#[derive(Debug, Clone)]
+pub struct RunnerRequest {
+    pub instruction: String,
+    pub workspace_id: Id,
+    pub methods: Vec<RunnerMethod>,
+}
+
+/// The runner port (Phase E, item 35): plan derivation
+/// behind a contract, the way provider sync sits behind
+/// the ProviderPort. The domain executes whatever plan
+/// comes back through the same gates and scope checks,
+/// so a runner can only ever propose — the witness
+/// layer disposes.
+pub trait RunnerPort {
+    /// Provenance name stamped on the session.
+    fn name(&self) -> &str;
+    /// Derive the session's fixed plan from the request.
+    fn derive_plan(&self, request: &RunnerRequest) -> Result<Vec<PlannedCall>, String>;
+}
+
+/// The method vocabulary, from the protocol table.
+pub fn runner_vocabulary() -> Vec<RunnerMethod> {
+    crate::protocol::METHOD_TABLE
+        .iter()
+        .map(|(name, surface, mutating)| RunnerMethod {
+            name: name.to_string(),
+            surface: surface.to_string(),
+            mutating: *mutating,
+        })
+        .collect()
+}
+
+/// The built-in runner: plans derive from the
+/// instruction's DO lines by the declared templates
+/// (plan_from_instruction). Kept as the test double and
+/// the default wherever no real runner is configured.
+pub struct SimulatedRunner;
+
+impl RunnerPort for SimulatedRunner {
+    fn name(&self) -> &str {
+        "simulated"
+    }
+
+    fn derive_plan(&self, request: &RunnerRequest) -> Result<Vec<PlannedCall>, String> {
+        Ok(plan_from_instruction(&request.instruction))
     }
 }
 

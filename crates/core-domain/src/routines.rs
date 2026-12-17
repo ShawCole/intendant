@@ -313,6 +313,7 @@ impl<S: Store + BlobStore> Domain<S> {
         routine_id: Id,
         trigger_kind: &str,
         event_object: Option<Id>,
+        runner: &dyn crate::agents::RunnerPort,
     ) -> DomainResult<RoutineRun> {
         let routine = self.require_routine(ctx, routine_id)?;
         let started = self.now();
@@ -357,13 +358,60 @@ impl<S: Store + BlobStore> Domain<S> {
             }
             gate_note = Some(format!("{question} \u{2192} yes \u{2014} {basis}"));
         }
-        let mut plan: Vec<PlannedCall> = crate::agents::plan_from_instruction(&routine.instruction);
+        let mut plan: Vec<PlannedCall> = match runner.derive_plan(&crate::agents::RunnerRequest {
+            instruction: routine.instruction.clone(),
+            workspace_id: ctx.workspace_id,
+            methods: crate::agents::runner_vocabulary(),
+        }) {
+            Ok(plan) => plan,
+            Err(error) => {
+                // A runner that cannot derive records a
+                // failed run, with the same failure
+                // bookkeeping finish_run applies — the
+                // failure is visible in the run history,
+                // never silent.
+                let run = RoutineRun {
+                    id: self.new_id(),
+                    workspace_id: ctx.workspace_id,
+                    routine_id,
+                    session_id: None,
+                    trigger_kind: trigger_kind.to_string(),
+                    state: RoutineRunState::Failed,
+                    summary: format!("runner: {error}"),
+                    started_at: started,
+                    ended_at: Some(self.now()),
+                };
+                self.save(crate::coll::ROUTINE_RUNS, &run.id.to_hex(), &run)?;
+                self.emit(
+                    ctx.workspace_id,
+                    "routine.run_failed",
+                    None,
+                    serde_json::json!({
+                        "routine_id": routine.id.to_hex(),
+                        "run_id": run.id.to_hex(),
+                        "owner_id": routine.owner_id.to_hex(),
+                        "session_id": "",
+                    }),
+                )?;
+                let mut updated = routine.clone();
+                updated.last_run_at = Some(self.now());
+                updated.consecutive_failures += 1;
+                if updated.consecutive_failures >= FAILURE_THRESHOLD {
+                    updated.enabled = false;
+                    updated.disabled_reason = Some(format!(
+                        "disabled after {FAILURE_THRESHOLD} consecutive failed runs"
+                    ));
+                }
+                self.save(crate::coll::ROUTINES, &updated.id.to_hex(), &updated)?;
+                return Ok(run);
+            }
+        };
         if let Some(object_id) = event_object {
             for call in plan.iter_mut() {
                 bind_event_object(&mut call.params, &object_id.to_hex());
             }
         }
-        let mut session = self.invoke_agent(
+        let mut session = self.invoke_agent_with_runner(
             ctx,
             routine.credential_id,
             routine.persona_id,
@@ -372,6 +420,7 @@ impl<S: Store + BlobStore> Domain<S> {
             None,
             Some(routine_id),
             Some(routine.grant_scope.clone()),
+            runner.name(),
         )?;
         // A routine acts as its owner (Phase D, ledger 261):
         // the session runs in delegate mode, so member access
@@ -395,7 +444,10 @@ impl<S: Store + BlobStore> Domain<S> {
     /// under its owner's own context. This is what makes
     /// routines fire on their own; the server calls it on a
     /// timer. One owner's failure never stops the others.
-    pub fn drive_routines(&self) -> DomainResult<Vec<RoutineRun>> {
+    pub fn drive_routines(
+        &self,
+        runner: &dyn crate::agents::RunnerPort,
+    ) -> DomainResult<Vec<RoutineRun>> {
         let mut runs = Vec::new();
         let routines: Vec<Routine> = self.scan(crate::coll::ROUTINES, "")?;
         let mut owners: Vec<(Id, Id)> = Vec::new();
@@ -416,13 +468,14 @@ impl<S: Store + BlobStore> Domain<S> {
                 membership_id: membership.id,
                 role: membership.role,
             };
-            if let Ok(mut due) = self.tick_routines(&ctx) {
+            if let Ok(mut due) = self.tick_routines(&ctx, runner) {
                 runs.append(&mut due);
             }
             if let Ok(list) = self.list_routines(&ctx) {
                 for routine in list {
                     if matches!(routine.trigger, Trigger::Event { .. }) {
-                        if let Ok(Some(run)) = self.process_routine_events(&ctx, routine.id) {
+                        if let Ok(Some(run)) = self.process_routine_events(&ctx, routine.id, runner)
+                        {
                             runs.push(run);
                         }
                     }
@@ -499,7 +552,11 @@ impl<S: Store + BlobStore> Domain<S> {
     /// member. Catch-up is once: however many intervals were
     /// missed, a due Routine runs once and its next run is set
     /// from now.
-    pub fn tick_routines(&self, ctx: &ActorContext) -> DomainResult<Vec<RoutineRun>> {
+    pub fn tick_routines(
+        &self,
+        ctx: &ActorContext,
+        runner: &dyn crate::agents::RunnerPort,
+    ) -> DomainResult<Vec<RoutineRun>> {
         let mut runs = Vec::new();
         for routine in self.list_routines(ctx)? {
             if !routine.enabled {
@@ -511,7 +568,7 @@ impl<S: Store + BlobStore> Domain<S> {
             } = routine.trigger
             {
                 if self.now() >= next_run_at {
-                    let run = self.run_routine(ctx, routine.id, "schedule", None)?;
+                    let run = self.run_routine(ctx, routine.id, "schedule", None, runner)?;
                     let mut updated = self.require_routine(ctx, routine.id)?;
                     updated.trigger = Trigger::Schedule {
                         interval_millis,
@@ -533,6 +590,7 @@ impl<S: Store + BlobStore> Domain<S> {
         &self,
         ctx: &ActorContext,
         routine_id: Id,
+        runner: &dyn crate::agents::RunnerPort,
     ) -> DomainResult<Option<RoutineRun>> {
         let routine = self.require_routine(ctx, routine_id)?;
         let Trigger::Event {
@@ -575,7 +633,7 @@ impl<S: Store + BlobStore> Domain<S> {
         updated.event_watermark = head;
         self.save(crate::coll::ROUTINES, &updated.id.to_hex(), &updated)?;
         if matched && routine.enabled {
-            let run = self.run_routine(ctx, routine_id, "event", matched_object)?;
+            let run = self.run_routine(ctx, routine_id, "event", matched_object, runner)?;
             // Self-trigger suppression: the watermark advances
             // past the events the run itself produced, so a
             // Routine never fires on its own output.

@@ -40,10 +40,27 @@ fn main() {
     };
     let bind = std::env::var("BIND").unwrap_or_else(|_| "127.0.0.1:8080".to_string());
     let dist = std::env::var("UI_DIST").unwrap_or_else(|_| "apps/ui/dist".to_string());
+    // The runner (Phase E, item 35): INTENDANT_RUNNER=fleet
+    // routes plan derivation to a fleet seat; anything else
+    // keeps the built-in simulated runner. A fleet setting
+    // without its endpoint is a startup error, never a
+    // silent fall-back to simulation.
+    let runner: std::sync::Arc<dyn intendant_core_domain::agents::RunnerPort + Send + Sync> =
+        match std::env::var("INTENDANT_RUNNER").as_deref() {
+            Ok("fleet") => match intendant_server::fleet_runner::FleetSeatRunner::from_env() {
+                Ok(runner) => std::sync::Arc::new(runner),
+                Err(e) => {
+                    eprintln!("intendant-server: INTENDANT_RUNNER=fleet but {e}");
+                    std::process::exit(1);
+                }
+            },
+            _ => std::sync::Arc::new(intendant_core_domain::agents::SimulatedRunner),
+        };
     let app = Arc::new(App {
         domain: Domain::with_defaults(store),
         dist: dist.into(),
         provider: std::sync::Arc::new(intendant_server::imap_provider::DispatchProvider::new()),
+        runner: runner.clone(),
         signin_delivery,
     });
     let listener = match TcpListener::bind(&bind) {
@@ -64,7 +81,7 @@ fn main() {
             let driver_domain = Domain::with_defaults(driver_store);
             std::thread::spawn(move || loop {
                 std::thread::sleep(std::time::Duration::from_secs(5));
-                match driver_domain.drive_routines() {
+                match driver_domain.drive_routines(&*runner) {
                     Ok(runs) => {
                         if !runs.is_empty() {
                             eprintln!(

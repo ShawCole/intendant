@@ -3,6 +3,7 @@
 //! store boundary, workers, and provider integrations.
 
 pub mod caldav_provider;
+pub mod fleet_runner;
 pub mod http;
 pub mod imap_provider;
 pub mod pgstore;

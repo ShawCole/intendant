@@ -80,6 +80,7 @@ fn resolve_and_restore_over_http() {
         domain: Domain::with_defaults(MemStore::new()),
         dist: std::path::PathBuf::from("/nonexistent-dist"),
         provider: std::sync::Arc::new(intendant_core_domain::syncprov::SimulatedProvider::new()),
+        runner: std::sync::Arc::new(intendant_core_domain::agents::SimulatedRunner),
         signin_delivery: SignInDelivery::Dev,
     });
     std::thread::spawn(move || {

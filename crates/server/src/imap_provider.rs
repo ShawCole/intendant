@@ -85,6 +85,40 @@ impl<T: Read + Write> ReadWrite for T {}
 // post-quantum key exchange support; ring remains the
 // provider this build audits and ships.
 #[allow(deprecated)]
+/// connect() with a caller-set read timeout, for the
+/// fleet runner: a seat may think for minutes, where
+/// the mail protocols answer in seconds.
+pub(crate) fn connect_with_read_timeout(
+    host: &str,
+    port: u16,
+    tls: bool,
+    read_timeout_secs: u64,
+) -> Result<Box<dyn ReadWrite>, String> {
+    let tcp =
+        TcpStream::connect((host, port)).map_err(|e| format!("connect {host}:{port}: {e}"))?;
+    tcp.set_read_timeout(Some(std::time::Duration::from_secs(read_timeout_secs)))
+        .ok();
+    tcp.set_write_timeout(Some(IO_TIMEOUT)).ok();
+    if !tls {
+        return Ok(Box::new(tcp));
+    }
+    let mut roots = rustls::RootCertStore::empty();
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    let config = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .map_err(|e| format!("tls setup: {e}"))?
+    .with_root_certificates(roots)
+    .with_no_client_auth();
+    let server_name = rustls::pki_types::ServerName::try_from(host.to_string())
+        .map_err(|_| format!("invalid server name {host}"))?;
+    let conn = rustls::ClientConnection::new(Arc::new(config), server_name)
+        .map_err(|e| format!("tls setup: {e}"))?;
+    Ok(Box::new(rustls::StreamOwned::new(conn, tcp)))
+}
+
+#[allow(deprecated)]
 pub(crate) fn connect(host: &str, port: u16, tls: bool) -> Result<Box<dyn ReadWrite>, String> {
     let tcp =
         TcpStream::connect((host, port)).map_err(|e| format!("connect {host}:{port}: {e}"))?;
