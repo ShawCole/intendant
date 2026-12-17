@@ -2,6 +2,7 @@
 //! plus its transports, the PostgreSQL implementation of the
 //! store boundary, workers, and provider integrations.
 
+pub mod caldav_provider;
 pub mod http;
 pub mod imap_provider;
 pub mod pgstore;

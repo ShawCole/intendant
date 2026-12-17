@@ -3496,3 +3496,44 @@ January and 13:00 in July — the hour moves with the
 season, as it should — and an import straddling
 spring-forward lands 09:00 at 14:00 UTC before the
 transition and 13:00 UTC after it.
+
+## 271. Phase E item 33: the CalDAV calendar adapter (2026-12-17)
+
+The calendar sibling of ledger 269's mail adapter,
+behind the same port and dispatcher (provider name
+"caldav"), hand-rolled over the same TLS transport:
+PROPFIND Depth:1 for etags, GET for changed resources,
+a minimal HTTP client with Basic auth and chunked
+decoding. iCalendar parsing handles line unfolding,
+TZID times (resolved through ledger 270's tz database —
+a New York 09:00 lands at 13:00 UTC in July), UTC and
+all-day forms, TRANSPARENT as free, PARTSTAT responses,
+and STATUS:CANCELLED.
+
+The checkpoint is the resource map itself — href to
+{etag, last payloads} — so a resource that vanishes
+re-emits its last known event as a cancellation with
+its fields intact, rather than blanking it on the way
+out. Credentials follow the mail rule: credential_ref
+names CALDAV_<REF>_URL/_USER/_PASS/_TLS in the server
+environment. Submissions are refused with the reason
+stated: no domain path submits on a calendar connection
+in this build — bookings write domain events directly.
+
+Stated limits: recurring events ingest as their master
+record only (expansion is a separate decision, and the
+domain has its own series machinery); floating times
+(no zone, no Z) are read as UTC; one collection per
+stream, the stream object being the collection path
+under the base URL.
+
+Accepted against a local file-driven CalDAV server
+(etags are content hashes; editing or deleting a file
+is a provider-side change): backfill of two events with
+correct instants and free/busy, an etag change
+re-ingested under its new title, a deletion landing as
+a stored cancellation with the title intact, and a
+second sync a clean no-op. As with mail, a real
+external account is Shaw's credential step — the
+adapter is live in the shipped server, waiting on a
+credential_ref that names a real collection.

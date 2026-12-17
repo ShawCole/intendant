@@ -78,14 +78,14 @@ fn config_for(connection: &ProviderConnection) -> Result<MailServerConfig, Strin
 
 // ------------------------------------------------------------ transport
 
-trait ReadWrite: Read + Write {}
+pub(crate) trait ReadWrite: Read + Write {}
 impl<T: Read + Write> ReadWrite for T {}
 
 // rustls marks ring's default_provider deprecated over
 // post-quantum key exchange support; ring remains the
 // provider this build audits and ships.
 #[allow(deprecated)]
-fn connect(host: &str, port: u16, tls: bool) -> Result<Box<dyn ReadWrite>, String> {
+pub(crate) fn connect(host: &str, port: u16, tls: bool) -> Result<Box<dyn ReadWrite>, String> {
     let tcp =
         TcpStream::connect((host, port)).map_err(|e| format!("connect {host}:{port}: {e}"))?;
     tcp.set_read_timeout(Some(IO_TIMEOUT)).ok();
@@ -685,7 +685,7 @@ impl SmtpClient {
     }
 }
 
-fn base64_encode(input: &[u8]) -> String {
+pub(crate) fn base64_encode(input: &[u8]) -> String {
     const TABLE: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();
     for chunk in input.chunks(3) {
@@ -921,6 +921,7 @@ impl ProviderPort for ImapProvider {
 pub struct DispatchProvider {
     simulated: SimulatedProvider,
     imap: ImapProvider,
+    caldav: crate::caldav_provider::CalDavProvider,
 }
 
 impl DispatchProvider {
@@ -928,6 +929,7 @@ impl DispatchProvider {
         DispatchProvider {
             simulated: SimulatedProvider::new(),
             imap: ImapProvider,
+            caldav: crate::caldav_provider::CalDavProvider,
         }
     }
 }
@@ -947,6 +949,8 @@ impl ProviderPort for DispatchProvider {
     ) -> Result<BackfillPage, String> {
         if connection.provider == "imap" {
             self.imap.fetch_backfill_page(connection, stream, cursor)
+        } else if connection.provider == "caldav" {
+            self.caldav.fetch_backfill_page(connection, stream, cursor)
         } else {
             self.simulated
                 .fetch_backfill_page(connection, stream, cursor)
@@ -961,6 +965,8 @@ impl ProviderPort for DispatchProvider {
     ) -> Result<Vec<ProviderChange>, String> {
         if connection.provider == "imap" {
             self.imap.fetch_changes(connection, stream, checkpoint)
+        } else if connection.provider == "caldav" {
+            self.caldav.fetch_changes(connection, stream, checkpoint)
         } else {
             self.simulated.fetch_changes(connection, stream, checkpoint)
         }
@@ -973,6 +979,8 @@ impl ProviderPort for DispatchProvider {
     ) -> Result<String, String> {
         if connection.provider == "imap" {
             self.imap.head_checkpoint(connection, stream)
+        } else if connection.provider == "caldav" {
+            self.caldav.head_checkpoint(connection, stream)
         } else {
             self.simulated.head_checkpoint(connection, stream)
         }
@@ -987,6 +995,9 @@ impl ProviderPort for DispatchProvider {
     ) -> SubmitOutcome {
         if connection.provider == "imap" {
             self.imap.submit(connection, kind, idempotency_key, payload)
+        } else if connection.provider == "caldav" {
+            self.caldav
+                .submit(connection, kind, idempotency_key, payload)
         } else {
             self.simulated
                 .submit(connection, kind, idempotency_key, payload)
@@ -996,6 +1007,8 @@ impl ProviderPort for DispatchProvider {
     fn revoke(&self, connection: &ProviderConnection) -> Result<(), String> {
         if connection.provider == "imap" {
             self.imap.revoke(connection)
+        } else if connection.provider == "caldav" {
+            self.caldav.revoke(connection)
         } else {
             self.simulated.revoke(connection)
         }
