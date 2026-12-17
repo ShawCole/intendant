@@ -3454,3 +3454,45 @@ idempotency-derived Message-ID. What this does not
 prove is a real external account — that step needs a
 mailbox and its app password in the server environment
 under a credential_ref, which is the owner's to place.
+
+## 270. Phase E item 34: a real time-zone database (2026-12-17)
+
+Fixed offsets are gone wherever a zone is what the
+user means. A new tz module in the domain parses the
+system zoneinfo database (TZif v1/v2, TZDIR honoured,
+parsed zones cached) and answers offset-at-instant,
+local-midnight, wall-clock rendering, and local-to-UTC
+conversion with the gap and overlap rules stated in
+its header: a nonexistent spring-forward time resolves
+with the post-gap offset, an ambiguous fall-back time
+to its first occurrence. The POSIX footer string is
+not evaluated — instants beyond a file's last recorded
+transition keep that offset; modern tzdata records
+transitions decades out, and neither bookings nor
+imports reach there.
+
+Booking links carry a zone (an IANA name, defaulted to
+"UTC" for links created before zones existed, which
+reproduces their published behaviour exactly — the
+window was previously defined as minutes from midnight
+UTC). The window and the weekday are now read in the
+link's zone: the caller names a calendar date, and the
+host's day is that date in the host's zone. Unknown
+zone names are refused at creation. Import plans
+likewise accept a zone name beside the fixed offset;
+when set, timezone-less datetimes convert through the
+database (bare epoch values are instants already and
+are never shifted), and a task due date's stored offset
+is the zone's offset on that date.
+
+Verified two ways. Unit tests against values
+cross-checked with Python's zoneinfo on the same
+tzdata: New York -300/-240 across DST, Cancun -300
+year-round, Sydney +660/+600 inverted, local midnights
+in New York and Sydney, the 2026 gap and overlap
+instants. Live: a Cancun link's 9:00 window opens at
+14:00 UTC; a New York link's opens at 14:00 UTC in
+January and 13:00 in July — the hour moves with the
+season, as it should — and an import straddling
+spring-forward lands 09:00 at 14:00 UTC before the
+transition and 13:00 UTC after it.

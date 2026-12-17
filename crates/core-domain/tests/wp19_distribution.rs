@@ -397,6 +397,7 @@ fn test_export_round_trips_through_an_import() {
             vec![],
             vec![],
             0,
+            None,
             "USD",
             DuplicatePolicy::Skip,
             false,

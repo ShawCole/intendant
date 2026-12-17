@@ -129,6 +129,7 @@ fn make_link(
             1020,
             vec![2], // Tuesdays
             questions,
+            "UTC",
         )
         .unwrap()
 }

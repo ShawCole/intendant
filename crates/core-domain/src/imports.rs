@@ -116,6 +116,12 @@ pub struct ImportPlan {
     /// for timezone-less source times.
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub timezone_offset_minutes: i64,
+    /// The importer's IANA zone for timezone-less source
+    /// times (Phase E item 34). When set, it wins over the
+    /// fixed offset: local times convert through the real
+    /// tz database, correctly across DST transitions.
+    #[serde(default)]
+    pub timezone: Option<String>,
     pub currency: String,
     pub duplicate_policy: DuplicatePolicy,
     pub notify_assignees: bool,
@@ -251,6 +257,26 @@ fn parse_date(raw: &str) -> DomainResult<(i64, i64, i64)> {
     }
 }
 
+/// Parse a source datetime for a plan: through the
+/// plan's zone when it names one (real tz rules), else
+/// at the plan's fixed offset. Bare epoch-millisecond
+/// values are instants already and never zone-shifted.
+fn parse_plan_datetime_ms(raw: &str, plan: &ImportPlan) -> DomainResult<i64> {
+    if let Some(zone_name) = &plan.timezone {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() && trimmed.chars().all(|c| c.is_ascii_digit() || c == '-') {
+            if let Ok(ms) = trimmed.parse::<i64>() {
+                return Ok(ms);
+            }
+        }
+        let zone = crate::tz::load_zone(zone_name)
+            .ok_or_else(|| DomainError::validation(format!("unknown time zone: {zone_name}")))?;
+        let local_ms = parse_local_datetime_ms(raw, 0)?;
+        return Ok(crate::tz::local_to_utc_ms(&zone, local_ms));
+    }
+    parse_local_datetime_ms(raw, plan.timezone_offset_minutes)
+}
+
 fn parse_local_datetime_ms(raw: &str, offset_minutes: i64) -> DomainResult<i64> {
     let raw = raw.trim();
     if !raw.is_empty() && raw.chars().all(|c| c.is_ascii_digit() || c == '-') {
@@ -357,11 +383,19 @@ impl<S: Store> Domain<S> {
         defaults: Vec<(String, String)>,
         ignored_fields: Vec<String>,
         timezone_offset_minutes: i64,
+        timezone: Option<String>,
         currency: &str,
         duplicate_policy: DuplicatePolicy,
         notify_assignees: bool,
         objects: Vec<ImportObject>,
     ) -> DomainResult<ImportPlan> {
+        if let Some(zone) = &timezone {
+            if crate::tz::load_zone(zone).is_none() {
+                return Err(DomainError::validation(format!(
+                    "unknown time zone: {zone}"
+                )));
+            }
+        }
         if objects.is_empty() {
             return Err(DomainError::validation(
                 "an import plan stages at least one object",
@@ -474,6 +508,7 @@ impl<S: Store> Domain<S> {
             defaults,
             ignored_fields,
             timezone_offset_minutes,
+            timezone,
             currency: if currency.is_empty() {
                 "USD".to_string()
             } else {
@@ -559,9 +594,7 @@ impl<S: Store> Domain<S> {
                 parse_date(raw)?;
                 Ok(CellValue::Date(raw.to_string()))
             }
-            FieldType::DateTime => {
-                parse_local_datetime_ms(raw, plan.timezone_offset_minutes).map(CellValue::DateTime)
-            }
+            FieldType::DateTime => parse_plan_datetime_ms(raw, plan).map(CellValue::DateTime),
             FieldType::Select => {
                 let option = field
                     .options
@@ -1011,11 +1044,20 @@ impl<S: Store> Domain<S> {
                     }
                 }
                 if let Some(due) = Self::mapped_value(plan, object, "due_date") {
-                    parse_date(due)?;
+                    let (dy, dm, dd) = parse_date(due)?;
+                    let tz_offset_minutes =
+                        match &plan.timezone {
+                            Some(zone_name) => crate::tz::local_midnight_utc_ms(
+                                zone_name, dy, dm as u32, dd as u32,
+                            )
+                            .and_then(|midnight| crate::tz::offset_minutes_at(zone_name, midnight))
+                            .unwrap_or(plan.timezone_offset_minutes),
+                            None => plan.timezone_offset_minutes,
+                        };
                     create.due_date = Some(crate::tasks::TaskDate {
                         date: due.to_string(),
                         time: None,
-                        tz_offset_minutes: plan.timezone_offset_minutes as i32,
+                        tz_offset_minutes: tz_offset_minutes as i32,
                     });
                 }
                 let task = self.create_task(ctx, create)?;

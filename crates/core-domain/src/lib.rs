@@ -41,6 +41,7 @@ pub mod shell;
 pub mod skills;
 pub mod syncprov;
 pub mod tasks;
+pub mod tz;
 
 pub use files::CollectionView;
 pub use foundation::{

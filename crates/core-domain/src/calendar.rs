@@ -142,6 +142,10 @@ pub enum BookingLinkKind {
     Team,
 }
 
+fn default_link_timezone() -> String {
+    "UTC".to_string()
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "ts",
@@ -165,9 +169,14 @@ pub struct BookingLinkRec {
     pub title: String,
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub duration_minutes: i64,
-    /// Bookable window within a day, minutes from midnight UTC of
-    /// the host's day as published (see the module note in the
-    /// brief on zones).
+    /// The host's IANA time zone (Phase E item 34). The
+    /// bookable window below is wall-clock in this zone;
+    /// links created before zones existed read "UTC",
+    /// which reproduces their original behaviour exactly.
+    #[serde(default = "default_link_timezone")]
+    pub timezone: String,
+    /// Bookable window within a day, minutes from midnight
+    /// in the link's zone.
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub window_start_minute: i64,
     #[cfg_attr(feature = "ts", ts(type = "number"))]
@@ -217,6 +226,13 @@ pub fn render_wall_clock(ms: i64, utc_offset_minutes: i64) -> String {
     let hour = day / 3_600_000;
     let minute = (day % 3_600_000) / 60_000;
     format!("{hour:02}:{minute:02}")
+}
+
+/// Render an instant as a wall-clock time in a named
+/// IANA zone (Phase E item 34: the real tz database, not
+/// a fixed offset). None when the zone does not exist.
+pub fn render_wall_clock_in_zone(ms: i64, zone_name: &str) -> Option<String> {
+    crate::tz::render_in_zone(ms, zone_name)
 }
 
 impl<S: Store + BlobStore> Domain<S> {
@@ -675,7 +691,13 @@ impl<S: Store + BlobStore> Domain<S> {
         window_end_minute: i64,
         weekdays: Vec<u8>,
         questions: Vec<BookingQuestion>,
+        timezone: &str,
     ) -> DomainResult<BookingLinkRec> {
+        if crate::tz::load_zone(timezone).is_none() {
+            return Err(DomainError::validation(format!(
+                "unknown time zone: {timezone}"
+            )));
+        }
         let connection = self
             .provider_connection(connection_id)?
             .ok_or_else(|| DomainError::not_found("calendar connection not found"))?;
@@ -699,6 +721,7 @@ impl<S: Store + BlobStore> Domain<S> {
             assigned_member_id,
             title: title.to_string(),
             duration_minutes,
+            timezone: timezone.to_string(),
             window_start_minute,
             window_end_minute,
             weekdays,
@@ -793,12 +816,28 @@ impl<S: Store + BlobStore> Domain<S> {
             }
         }
         self.require_host_calendar_available(&link)?;
-        if !link.weekdays.contains(&weekday_of(day_start_ms)) {
+        // The caller names a calendar date (as the UTC
+        // midnight of that date); the host's day is that
+        // same date in the link's zone (Phase E item 34).
+        // For a "UTC" link this is exactly the old
+        // behaviour.
+        let zone = crate::tz::load_zone(&link.timezone).ok_or_else(|| {
+            DomainError::validation(format!("unknown time zone: {}", link.timezone))
+        })?;
+        let (y, m, d) = crate::tz::civil_from_days(day_start_ms.div_euclid(DAY_MS));
+        if !link
+            .weekdays
+            .contains(&crate::tz::weekday_from_days(crate::tz::days_from_civil(
+                y, m, d,
+            )))
+        {
             return Ok(Vec::new());
         }
+        let day_local =
+            crate::tz::local_to_utc_ms(&zone, crate::tz::days_from_civil(y, m, d) * DAY_MS);
         let host = self.link_host(&link);
-        let window_start = day_start_ms + link.window_start_minute * 60_000;
-        let window_end = day_start_ms + link.window_end_minute * 60_000;
+        let window_start = day_local + link.window_start_minute * 60_000;
+        let window_end = day_local + link.window_end_minute * 60_000;
         let busy = self.availability(link.workspace_id, host, window_start, window_end)?;
         let mut free: Vec<(i64, i64)> = Vec::new();
         let mut cursor = window_start;

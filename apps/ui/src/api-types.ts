@@ -50,9 +50,15 @@ export type BookingLinkRec = { item_id: string, workspace_id: string, owner_user
  */
 assigned_member_id: string | null, title: string, duration_minutes: number, 
 /**
- * Bookable window within a day, minutes from midnight UTC of
- * the host's day as published (see the module note in the
- * brief on zones).
+ * The host's IANA time zone (Phase E item 34). The
+ * bookable window below is wall-clock in this zone;
+ * links created before zones existed read "UTC",
+ * which reproduces their original behaviour exactly.
+ */
+timezone: string, 
+/**
+ * Bookable window within a day, minutes from midnight
+ * in the link's zone.
  */
 window_start_minute: number, window_end_minute: number, 
 /**
@@ -347,7 +353,14 @@ ignored_fields: Array<string>,
  * The importer's stated offset from UTC, in minutes, used
  * for timezone-less source times.
  */
-timezone_offset_minutes: number, currency: string, duplicate_policy: DuplicatePolicy, notify_assignees: boolean, objects: Array<ImportObject>, executed: boolean, created_at: number, };
+timezone_offset_minutes: number, 
+/**
+ * The importer's IANA zone for timezone-less source
+ * times (Phase E item 34). When set, it wins over the
+ * fixed offset: local times convert through the real
+ * tz database, correctly across DST transitions.
+ */
+timezone: string | null, currency: string, duplicate_policy: DuplicatePolicy, notify_assignees: boolean, objects: Array<ImportObject>, executed: boolean, created_at: number, };
 
 export type ImportPlanResponse = { plan: ImportPlan, };
 

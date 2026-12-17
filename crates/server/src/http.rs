@@ -2787,6 +2787,7 @@ impl<S: Store + BlobStore> App<S> {
                         defaults,
                         ignored_fields,
                         body["timezone_offset_minutes"].as_i64().unwrap_or(0),
+                        body["timezone"].as_str().map(|s| s.to_string()),
                         body["currency"].as_str().unwrap_or("USD"),
                         policy,
                         body["notify_assignees"].as_bool().unwrap_or(false),
@@ -3232,6 +3233,7 @@ impl<S: Store + BlobStore> App<S> {
                         body["window_end_minute"].as_i64().unwrap_or(1020),
                         weekdays,
                         Vec::new(),
+                        body["timezone"].as_str().unwrap_or("UTC"),
                     )
                     .map_err(domain_error)?;
                 ok(BookingLinkResponse { link })
