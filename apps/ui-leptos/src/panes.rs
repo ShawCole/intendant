@@ -3047,7 +3047,11 @@ pub fn TasksPane(initial_arg: Option<String>) -> impl IntoView {
                     .into_iter()
                     .map(|f| {
                         view! {
-                            <button class="nav" on:click=move |_| set_form.set(f)>
+                            <button
+                                class="nav"
+                                class:active=move || form.get() == f
+                                on:click=move |_| set_form.set(f)
+                            >
                                 {f}
                             </button>
                         }
@@ -5246,6 +5250,12 @@ pub fn CalendarPane() -> impl IntoView {
                     let start = cal_month_grid_start(anchor.get());
                     let anchor_now = anchor.get();
                     view! {
+                        <div class="cal-weekdays">
+                            {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+                                .iter()
+                                .map(|d| view! { <span>{*d}</span> })
+                                .collect::<Vec<_>>()}
+                        </div>
                         <div class="cal-month">
                             {(0..42)
                                 .map(|i| {
@@ -5261,11 +5271,15 @@ pub fn CalendarPane() -> impl IntoView {
                                     let shown = day_events.into_iter().take(3).collect::<Vec<_>>();
                                     let in_month = cal_date(day).get_month()
                                         == cal_date(anchor_now).get_month();
+                                    let is_today = cal_same_day(day, today_start);
                                     view! {
-                                        <div class=if in_month {
-                                            "cal-cell"
-                                        } else {
-                                            "cal-cell cal-cell-out"
+                                        <div class=match (in_month, is_today) {
+                                            (true, true) => "cal-cell cal-cell-today",
+                                            (true, false) => "cal-cell",
+                                            (false, true) => {
+                                                "cal-cell cal-cell-out cal-cell-today"
+                                            }
+                                            (false, false) => "cal-cell cal-cell-out",
                                         }>
                                             <div class="cal-cell-head">
                                                 {cal_date(day).get_date().to_string()}
@@ -9927,7 +9941,7 @@ pub fn WorkflowsPane() -> impl IntoView {
                 let list = routines.get();
                 if list.is_empty() {
                     view! {
-                        <p class="muted">
+                        <p class="pane-empty">
                             "No workflows yet — create one on the Routines surface."
                         </p>
                     }
@@ -10039,7 +10053,7 @@ pub fn WorkflowsPane() -> impl IntoView {
                 let session = session_steps.clone();
                 let list = runs.get();
                 if list.is_empty() {
-                    view! { <p class="muted">"No runs yet."</p> }.into_any()
+                    view! { <p class="pane-empty">"No runs yet."</p> }.into_any()
                 } else {
                     view! {
                         <div>

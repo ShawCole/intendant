@@ -457,7 +457,7 @@ pub fn AgentsPane(initial_arg: Option<String>, nav: Nav) -> impl IntoView {
                     let creds = credentials.get();
                     if creds.is_empty() {
                         return view! {
-                            <p class="muted">"No agents yet — create one to put an agent to work."</p>
+                            <p class="pane-empty">"No agents yet — create one to put an agent to work."</p>
                         }
                             .into_any();
                     }
@@ -762,7 +762,7 @@ pub fn AgentsPane(initial_arg: Option<String>, nav: Nav) -> impl IntoView {
                 {move || {
                     let rows = personas.get();
                     if rows.is_empty() {
-                        return view! { <p class="muted">"No personas yet."</p> }.into_any();
+                        return view! { <p class="pane-empty">"No personas yet."</p> }.into_any();
                     }
                     rows.into_iter()
                         .map(|p| {
@@ -818,7 +818,7 @@ pub fn AgentsPane(initial_arg: Option<String>, nav: Nav) -> impl IntoView {
                 {move || {
                     let rows = sessions.get();
                     if rows.is_empty() {
-                        return view! { <p class="muted">"No sessions yet."</p> }.into_any();
+                        return view! { <p class="pane-empty">"No sessions yet."</p> }.into_any();
                     }
                     let nav_open = nav_list.clone();
                     rows.into_iter()
@@ -1482,7 +1482,7 @@ pub fn ApprovalsPane(nav: Nav) -> impl IntoView {
                     let rows = approvals.get();
                     if rows.is_empty() {
                         return view! {
-                            <p class="muted">
+                            <p class="pane-empty">
                                 {if loaded.get() {
                                     "Nothing needs you."
                                 } else {
@@ -2248,6 +2248,7 @@ pub fn RoutinesPane(initial_arg: Option<String>, nav: Nav) -> impl IntoView {
                 </label>
                 <button
                     type="button"
+                    class="primary"
                     on:click=move |_| {
                         let session = session_create.clone();
                         let act = act_create.clone();

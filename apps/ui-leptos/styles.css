@@ -53,7 +53,7 @@
   font: inherit;
   font-size: var(--text-sm);
   font-weight: var(--weight-medium);
-  transition: background var(--motion-fast) ease;
+  transition: background var(--motion-fast) var(--ease-out);
 }
 
 .tabs button:hover,
@@ -279,7 +279,7 @@
 
 .signin .ws-option:hover {
   background: var(--color-accent-wash);
-  border-color: var(--color-accent);
+  border-color: var(--color-accent-primary);
 }
 
 .signin .ws-divider {
@@ -299,6 +299,7 @@
 
 .surface {
   padding: var(--space-4) var(--space-5) var(--space-6);
+  line-height: var(--leading-normal);
 }
 
 /* Section structure. */
@@ -360,7 +361,7 @@
   font-weight: var(--weight-medium);
   cursor: pointer;
   white-space: nowrap;
-  transition: background var(--motion-fast) ease;
+  transition: background var(--motion-fast) var(--ease-out);
 }
 
 .surface button:not([class*="cmp-"]):hover:not(:disabled) {
@@ -463,8 +464,8 @@
   font-size: var(--text-sm);
   box-sizing: border-box;
   transition:
-    border-color var(--motion-fast) ease,
-    box-shadow var(--motion-fast) ease;
+    border-color var(--motion-fast) var(--ease-out),
+    box-shadow var(--motion-fast) var(--ease-out);
 }
 
 .surface input:not([class*="cmp-"]):focus,
@@ -505,14 +506,22 @@
 }
 
 /* Composed empty states: a quiet block on the raised surface,
-   centred, in place of a bare line of text. */
+   centred, in place of a bare line of text. UI quality pass
+   (ledger 273): the block previously rendered as a solid grey
+   slab, which read as a disabled region rather than an empty
+   state. It is now a dashed outline on the base surface —
+   visibly a place where content will land — with deeper
+   padding. The witness and legacy panes' bare "No X yet"
+   lines were moved onto this class in the same pass. */
 .pane-empty {
-  background: var(--color-surface-raised);
+  background: transparent;
+  border: 1.5px dashed var(--color-border-strong);
   border-radius: var(--radius-lg);
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
+  line-height: var(--leading-normal);
   text-align: center;
-  padding: var(--space-6) var(--space-4);
+  padding: var(--space-8) var(--space-4);
   margin: 0 0 var(--space-3);
 }
 
@@ -542,6 +551,84 @@
   font-weight: var(--weight-semibold);
   padding: 0 var(--space-2);
   margin-left: var(--space-2);
+}
+
+/* ------------------------------------------------ UI quality pass
+   (ledger 273): the controls the Wave 1 rehabilitation could
+   not reach — file inputs, native select chevrons, and the
+   Tasks view switcher's missing current-view state. */
+
+/* File inputs: the raw browser control ("Choose File / No
+   file chosen") was the last piece of native chrome on the
+   product surfaces (Files, Imports). The input is now a
+   dashed dropzone area and its selector button takes the
+   secondary-button treatment. The whole area is the label —
+   clicking anywhere opens the picker, as before. */
+.surface input[type="file"] {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1.5px dashed var(--color-border-strong);
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+  background: var(--color-surface-raised);
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+  transition:
+    border-color var(--motion-fast) var(--ease-out),
+    background var(--motion-fast) var(--ease-out);
+}
+
+.surface input[type="file"]:hover {
+  border-color: var(--color-accent-primary);
+  background: var(--color-accent-wash);
+}
+
+.surface input[type="file"]::file-selector-button {
+  background: var(--color-surface-overlay);
+  color: var(--color-text-primary);
+  border: 1px solid var(--color-border-default);
+  box-shadow: var(--shadow-sm);
+  border-radius: var(--radius-md);
+  padding: var(--space-1) var(--space-3);
+  margin-right: var(--space-3);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+/* Selects keep the field treatment but lose the native
+   chevron: a token-coloured chevron is drawn as a background
+   glyph and the native arrow is suppressed, so a select
+   reads as the product's control in both themes. */
+.surface select:not([class*="cmp-"]) {
+  appearance: none;
+  -webkit-appearance: none;
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 12px 12px;
+  padding-right: var(--space-7);
+}
+
+[data-theme="light"] .surface select:not([class*="cmp-"]) {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23676d75' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+
+[data-theme="dark"] .surface select:not([class*="cmp-"]) {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238f959e' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+
+/* Tasks view switcher: the current view's pill now carries
+   the selection wash (the markup gained the active class in
+   the same pass; before it, no pill ever showed which view
+   was on screen). */
+.surface .row button.nav.active {
+  background: var(--color-selected-wash);
+  border-color: transparent;
+  box-shadow: none;
+  font-weight: var(--weight-semibold);
 }
 
 /* Reaction chips: small pills, not full buttons. */

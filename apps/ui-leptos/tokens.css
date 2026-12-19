@@ -39,7 +39,13 @@
   --color-border-strong: rgba(24, 24, 30, 0.17);
   --color-text-primary: #1a1d21;
   --color-text-secondary: #5b6068;
-  --color-text-tertiary: #969ca5;
+  /* Tertiary darkened in the UI quality pass (ledger 273):
+     #969ca5 measured 2.76:1 on white / 2.52:1 on raised —
+     unreadable at the 11–13px sizes this token colours.
+     #676d75 measures 5.22:1 on white, 4.75:1 on raised,
+     4.32:1 on the rail, and still sits a clear step below
+     secondary (6.33:1). */
+  --color-text-tertiary: #676d75;
   /* Accent: the product's primary-action blue. hover is one
      step deeper; wash is the accent at selection strength,
      used for active navigation and selected rows. */
@@ -95,7 +101,11 @@
   --color-border-strong: rgba(255, 255, 255, 0.16);
   --color-text-primary: #eceef1;
   --color-text-secondary: #a3a8b0;
-  --color-text-tertiary: #6d7278;
+  /* Tertiary lightened in the UI quality pass (ledger 273):
+     #6d7278 measured 3.66:1 on the base surface. #8f959e
+     measures 5.88:1 on base, 6.26:1 on raised, 5.33:1 on
+     overlay, a clear step below secondary (7.43:1). */
+  --color-text-tertiary: #8f959e;
   --color-accent-primary: #4c6fe0;
   --color-accent-hover: #5d7fe6;
   --color-accent-on-primary: #ffffff;
@@ -166,4 +176,21 @@
   --radius-full: 999px;
   --motion-fast: 120ms;
   --motion-base: 200ms;
+  --motion-slow: 320ms;
+  /* Easing curves (UI quality pass, ledger 273). Before this
+     pass the UI had no easing tokens at all — every transition
+     ran on the browser's default `ease`, which starts slow and
+     ends slower; modern surfaces decelerate into place.
+     ease-out is the workhorse (hovers, entrances), ease-in-out
+     is for movement between two visible states (panel slides,
+     drags settling), ease-in is for exits only. */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --ease-in: cubic-bezier(0.55, 0, 1, 0.45);
+  /* Line-height scale (same pass): components previously set
+     one-off line-heights or inherited the browser's ~1.15–1.2,
+     which reads cramped at the product's text sizes. */
+  --leading-tight: 1.3;
+  --leading-normal: 1.5;
+  --leading-relaxed: 1.65;
 }
