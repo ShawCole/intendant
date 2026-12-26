@@ -73,7 +73,7 @@ fn inbox_wake_label(millis: i64) -> String {
 #[component]
 pub fn InboxPane(initial_view: String, active: Signal<bool>, nav: crate::app::Nav) -> impl IntoView {
     let session = session();
-    let (view, set_view) = signal(initial_view);
+    let (view, _set_view) = signal(initial_view);
     let (entries, set_entries) = signal(Vec::<InboxEntryView>::new());
     let (selected, set_selected) = signal(0usize);
     let (error, set_error) = signal(Option::<String>::None);
@@ -214,26 +214,20 @@ pub fn InboxPane(initial_view: String, active: Signal<bool>, nav: crate::app::Na
         on_cleanup(move || alive.store(false, Ordering::Relaxed));
     }
 
-    let views = ["default", "signal", "noise", "snoozed", "done"];
     view! {
         <div class="surface">
-            <div class="tabs">
-                {views
-                    .iter()
-                    .map(|v| {
-                        let v = *v;
-                        view! {
-                            <button
-                                class=move || if view.get() == v { "tab active" } else { "tab" }
-                                on:click=move |_| set_view.set(v.to_string())
-                            >
-                                {v}
-                            </button>
-                        }
-                    })
-                    .collect::<Vec<_>>()}
+            <div class="row inbox-actions">
+                <span class="muted">
+                    {move || match view.get().as_str() {
+                        "signal" => "Signal — what likely needs you",
+                        "noise" => "Noise — classified low priority",
+                        "snoozed" => "Snoozed — parked until they wake",
+                        "done" => "Done — triaged away",
+                        _ => "Default — everything, newest first",
+                    }}
+                </span>
                 <button
-                    class="tab"
+                    class="nav"
                     on:click={
                         let load = load.clone();
                         move |_| load()
@@ -520,8 +514,11 @@ pub fn FilesPane(initial_file_id: Option<String>) -> impl IntoView {
         <div class="surface files">
             {move || error.get().map(|e| view! { <p class="error">{e}</p> })}
             <label class="upload">
-                "Upload a file"
-                <input type="file" on:change=on_upload />
+                <span class="upload-title">"Upload a file"</span>
+                <span class="upload-hint">
+                    "Choose a file from this device — it lands in the workspace library."
+                </span>
+                <input class="file-hidden" type="file" on:change=on_upload />
             </label>
             <div class="files-layout">
                 <div class="files-list">
@@ -529,7 +526,7 @@ pub fn FilesPane(initial_file_id: Option<String>) -> impl IntoView {
                         let items = files.get();
                         if items.is_empty() {
                             return view! {
-                                <p class="muted">"No files yet. Upload the first one above."</p>
+                                <p class="pane-empty">"No files yet. Upload the first one above."</p>
                             }
                                 .into_any();
                         }
@@ -2901,6 +2898,7 @@ pub fn TasksPane(initial_arg: Option<String>) -> impl IntoView {
     let (error, set_error) = signal(Option::<String>::None);
     let project_id_banner = project_id.clone();
     let project_id_filter = project_id;
+    let done_only = initial_arg.as_deref() == Some("done");
 
     // Futures this pane spawns may complete after the pane has
     // been swapped away; their completions must not touch this
@@ -2929,7 +2927,14 @@ pub fn TasksPane(initial_arg: Option<String>) -> impl IntoView {
             spawn_local(async move {
                 let outcome: Result<(), api::ApiError> = async {
                     let result = api::tasks(&session, "all", group_by).await?;
-                    set_groups.set(result.groups);
+                    let mut loaded_groups = result.groups;
+                    if done_only {
+                        for g in &mut loaded_groups {
+                            g.tasks.retain(|task| task.status == "Completed");
+                        }
+                        loaded_groups.retain(|g| !g.tasks.is_empty());
+                    }
+                    set_groups.set(loaded_groups);
                     let proj = api::projects(&session).await?;
                     set_projects.set(proj.projects);
                     Ok(())
@@ -3588,6 +3593,15 @@ pub fn MessagesPane(initial_space_id: Option<String>) -> impl IntoView {
     let session = session();
     let (spaces, set_spaces) = signal(Vec::<SpaceView>::new());
     let (directory, set_directory) = signal(Vec::<SpaceView>::new());
+    {
+        let initial = initial_space_id.clone();
+        Effect::new(move |_| {
+            let _ = directory.get();
+            if initial.as_deref() == Some("directory") {
+                scroll_to_id("msg-directory");
+            }
+        });
+    }
     let (selected, set_selected) = signal(Option::<String>::None);
     let (messages, set_messages) = signal(Vec::<MessageView>::new());
     let (channel_name, set_channel_name) = signal(String::new());
@@ -3838,7 +3852,7 @@ pub fn MessagesPane(initial_space_id: Option<String>) -> impl IntoView {
                             let load_spaces = load_spaces_dir.clone();
                             view! {
                                 <>
-                                    <div class="msg-side-head">"Directory"</div>
+                                    <div class="msg-side-head" id="msg-directory">"Directory"</div>
                                     <div class="msg-channel-list">
                                         {joinable
                                             .into_iter()
@@ -4189,7 +4203,7 @@ type ActFuture = std::pin::Pin<
 /// behind it is still the simulated one — stated, per the
 /// standing record.
 #[component]
-pub fn MailPane() -> impl IntoView {
+pub fn MailPane(initial_arg: Option<String>) -> impl IntoView {
     let session = session();
     let (connections, set_connections) =
         signal(Vec::<intendant_core_domain::syncprov::ProviderConnection>::new());
@@ -4262,6 +4276,24 @@ pub fn MailPane() -> impl IntoView {
         let load = load.clone();
         Effect::new(move |_| {
             load();
+        });
+    }
+
+    // The shell sidebar steers this pane: "drafts" scrolls
+    // to the drafts column; an account id scopes the thread
+    // list to that connection.
+    let (account_filter, set_account_filter) = signal(Option::<String>::None);
+    {
+        let initial = initial_arg.clone();
+        Effect::new(move |_| {
+            let _ = connections.get();
+            match initial.as_deref() {
+                Some("drafts") => scroll_to_id("mail-drafts"),
+                Some(id) if !id.is_empty() => {
+                    set_account_filter.set(Some(id.to_string()));
+                }
+                _ => {}
+            }
         });
     }
 
@@ -4551,14 +4583,20 @@ pub fn MailPane() -> impl IntoView {
                     <div class="msg-side-head">"Threads"</div>
                     {move || {
                         let current = folder.get();
+                        let account_now = account_filter.get();
                         let items: Vec<_> = threads
                             .get()
                             .into_iter()
                             .filter(|t| {
-                                current
+                                let folder_ok = current
                                     .as_ref()
                                     .map(|f| &t.thread.folder == f)
-                                    .unwrap_or(true)
+                                    .unwrap_or(true);
+                                let account_ok = account_now
+                                    .as_ref()
+                                    .map(|a| &t.thread.connection_id.to_hex() == a)
+                                    .unwrap_or(true);
+                                folder_ok && account_ok
                             })
                             .collect();
                         if items.is_empty() {
@@ -4665,7 +4703,7 @@ pub fn MailPane() -> impl IntoView {
                             }
                         }
                     }}
-                    <div class="msg-side-head">"Drafts"</div>
+                    <div class="msg-side-head" id="mail-drafts">"Drafts"</div>
                     {move || {
                         let items = drafts.get();
                         if items.is_empty() {
@@ -4942,7 +4980,7 @@ type CalEvent = intendant_core_domain::calendar::CalendarEventRec;
 /// covers title and start/end; reminders are a domain gap,
 /// ledgered, not faked.
 #[component]
-pub fn CalendarPane() -> impl IntoView {
+pub fn CalendarPane(initial_arg: Option<String>) -> impl IntoView {
     let session = session();
     let (connections, set_connections) =
         signal(Vec::<intendant_core_domain::syncprov::ProviderConnection>::new());
@@ -4971,6 +5009,18 @@ pub fn CalendarPane() -> impl IntoView {
     {
         let alive = alive.clone();
         on_cleanup(move || alive.store(false, Ordering::Relaxed));
+    }
+
+    // The shell sidebar steers this pane: the Booking links
+    // page scrolls its section into view.
+    {
+        let initial = initial_arg.clone();
+        Effect::new(move |_| {
+            let _ = connections.get();
+            if initial.as_deref() == Some("booking") {
+                scroll_to_id("cal-booking");
+            }
+        });
     }
 
     let range_for = |mode: &str, anchor: i64| -> (i64, i64) {
@@ -5515,7 +5565,7 @@ pub fn CalendarPane() -> impl IntoView {
                 )
             }}
             <div class="cal-lower">
-                <section>
+                <section id="cal-calendars">
                     <h3>Calendars</h3>
                     {move || {
                         connections
@@ -5578,7 +5628,7 @@ pub fn CalendarPane() -> impl IntoView {
                         </button>
                     </div>
                 </section>
-                <section>
+                <section id="cal-booking">
                     <h3>Booking links</h3>
                     {move || {
                         let slots_now = slots.get();
@@ -5952,7 +6002,7 @@ pub fn CrmPane(
                 "notes" => open.run(PaneState::surface("documents")),
                 "calls" => open.run(PaneState::surface("calendar")),
                 "import" => open.run(PaneState::surface("imports")),
-                "export" => open.run(PaneState::surface("export")),
+                "export" => open.run(PaneState::with_arg("settings", "data")),
                 "new-pipeline" => scroll_to_id("crm-pipelines"),
                 _ => {
                     if let Some(rest) = section.strip_prefix("pipeline:") {
@@ -6040,12 +6090,21 @@ pub fn CrmPane(
     let setup: Arc<dyn Fn() + Send + Sync> = {
         let session = session.clone();
         let load = load.clone();
+        let open_setup = open.clone();
         Arc::new(move || {
             let session = session.clone();
             let load = load.clone();
+            let open_setup = open_setup.clone();
             spawn_local(async move {
                 match api::crm_setup(&session).await {
-                    Ok(_) => load(),
+                    Ok(_) => {
+                        load();
+                        // Land on Companies: the navigation
+                        // makes the shell rebuild the sidebar,
+                        // which otherwise kept reporting the
+                        // CRM as not set up.
+                        open_setup.run(PaneState::with_arg("crm", "companies"));
+                    }
                     Err(e) => set_error.set(Some(e.message)),
                 }
             });
@@ -8707,8 +8766,16 @@ pub fn ImportsPane() -> impl IntoView {
                 {"Nothing imports without a Plan and a preview: stage the Plan, read the preview, then execute. The Batch outcome must match the preview."}
             </p>
             <h4>{"1. Source \u{2014} CSV"}</h4>
+            <label class="dropzone" for="import-source-file">
+                <span class="dropzone-title">"Choose a CSV file"</span>
+                <span class="dropzone-hint">
+                    "It stages a plan first — nothing imports until you preview and execute."
+                </span>
+            </label>
             <div class="composer">
                 <input
+                    id="import-source-file"
+                    class="file-hidden"
                     type="file"
                     accept=".csv,text/csv,text/plain"
                     on:change=move |ev| {
@@ -9163,7 +9230,7 @@ pub fn DashboardsPane() -> impl IntoView {
                 } else {
                     let map = data.get();
                     view! {
-                        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px">
+                        <div class="dash-grid">
                             {current
                                 .iter()
                                 .map(|w| {
@@ -9174,9 +9241,8 @@ pub fn DashboardsPane() -> impl IntoView {
                                             let records = db_records(view, &names);
                                             if w.chart == "count" {
                                                 view! {
-                                                    <p style="font-size:32px;margin:4px 0">
-                                                        {records.len().to_string()}
-                                                    </p>
+                                                    <p class="kpi-num">{records.len().to_string()}</p>
+                                                    <p class="muted">"records"</p>
                                                 }
                                                     .into_any()
                                             } else if w.chart == "sum" {
@@ -9199,7 +9265,7 @@ pub fn DashboardsPane() -> impl IntoView {
                                                     format!("{total:.2}")
                                                 };
                                                 view! {
-                                                    <p style="font-size:32px;margin:4px 0">{text}</p>
+                                                    <p class="kpi-num">{text}</p>
                                                     <p class="muted">
                                                         {format!("sum of {}", w.field_label.clone().unwrap_or_default())}
                                                     </p>
@@ -9230,20 +9296,44 @@ pub fn DashboardsPane() -> impl IntoView {
                                                     .map(|(_, c)| *c)
                                                     .max()
                                                     .unwrap_or(1);
+                                                let total_count: usize =
+                                                    counts.iter().map(|(_, c)| *c).sum();
+                                                let avg = if counts.is_empty() {
+                                                    0.0
+                                                } else {
+                                                    total_count as f64 / counts.len() as f64
+                                                };
+                                                let bench_pct =
+                                                    (avg * 100.0 / max as f64).min(100.0);
                                                 view! {
                                                     <div>
+                                                        <div class="dash-bench-row">
+                                                            <span class="dash-bench-pill">
+                                                                {format!("avg {avg:.1}")}
+                                                            </span>
+                                                        </div>
                                                         {counts
                                                             .iter()
                                                             .take(8)
                                                             .map(|(label, count)| {
                                                                 let pct = count * 100 / max;
+                                                                let under = (*count as f64) < avg;
                                                                 view! {
-                                                                    <div style="margin:4px 0">
+                                                                    <div class="dash-bar">
                                                                         <div class="row" style="justify-content:space-between">
                                                                             <span>{label.clone()}</span>
                                                                             <span class="muted">{count.to_string()}</span>
                                                                         </div>
-                                                                        <div style="height:8px;border-radius:4px;background:var(--color-accent-primary)" style:width=format!("{pct}%")></div>
+                                                                        <div class="dash-track">
+                                                                            <div
+                                                                                class=if under { "dash-fill under" } else { "dash-fill" }
+                                                                                style:width=format!("{pct}%")
+                                                                            ></div>
+                                                                            <div
+                                                                                class="dash-bench"
+                                                                                style:left=format!("{bench_pct:.1}%")
+                                                                            ></div>
+                                                                        </div>
                                                                     </div>
                                                                 }
                                                             })
@@ -9256,7 +9346,7 @@ pub fn DashboardsPane() -> impl IntoView {
                                     };
                                     let widget_id = w.id.clone();
                                     view! {
-                                        <div style="padding:12px;border:1px solid var(--color-border-default);border-radius:12px">
+                                        <div class="dash-card">
                                             <div class="row" style="justify-content:space-between">
                                                 <strong>{w.title.clone()}</strong>
                                                 <button
@@ -9429,7 +9519,7 @@ pub fn DashboardsPane() -> impl IntoView {
 /* ------------------------------------------------ settings */
 
 #[component]
-pub fn SettingsPane() -> impl IntoView {
+pub fn SettingsPane(initial_page: Option<String>, nav: crate::app::Nav) -> impl IntoView {
     let session = session();
     let (session_view, set_session_view) =
         signal(Option::<SessionView>::None);
@@ -9439,8 +9529,6 @@ pub fn SettingsPane() -> impl IntoView {
         signal(Vec::<intendant_core_domain::syncprov::ProviderConnection>::new());
     let (credentials, set_credentials) =
         signal(Vec::<AgentCredentialView>::new());
-    let (plans, set_plans) =
-        signal(Vec::<intendant_core_domain::distribution::PlanDefinition>::new());
     let (invite_email, set_invite_email) = signal(String::new());
     let (invite_role, set_invite_role) = signal("Member".to_string());
     let (conn_kind, set_conn_kind) = signal("mail".to_string());
@@ -9452,6 +9540,15 @@ pub fn SettingsPane() -> impl IntoView {
             .unwrap_or_else(|| "device".to_string()),
     );
     let (error, set_error) = signal(Option::<String>::None);
+    let (page, _set_page) = signal(
+        initial_page
+            .filter(|pg| {
+                ["profile", "workspace", "members", "integrations", "api", "plans", "data"]
+                    .contains(&pg.as_str())
+            })
+            .unwrap_or_else(|| "profile".to_string()),
+    );
+    let nav_open = nav.open.clone();
 
     let act: Arc<dyn Fn(ActFuture) + Send + Sync> = Arc::new(move |fut: ActFuture| {
         spawn_local(async move {
@@ -9498,9 +9595,6 @@ pub fn SettingsPane() -> impl IntoView {
             if let Ok(result) = api::list_agent_credentials(&session_load).await {
                 set_credentials.set(result.credentials);
             }
-            if let Ok(result) = api::plans(&session_load).await {
-                set_plans.set(result.plans);
-            }
             Ok(())
         }));
     }
@@ -9523,6 +9617,7 @@ pub fn SettingsPane() -> impl IntoView {
             {move || error.get().map(|e| view! { <p class="error">{e}</p> })}
             <h3>Settings</h3>
 
+            <div class=move || if page.get() == "profile" { "settings-page" } else { "settings-page is-hidden" }>
             <h4>Profile & experience</h4>
             {move || {
                 let view = session_view.get();
@@ -9577,6 +9672,8 @@ pub fn SettingsPane() -> impl IntoView {
                 <span class="muted">"applies when the app reloads"</span>
             </div>
 
+            </div>
+            <div class=move || if page.get() == "workspace" { "settings-page" } else { "settings-page is-hidden" }>
             <h4>Workspace</h4>
             {move || {
                 let name = workspace_name.get();
@@ -9589,6 +9686,8 @@ pub fn SettingsPane() -> impl IntoView {
                 })
             }}
 
+            </div>
+            <div class=move || if page.get() == "members" { "settings-page" } else { "settings-page is-hidden" }>
             <h4>Members & roles</h4>
             {move || {
                 let act = act_members.clone();
@@ -9688,6 +9787,8 @@ pub fn SettingsPane() -> impl IntoView {
                 </button>
             </div>
 
+            </div>
+            <div class=move || if page.get() == "integrations" { "settings-page" } else { "settings-page is-hidden" }>
             <h4>Integrations</h4>
             {move || {
                 let act = act_conns.clone();
@@ -9774,6 +9875,8 @@ pub fn SettingsPane() -> impl IntoView {
                 </button>
             </div>
 
+            </div>
+            <div class=move || if page.get() == "api" { "settings-page" } else { "settings-page is-hidden" }>
             <h4>API keys & developers</h4>
             <p class="muted">
                 "Agent credentials are this build's API keys — each carries its own scope, and revoking one ends its access."
@@ -9831,32 +9934,23 @@ pub fn SettingsPane() -> impl IntoView {
                 }
             }}
 
+            </div>
+            <div class=move || if page.get() == "plans" { "settings-page" } else { "settings-page is-hidden" }>
             <h4>Plans</h4>
-            {move || {
-                let list = plans.get();
-                if list.is_empty() {
-                    view! { <p class="muted">"No plans defined."</p> }.into_any()
-                } else {
-                    view! {
-                        <div>
-                            {list
-                                .iter()
-                                .map(|plan| {
-                                    view! {
-                                        <p class="muted">
-                                            {format!("{} · ${:.2} per seat-month (annual)", plan.name, plan.price_cents_annual as f64 / 100.0)}
-                                        </p>
-                                    }
-                                })
-                                .collect::<Vec<_>>()}
-                        </div>
-                    }
-                        .into_any()
-                }
-            }}
-            <p class="muted">
-                "Data export lives on the Export surface."
-            </p>
+            <EntitlementsPane />
+            </div>
+            <div class=move || if page.get() == "data" { "settings-page" } else { "settings-page is-hidden" }>
+                <h4>Data</h4>
+                <p class="muted">
+                    "Exports of the workspace's data, and the way in. Import batches — with undo and failure reports — live in the import flow."
+                </p>
+                <div class="row">
+                    <button class="nav" on:click=move |_| nav_open(PaneState::surface("imports"))>
+                        "Import data"
+                    </button>
+                </div>
+                <ExportPane />
+            </div>
         </div>
     }
 }
@@ -10172,24 +10266,20 @@ fn download_text(filename: &str, text: &str) {
     let _ = web_sys::Url::revoke_object_url(&url);
 }
 
+/// Plan tiers and the workspace's current entitlement:
+/// the Plans page of Settings. This block used to live
+/// inside the export pane, which put plan administration
+/// on the Data page; the Data page now holds the export
+/// itself, and plans live here.
 #[component]
-pub fn ExportPane() -> impl IntoView {
+pub fn EntitlementsPane() -> impl IntoView {
     let session = session();
     let (plans, set_plans) =
         signal(Vec::<intendant_core_domain::distribution::PlanDefinition>::new());
     let (status, set_status) =
         signal(Option::<intendant_core_domain::distribution::EntitlementStatus>::None);
-    let (exports, set_exports) = signal(Vec::<ExportRecordView>::new());
-    let (verified, set_verified) =
-        signal(std::collections::HashMap::<String, bool>::new());
     let (error, set_error) = signal(Option::<String>::None);
 
-    // Futures this pane spawns may complete after the pane has
-    // been swapped away; their completions must not touch this
-    // pane's state once it is gone (a read of disposed state
-    // traps the wasm runtime). The load entry points check this
-    // flag first — the same discipline as the listener rule in
-    // entry 230.
     let alive = Arc::new(AtomicBool::new(true));
     {
         let alive = alive.clone();
@@ -10207,10 +10297,8 @@ pub fn ExportPane() -> impl IntoView {
                 let outcome: Result<(), api::ApiError> = async {
                     let p = api::plans(&session).await?;
                     let s = api::entitlements(&session).await?;
-                    let e = api::exports(&session).await?;
                     set_plans.set(p.plans);
                     set_status.set(Some(s.status));
-                    set_exports.set(e.exports);
                     Ok(())
                 }
                 .await;
@@ -10220,14 +10308,12 @@ pub fn ExportPane() -> impl IntoView {
             });
         })
     };
-
     {
         let load = load.clone();
         Effect::new(move |_| {
             load();
         });
     }
-
     let act: Arc<dyn Fn(ActFuture) + Send + Sync> = {
         let load = load.clone();
         Arc::new(move |fut: ActFuture| {
@@ -10240,18 +10326,12 @@ pub fn ExportPane() -> impl IntoView {
             });
         })
     };
-
     let act_assign = act.clone();
-    let act_run = act.clone();
-    let act_entry = act.clone();
     let session_assign = session.clone();
-    let session_run = session.clone();
-    let session_entry = session.clone();
 
     view! {
-        <div class="surface">
+        <div>
             {move || error.get().map(|e| view! { <p class="error">{e}</p> })}
-            <h3>Plans</h3>
             {move || {
                 let status_now = status.get();
                 plans
@@ -10270,7 +10350,7 @@ pub fn ExportPane() -> impl IntoView {
                             ));
                         }
                         line.push_str(&format!(
-                            " · {} storage/seat · ",
+                            " \u{b7} {} storage/seat \u{b7} ",
                             format_bytes(plan.storage_bytes_per_seat),
                         ));
                         line.push_str(&match plan.connected_mail_accounts {
@@ -10278,7 +10358,7 @@ pub fn ExportPane() -> impl IntoView {
                             Some(n) => format!("{n} mail accounts"),
                         });
                         line.push_str(&format!(
-                            " · {} AI credits/seat/mo",
+                            " \u{b7} {} AI credits/seat/mo",
                             plan.ai_credits_per_seat_month,
                         ));
                         let show_assign = status_now
@@ -10315,7 +10395,7 @@ pub fn ExportPane() -> impl IntoView {
             {move || {
                 status.get().map(|s| {
                     let mut line = format!(
-                        "Current: {} · storage {} of {} · mail accounts {}",
+                        "Current: {} \u{b7} storage {} of {} \u{b7} mail accounts {}",
                         s.plan.name,
                         format_bytes(s.storage_used_bytes),
                         format_bytes(s.storage_limit_bytes),
@@ -10327,6 +10407,79 @@ pub fn ExportPane() -> impl IntoView {
                     view! { <p class="muted">{line}</p> }
                 })
             }}
+        </div>
+    }
+}
+
+#[component]
+pub fn ExportPane() -> impl IntoView {
+    let session = session();
+    let (exports, set_exports) = signal(Vec::<ExportRecordView>::new());
+    let (verified, set_verified) =
+        signal(std::collections::HashMap::<String, bool>::new());
+    let (error, set_error) = signal(Option::<String>::None);
+
+    // Futures this pane spawns may complete after the pane has
+    // been swapped away; their completions must not touch this
+    // pane's state once it is gone (a read of disposed state
+    // traps the wasm runtime). The load entry points check this
+    // flag first — the same discipline as the listener rule in
+    // entry 230.
+    let alive = Arc::new(AtomicBool::new(true));
+    {
+        let alive = alive.clone();
+        on_cleanup(move || alive.store(false, Ordering::Relaxed));
+    }
+    let load: Arc<dyn Fn() + Send + Sync> = {
+        let session = session.clone();
+        let alive = alive.clone();
+        Arc::new(move || {
+            if !alive.load(Ordering::Relaxed) {
+                return;
+            }
+            let session = session.clone();
+            spawn_local(async move {
+                let outcome: Result<(), api::ApiError> = async {
+                    let e = api::exports(&session).await?;
+                    set_exports.set(e.exports);
+                    Ok(())
+                }
+                .await;
+                if let Err(e) = outcome {
+                    set_error.set(Some(e.message));
+                }
+            });
+        })
+    };
+
+    {
+        let load = load.clone();
+        Effect::new(move |_| {
+            load();
+        });
+    }
+
+    let act: Arc<dyn Fn(ActFuture) + Send + Sync> = {
+        let load = load.clone();
+        Arc::new(move |fut: ActFuture| {
+            let load = load.clone();
+            spawn_local(async move {
+                match fut.await {
+                    Ok(()) => load(),
+                    Err(e) => set_error.set(Some(e.message)),
+                }
+            });
+        })
+    };
+
+    let act_run = act.clone();
+    let act_entry = act.clone();
+    let session_run = session.clone();
+    let session_entry = session.clone();
+
+    view! {
+        <div class="surface">
+            {move || error.get().map(|e| view! { <p class="error">{e}</p> })}
             <h3>Workspace export</h3>
             <p class="muted">
                 {"Administrator-only and point-in-time: the manifest states what the bundle holds, and a failed export is reported failed — never partial-as-complete."}

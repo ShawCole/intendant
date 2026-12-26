@@ -2760,8 +2760,9 @@
 /* Neutral census-count badge (Stage 2 addition to the
    sidebar list item): object totals are not unread alerts. */
 .cmp-side-badge-count {
-  background: var(--color-hover-wash);
-  color: var(--color-text-secondary);
+  background: transparent;
+  color: var(--color-text-tertiary);
+  font-weight: var(--weight-medium);
 }
 
 /* ------------------------------------------- drag-to-split */
@@ -3323,15 +3324,25 @@
 }
 .wit-zones {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
   gap: var(--space-4);
   align-items: start;
 }
 .wit-zone {
-  border: 1px solid var(--color-border-default);
+  border: none;
   border-radius: var(--radius-lg);
   padding: var(--space-3);
-  background: var(--color-surface-base);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-sm);
+  min-width: 0;
+}
+.wit-row-main {
+  min-width: 0;
+}
+.wit-row-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* The agent cursor (brief section 3): a labeled flag on the
@@ -3908,4 +3919,327 @@
 }
 .nav.danger {
   color: var(--color-danger, #c0392b);
+}
+
+
+/* ================= Pass 2: the composition system ====
+   One KPI anatomy, colour icon tiles in the sidebar,
+   benchmark bars on dashboards, real dropzones, and a
+   surface entrance. Cards separate by surface and
+   spacing; borders are the exception. */
+
+/* Sidebar icon tiles: one soft hue per glyph family. */
+.cmp-side-tile {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border-radius: 7px;
+  background: color-mix(in srgb, #64748b 14%, transparent);
+  color: #64748b;
+}
+.cmp-side-tile[data-icon="home"],
+.cmp-side-tile[data-icon="inbox"],
+.cmp-side-tile[data-icon="bell"] {
+  background: color-mix(in srgb, #4f7cff 15%, transparent);
+  color: #4f7cff;
+}
+.cmp-side-tile[data-icon="check"],
+.cmp-side-tile[data-icon="tasks"],
+.cmp-side-tile[data-icon="send"] {
+  background: color-mix(in srgb, #2fa84f 15%, transparent);
+  color: #2fa84f;
+}
+.cmp-side-tile[data-icon="calendar"],
+.cmp-side-tile[data-icon="clock"] {
+  background: color-mix(in srgb, #e07f2e 16%, transparent);
+  color: #e07f2e;
+}
+.cmp-side-tile[data-icon="spark"],
+.cmp-side-tile[data-icon="star"],
+.cmp-side-tile[data-icon="heart"] {
+  background: color-mix(in srgb, #8b5cf6 15%, transparent);
+  color: #8b5cf6;
+}
+.cmp-side-tile[data-icon="mail"],
+.cmp-side-tile[data-icon="chat"],
+.cmp-side-tile[data-icon="phone"],
+.cmp-side-tile[data-icon="mic"] {
+  background: color-mix(in srgb, #e05299 14%, transparent);
+  color: #e05299;
+}
+.cmp-side-tile[data-icon="database"],
+.cmp-side-tile[data-icon="document"],
+.cmp-side-tile[data-icon="folder"],
+.cmp-side-tile[data-icon="building"] {
+  background: color-mix(in srgb, #14b8a6 15%, transparent);
+  color: #14b8a6;
+}
+.cmp-side-tile[data-icon="chart"],
+.cmp-side-tile[data-icon="card"],
+.cmp-side-tile[data-icon="globe"] {
+  background: color-mix(in srgb, #d9a406 16%, transparent);
+  color: #d9a406;
+}
+
+/* KPI cards: muted label, display numeral, tiny chip,
+   faint dotted texture in the corner. */
+.kpi-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+.kpi-card {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  background: var(--color-surface-raised);
+  border: none;
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  padding: var(--space-4);
+  font-family: var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+  transition: transform var(--motion-fast) var(--ease-out),
+    box-shadow var(--motion-fast) var(--ease-out);
+}
+.kpi-card:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-md);
+}
+.kpi-card::after {
+  content: "";
+  position: absolute;
+  right: -6px;
+  top: -6px;
+  width: 84px;
+  height: 84px;
+  background-image: radial-gradient(
+    var(--color-border-strong) 1.1px,
+    transparent 1.2px
+  );
+  background-size: 9px 9px;
+  opacity: 0.35;
+  -webkit-mask-image: radial-gradient(
+    circle at top right,
+    black 30%,
+    transparent 78%
+  );
+  mask-image: radial-gradient(circle at top right, black 30%, transparent 78%);
+  pointer-events: none;
+}
+.kpi-label {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--color-text-tertiary);
+}
+.kpi-num {
+  font-size: 34px;
+  line-height: 1.05;
+  font-weight: var(--weight-semibold);
+  letter-spacing: -0.02em;
+  color: var(--color-text-primary);
+  margin: 2px 0;
+}
+.kpi-chip {
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  background: var(--color-hover-wash);
+  border-radius: var(--radius-full);
+  padding: 1px 8px;
+}
+.kpi-chip-up {
+  color: var(--color-status-success);
+  background: color-mix(
+    in srgb,
+    var(--color-status-success) 12%,
+    transparent
+  );
+}
+
+/* Dashboard widgets: same card anatomy, benchmark bars
+   with hatching under the average and a dashed marker. */
+.dash-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
+  gap: var(--space-3);
+}
+.dash-card {
+  background: var(--color-surface-raised);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  padding: var(--space-3) var(--space-4);
+}
+.dash-bar {
+  margin: var(--space-2) 0;
+}
+.dash-track {
+  position: relative;
+  height: 8px;
+  border-radius: var(--radius-full);
+  background: var(--color-hover-wash);
+  margin-top: 3px;
+}
+.dash-fill {
+  height: 100%;
+  border-radius: var(--radius-full);
+  background: var(--color-accent-primary);
+}
+.dash-fill.under {
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--color-accent-primary) 0 5px,
+    color-mix(in srgb, var(--color-accent-primary) 35%, transparent) 5px 10px
+  );
+}
+.dash-bench {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 0;
+  border-left: 2px dashed var(--color-text-tertiary);
+}
+.dash-bench-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: var(--space-1);
+}
+.dash-bench-pill {
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  border: 1px dashed var(--color-border-strong);
+  border-radius: var(--radius-full);
+  padding: 0 8px;
+}
+
+/* Dropzones (Files upload, Imports source): the native
+   input is visually hidden; the label is the control. */
+.upload,
+.dropzone {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+  text-align: center;
+  border: 1.5px dashed var(--color-border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-raised);
+  padding: var(--space-5) var(--space-4);
+  margin-bottom: var(--space-3);
+  cursor: pointer;
+  transition: background var(--motion-fast) var(--ease-out),
+    border-color var(--motion-fast) var(--ease-out);
+}
+.upload:hover,
+.dropzone:hover {
+  background: var(--color-hover-wash);
+  border-color: var(--color-accent-primary);
+}
+.upload-title,
+.dropzone-title {
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
+  color: var(--color-text-primary);
+}
+.upload-hint,
+.dropzone-hint {
+  font-size: var(--text-sm);
+  color: var(--color-text-tertiary);
+}
+.file-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  overflow: hidden;
+}
+
+/* Settings pages + the hidden-page switch. */
+.is-hidden {
+  display: none !important;
+}
+.settings-page {
+  min-width: 0;
+}
+
+/* Standing approvals + history rows. */
+.standing-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  background: var(--color-surface-raised);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+  padding: var(--space-2) var(--space-3);
+  margin-bottom: var(--space-2);
+}
+.standing-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.standing-gate {
+  font-weight: var(--weight-semibold);
+  color: var(--color-text-primary);
+}
+
+/* Inbox actions row (the view tabs moved to the
+   sidebar; this row carries the view's description). */
+.inbox-actions {
+  align-items: center;
+  margin-bottom: var(--space-3);
+}
+
+/* Surface entrance: a short fade + rise when a pane
+   mounts. Reduced-motion users get no movement. */
+@keyframes surface-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.surface {
+  animation: surface-in var(--motion-medium, 180ms) var(--ease-out);
+}
+@media (prefers-reduced-motion: reduce) {
+  .surface {
+    animation: none;
+  }
+  .kpi-card {
+    transition: none;
+  }
+}
+
+
+/* Pass 2 fix: witness row width discipline. */
+.wit-row {
+  width: 100%;
+  box-sizing: border-box;
+  text-align: left;
+  font: inherit;
+}
+.wit-zone {
+  overflow: hidden;
+}
+.wit-row-main > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

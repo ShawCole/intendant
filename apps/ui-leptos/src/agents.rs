@@ -76,6 +76,17 @@ fn state_label(state: &str) -> &'static str {
     }
 }
 
+/// Scroll an element into view by id (the panes module
+/// keeps its own copy; this one serves the witness panes).
+fn scroll_to_element(id: &str) {
+    if let Some(el) = web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.get_element_by_id(id))
+    {
+        el.scroll_into_view();
+    }
+}
+
 fn state_class(state: &str) -> &'static str {
     match state {
         "Running" => "wit-chip wit-chip-running",
@@ -199,6 +210,21 @@ pub fn AgentsPane(initial_arg: Option<String>, nav: Nav) -> impl IntoView {
     let (standing, set_standing) = signal(Vec::<AgentStandingApprovalView>::new());
     let (error, set_error) = signal(Option::<String>::None);
     let (selected, set_selected) = signal(Option::<String>::None);
+    // The shell sidebar steers this pane: the Sessions
+    // page scrolls the sessions section into view; an
+    // agent page scrolls to the personas section, which
+    // holds that agent's sessions.
+    {
+        let initial = initial_arg.clone();
+        Effect::new(move |_| {
+            let _ = personas.get();
+            match initial.as_deref() {
+                Some("sessions") => scroll_to_element("agents-sessions"),
+                Some(_) => scroll_to_element("agents-personas"),
+                None => {}
+            }
+        });
+    }
     // Create-agent form.
     let (show_create, set_show_create) = signal(false);
     let (new_label, set_new_label) = signal(String::new());
@@ -757,7 +783,7 @@ pub fn AgentsPane(initial_arg: Option<String>, nav: Nav) -> impl IntoView {
                         }
                     })
             }}
-            <h3>"Personas"</h3>
+            <h3 id="agents-personas">"Personas"</h3>
             <div class="wit-list">
                 {move || {
                     let rows = personas.get();
@@ -813,7 +839,7 @@ pub fn AgentsPane(initial_arg: Option<String>, nav: Nav) -> impl IntoView {
                     "Create persona"
                 </button>
             </div>
-            <h3>"Recent sessions"</h3>
+            <h3 id="agents-sessions">"Recent sessions"</h3>
             <div class="wit-list">
                 {move || {
                     let rows = sessions.get();
@@ -1428,8 +1454,15 @@ pub fn SessionPane(session_id: String, nav: Nav) -> impl IntoView {
 /* ------------------------------------------------ approvals pane */
 
 #[component]
-pub fn ApprovalsPane(nav: Nav) -> impl IntoView {
+pub fn ApprovalsPane(initial_arg: Option<String>, nav: Nav) -> impl IntoView {
     let session = session();
+    let page: &'static str = match initial_arg.as_deref() {
+        Some("standing") => "standing",
+        Some("history") => "history",
+        _ => "pending",
+    };
+    let scroll_target = initial_arg
+        .filter(|a| a != "pending" && a != "standing" && a != "history");
     let (approvals, set_approvals) = signal(Vec::<ApprovalRequestView>::new());
     let (loaded, set_loaded) = signal(false);
     let (error, set_error) = signal(Option::<String>::None);
@@ -1463,13 +1496,134 @@ pub fn ApprovalsPane(nav: Nav) -> impl IntoView {
         Effect::new(move |_| load());
     }
 
+    // The Standing and History pages. Standing grants
+    // are gathered from their current homes — per agent
+    // and per routine — and history is read back from
+    // session transcripts, where every decision was
+    // witnessed (there is no decided-approvals list).
+    let (standing_rows, set_standing_rows) =
+        signal(Vec::<(String, String, String, String, i64)>::new());
+    let (history_rows, set_history_rows) =
+        signal(Vec::<(String, String, String)>::new());
+    let load_pages: Arc<dyn Fn() + Send + Sync> = {
+        let session = session.clone();
+        let alive = alive.clone();
+        Arc::new(move || {
+            if !alive.load(Ordering::Relaxed) {
+                return;
+            }
+            let session = session.clone();
+            let alive = alive.clone();
+            spawn_local(async move {
+                if page == "standing" {
+                    let mut rows = Vec::new();
+                    if let Ok(creds) = api::list_agent_credentials(&session).await {
+                        for cred in &creds.credentials {
+                            if let Ok(list) =
+                                api::list_agent_standing(&session, &cred.id).await
+                            {
+                                for s in list
+                                    .standing_approvals
+                                    .iter()
+                                    .filter(|s| s.revoked_at.is_none())
+                                {
+                                    rows.push((
+                                        cred.label.clone(),
+                                        "agent".to_string(),
+                                        s.id.clone(),
+                                        s.gate_label.clone(),
+                                        s.expires_at,
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                    if let Ok(routines) = api::list_routines(&session).await {
+                        for routine in &routines.routines {
+                            if let Ok(list) =
+                                api::list_routine_standing(&session, &routine.id).await
+                            {
+                                for s in list
+                                    .standing_approvals
+                                    .iter()
+                                    .filter(|s| s.revoked_at.is_none())
+                                {
+                                    rows.push((
+                                        routine.name.clone(),
+                                        "routine".to_string(),
+                                        s.id.clone(),
+                                        s.gate_label.clone(),
+                                        s.expires_at,
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                    if alive.load(Ordering::Relaxed) {
+                        set_standing_rows.set(rows);
+                    }
+                } else if page == "history" {
+                    let mut rows = Vec::new();
+                    if let Ok(sessions) = api::list_agent_sessions(&session).await {
+                        for s in &sessions.sessions {
+                            let mut last_request = String::new();
+                            for entry in &s.transcript {
+                                if entry.kind == "approval_request" {
+                                    last_request = entry.text.clone();
+                                } else if entry.kind == "approval_decision" {
+                                    rows.push((
+                                        s.id.clone(),
+                                        last_request.clone(),
+                                        entry.text.clone(),
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                    if alive.load(Ordering::Relaxed) {
+                        set_history_rows.set(rows);
+                    }
+                }
+            });
+        })
+    };
+    {
+        let load_pages = load_pages.clone();
+        Effect::new(move |_| load_pages());
+    }
+    {
+        let target = scroll_target.clone();
+        Effect::new(move |_| {
+            let _ = approvals.get();
+            if let Some(id) = &target {
+                scroll_to_element(&format!("approval-{id}"));
+            }
+        });
+    }
+
     let nav_open = nav.clone();
+    let session_pages = session.clone();
+    let nav_history = nav_open.clone();
+    let page_title = match page {
+        "standing" => "Standing approvals",
+        "history" => "Approval history",
+        _ => "Approvals",
+    };
+    let page_note = match page {
+        "standing" => {
+            "Gate classes a member has pre-approved, gathered from the agents and routines that hold them. Revoking here takes the cover away everywhere."
+        }
+        "history" => {
+            "Every decision, read back from the session transcripts that witnessed it."
+        }
+        _ => {
+            "Gated actions wait here for a member's decision. A decline is final for that action in that session — the agent will not ask again."
+        }
+    };
     view! {
         <div class="surface wit">
-            <h2>"Approvals"</h2>
-            <p class="muted">
-                "Gated actions wait here for a member's decision. A decline is final for that action in that session — the agent will not ask again."
-            </p>
+            <h2>{page_title}</h2>
+            <p class="muted">{page_note}</p>
             {move || {
                 error
                     .get()
@@ -1477,7 +1631,7 @@ pub fn ApprovalsPane(nav: Nav) -> impl IntoView {
                         view! { <p class="wit-error">{e}</p> }
                     })
             }}
-            <div class="wit-list">
+            <div class="wit-list" class:is-hidden=move || page != "pending">
                 {move || {
                     let rows = approvals.get();
                     if rows.is_empty() {
@@ -1500,7 +1654,9 @@ pub fn ApprovalsPane(nav: Nav) -> impl IntoView {
                             let load = load.clone();
                             let session = session.clone();
                             let nav_open = nav_open.clone();
+                            let card_id = approval.id.clone();
                             view! {
+                                <div id=format!("approval-{card_id}")>
                                 <ApprovalCard
                                     approval=approval
                                     on_decide=Callback::new(move |(id, approve): (
@@ -1522,12 +1678,116 @@ pub fn ApprovalsPane(nav: Nav) -> impl IntoView {
                                         (nav_open.open)(PaneState::with_arg("session", &sid));
                                     })
                                 />
+                                </div>
                             }
                         })
                         .collect_view()
                         .into_any()
                 }}
             </div>
+            {move || {
+                (page == "standing").then(|| {
+                    let rows = standing_rows.get();
+                    view! {
+                        <div class="wit-list">
+                            {if rows.is_empty() {
+                                view! {
+                                    <p class="pane-empty">"No standing approvals in force."</p>
+                                }
+                                    .into_any()
+                            } else {
+                                rows.into_iter()
+                                    .map(|(holder, kind, id, gate_label, expires_at)| {
+                                        let load_pages = load_pages.clone();
+                                        let session = session_pages.clone();
+                                        let kind_revoke = kind.clone();
+                                        let id_revoke = id.clone();
+                                        view! {
+                                            <div class="standing-row">
+                                                <span class="standing-main">
+                                                    <span class="standing-gate">{gate_label}</span>
+                                                    <span class="muted">
+                                                        {format!(
+                                                            "{holder} · {kind} · until {}",
+                                                            fmt_time(expires_at),
+                                                        )}
+                                                    </span>
+                                                </span>
+                                                <button
+                                                    class="nav"
+                                                    on:click=move |_| {
+                                                        let session = session.clone();
+                                                        let load_pages = load_pages.clone();
+                                                        let id = id_revoke.clone();
+                                                        let kind = kind_revoke.clone();
+                                                        spawn_local(async move {
+                                                            let _ = if kind == "agent" {
+                                                                api::revoke_agent_standing(&session, &id)
+                                                                    .await
+                                                                    .map(|_| ())
+                                                            } else {
+                                                                api::revoke_routine_standing(&session, &id)
+                                                                    .await
+                                                                    .map(|_| ())
+                                                            };
+                                                            load_pages();
+                                                        });
+                                                    }
+                                                >
+                                                    "Revoke"
+                                                </button>
+                                            </div>
+                                        }
+                                    })
+                                    .collect_view()
+                                    .into_any()
+                            }}
+                        </div>
+                    }
+                })
+            }}
+            {move || {
+                (page == "history").then(|| {
+                    let rows = history_rows.get();
+                    let nav_open = nav_history.clone();
+                    view! {
+                        <div class="wit-list">
+                            {if rows.is_empty() {
+                                view! {
+                                    <p class="pane-empty">"No decisions recorded yet."</p>
+                                }
+                                    .into_any()
+                            } else {
+                                rows.into_iter()
+                                    .map(|(sid, request, decision)| {
+                                        let nav_open = nav_open.clone();
+                                        let sid_open = sid.clone();
+                                        view! {
+                                            <div class="standing-row">
+                                                <span class="standing-main">
+                                                    <span class="standing-gate">{decision}</span>
+                                                    <span class="muted">{request}</span>
+                                                </span>
+                                                <button
+                                                    class="nav"
+                                                    on:click=move |_| {
+                                                        (nav_open.open)(
+                                                            PaneState::with_arg("session", &sid_open),
+                                                        )
+                                                    }
+                                                >
+                                                    "Open session"
+                                                </button>
+                                            </div>
+                                        }
+                                    })
+                                    .collect_view()
+                                    .into_any()
+                            }}
+                        </div>
+                    }
+                })
+            }}
         </div>
     }
 }
@@ -1696,6 +1956,8 @@ pub fn FloorPane(initial_arg: Option<String>, nav: Nav) -> impl IntoView {
     let focus_working = focus.clone();
     let focus_finished = focus.clone();
     let focus_standing = focus.clone();
+    let focus_kpi = focus.clone();
+    let nav_kpi = nav_open.clone();
 
     view! {
         <div class="surface wit">
@@ -1711,6 +1973,114 @@ pub fn FloorPane(initial_arg: Option<String>, nav: Nav) -> impl IntoView {
                             .into_any()
                     })
             }}
+            {(focus_kpi == "all").then(move || {
+                view! {
+                    <div class="kpi-row">
+                        {move || {
+                            let now = js_sys::Date::now() as i64;
+                            let needs = approvals.get();
+                            let needs_n = needs.len();
+                            let needs_chip = needs
+                                .iter()
+                                .map(|a| a.created_at)
+                                .min()
+                                .map(|oldest| {
+                                    let mins = (now - oldest).max(0) / 60_000;
+                                    if mins >= 60 {
+                                        format!("oldest waiting {}h {}m", mins / 60, mins % 60)
+                                    } else {
+                                        format!("oldest waiting {mins}m")
+                                    }
+                                })
+                                .unwrap_or_else(|| "nothing waiting".to_string());
+                            let all_sessions = sessions.get();
+                            let working_n = all_sessions
+                                .iter()
+                                .filter(|s| is_live(&s.state))
+                                .count();
+                            let parked_n = all_sessions
+                                .iter()
+                                .filter(|s| s.state == "AwaitingApproval")
+                                .count();
+                            let week_ago = now - 7 * 86_400_000;
+                            let finished_n = all_sessions
+                                .iter()
+                                .filter(|s| s.state == "Completed")
+                                .count();
+                            let finished_week = all_sessions
+                                .iter()
+                                .filter(|s| {
+                                    s.state == "Completed" && s.created_at >= week_ago
+                                })
+                                .count();
+                            let all_routines = routines.get();
+                            let standing_n = all_routines.iter().filter(|r| r.enabled).count();
+                            let nav_needs = nav_kpi.clone();
+                            let nav_working = nav_kpi.clone();
+                            let nav_finished = nav_kpi.clone();
+                            let nav_standing = nav_kpi.clone();
+                            view! {
+                                <>
+                                    <button
+                                        type="button"
+                                        class="kpi-card"
+                                        on:click=move |_| {
+                                            nav_needs(PaneState::surface("approvals"))
+                                        }
+                                    >
+                                        <span class="kpi-label">"Needs you"</span>
+                                        <span class="kpi-num">{needs_n}</span>
+                                        <span class="kpi-chip">{needs_chip}</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="kpi-card"
+                                        on:click=move |_| {
+                                            nav_working(
+                                                PaneState::with_arg("agents", "sessions"),
+                                            )
+                                        }
+                                    >
+                                        <span class="kpi-label">"Working now"</span>
+                                        <span class="kpi-num">{working_n}</span>
+                                        <span class="kpi-chip">
+                                            {format!("{parked_n} parked at a gate")}
+                                        </span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="kpi-card"
+                                        on:click=move |_| {
+                                            nav_finished(
+                                                PaneState::with_arg("agents", "sessions"),
+                                            )
+                                        }
+                                    >
+                                        <span class="kpi-label">"Just finished"</span>
+                                        <span class="kpi-num">{finished_n}</span>
+                                        <span class="kpi-chip kpi-chip-up">
+                                            {format!("+{finished_week} this week")}
+                                        </span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="kpi-card"
+                                        on:click=move |_| {
+                                            nav_standing(PaneState::surface("routines"))
+                                        }
+                                    >
+                                        <span class="kpi-label">"Standing work"</span>
+                                        <span class="kpi-num">{standing_n}</span>
+                                        <span class="kpi-chip">
+                                            {format!("of {} routines", all_routines.len())}
+                                        </span>
+                                    </button>
+                                </>
+                            }
+                        }}
+                    </div>
+                }
+            })}
             <div class="wit-zones">
                 {(focus_needs == "all" || focus_needs == "needs")
                     .then(|| {

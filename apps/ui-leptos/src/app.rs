@@ -67,21 +67,16 @@ pub const SHELL_SURFACES: &[ShellSurface] = &[
     ShellSurface { surface: "inbox", label: "Inbox", icon: "inbox", arg: Some("default") },
     ShellSurface { surface: "approvals", label: "Approvals", icon: "check", arg: None },
     ShellSurface { surface: "agents", label: "Agents", icon: "spark", arg: None },
-    ShellSurface { surface: "routines", label: "Routines", icon: "clock", arg: None },
-    ShellSurface { surface: "files", label: "Files", icon: "folder", arg: None },
+    ShellSurface { surface: "routines", label: "Automations", icon: "clock", arg: None },
     ShellSurface { surface: "tasks", label: "Tasks", icon: "tasks", arg: None },
-    ShellSurface { surface: "documents", label: "Documents", icon: "document", arg: None },
     ShellSurface { surface: "messages", label: "Messages", icon: "chat", arg: None },
     ShellSurface { surface: "mail", label: "Mail", icon: "mail", arg: None },
     ShellSurface { surface: "calendar", label: "Calendar", icon: "calendar", arg: None },
     ShellSurface { surface: "crm", label: "CRM", icon: "building", arg: None },
-    ShellSurface { surface: "imports", label: "Imports", icon: "import", arg: None },
-    ShellSurface { surface: "export", label: "Export", icon: "export", arg: None },
     ShellSurface { surface: "databases", label: "Databases", icon: "database", arg: None },
-    ShellSurface { surface: "dashboards", label: "Dashboards", icon: "chart", arg: None },
+    ShellSurface { surface: "documents", label: "Documents", icon: "document", arg: None },
+    ShellSurface { surface: "files", label: "Files", icon: "folder", arg: None },
     ShellSurface { surface: "settings", label: "Settings", icon: "sliders", arg: None },
-    ShellSurface { surface: "workflows", label: "Workflows", icon: "spark", arg: None },
-    ShellSurface { surface: "search", label: "Search", icon: "search", arg: None },
 ];
 
 // The create menu's types in the live shell: the subset of
@@ -1654,21 +1649,31 @@ async fn surface_pane_groups(session: &Session, surface: &str) -> Vec<SidebarGro
                 .await
                 .map(|v| v.routines.iter().filter(|r| r.enabled).count())
                 .unwrap_or(0);
-            vec![SidebarGroup::titled(
+            vec![
+                SidebarGroup::titled(
                     "Home",
                     vec![
                         SidebarListItem::new("all", "Live floor").icon("home"),
-                        SidebarListItem::new("needs", &format!("Needs you ({approvals})"))
-                            .icon("check"),
-                        SidebarListItem::new("working", &format!("Working now ({working})"))
-                            .icon("spark"),
-                        SidebarListItem::new("finished", &format!("Just finished ({finished})"))
-                            .icon("clock"),
-                        SidebarListItem::new("standing", &format!("Standing work ({standing})"))
-                            .icon("clock"),
+                        SidebarListItem::new("needs", "Needs you")
+                            .icon("check")
+                            .badge_count(approvals as u32),
+                        SidebarListItem::new("working", "Working now")
+                            .icon("spark")
+                            .badge_count(working as u32),
+                        SidebarListItem::new("finished", "Just finished")
+                            .icon("clock")
+                            .badge_count(finished as u32),
+                        SidebarListItem::new("standing", "Standing work")
+                            .icon("clock")
+                            .badge_count(standing as u32),
                     ],
                 )
-                .empty_text("The floor is quiet.")]
+                .empty_text("The floor is quiet."),
+                SidebarGroup::titled(
+                    "Dashboards",
+                    vec![SidebarListItem::new("dashboards", "Overview board").icon("chart")],
+                ),
+            ]
         }
         "routines" => {
             let routines = api::list_routines(session)
@@ -1676,6 +1681,10 @@ async fn surface_pane_groups(session: &Session, surface: &str) -> Vec<SidebarGro
                 .map(|v| v.routines)
                 .unwrap_or_default();
             vec![
+                SidebarGroup::titled(
+                    "Pages",
+                    vec![SidebarListItem::new("runs", "Runs").icon("spark")],
+                ),
                 SidebarGroup::titled(
                     "Routines",
                     routines
@@ -1716,26 +1725,42 @@ async fn surface_pane_groups(session: &Session, surface: &str) -> Vec<SidebarGro
                     .empty_text("No personas yet"),
                 );
             }
+            groups.push(SidebarGroup::titled(
+                "Sessions",
+                vec![SidebarListItem::new("sessions", "All sessions").icon("clock")],
+            ));
             groups
         }
         "approvals" => {
             let Ok(list) = api::list_approvals(session).await else {
                 return Vec::new();
             };
-            vec![SidebarGroup::titled(
-                "Pending",
-                list.approvals
-                    .iter()
-                    .map(|a| {
-                        SidebarListItem::new(
-                            &a.id,
-                            &format!("{} — {}", a.gate_label, a.target),
-                        )
-                        .icon("check")
-                    })
-                    .collect(),
-            )
-            .empty_text("Nothing needs you")]
+            vec![
+                SidebarGroup::titled(
+                    "Pages",
+                    vec![
+                        SidebarListItem::new("pending", "Pending")
+                            .icon("check")
+                            .badge_count(list.approvals.len() as u32),
+                        SidebarListItem::new("standing", "Standing approvals").icon("star"),
+                        SidebarListItem::new("history", "History").icon("clock"),
+                    ],
+                ),
+                SidebarGroup::titled(
+                    "Waiting",
+                    list.approvals
+                        .iter()
+                        .map(|a| {
+                            SidebarListItem::new(
+                                &a.id,
+                                &format!("{} — {}", a.gate_label, a.target),
+                            )
+                            .icon("check")
+                        })
+                        .collect(),
+                )
+                .empty_text("Nothing needs you"),
+            ]
         }
         "messages" => {
             let Ok(result) = api::messaging_spaces(session).await else {
@@ -1780,6 +1805,10 @@ async fn surface_pane_groups(session: &Session, surface: &str) -> Vec<SidebarGro
             if !agents.is_empty() {
                 groups.push(SidebarGroup::titled("Agents", agents));
             }
+            groups.push(SidebarGroup::titled(
+                "Directory",
+                vec![SidebarListItem::new("directory", "Directory").icon("search")],
+            ));
             groups
         }
         "mail" => {
@@ -1830,28 +1859,36 @@ async fn surface_pane_groups(session: &Session, surface: &str) -> Vec<SidebarGro
             .empty_text("No files yet")]
         }
         "tasks" => {
-            let Ok(result) = api::projects(session).await else {
-                return Vec::new();
+            let projects = api::projects(session).await;
+            let done_count = match api::tasks(session, "all", "none").await {
+                Ok(page) => page
+                    .groups
+                    .iter()
+                    .flat_map(|g| g.tasks.iter())
+                    .filter(|task| task.status == "Completed")
+                    .count(),
+                Err(_) => 0,
+            };
+            let project_items = match projects {
+                Ok(result) => result
+                    .projects
+                    .iter()
+                    .map(|p| SidebarListItem::new(&format!("project:{}", p.id), &p.name))
+                    .collect(),
+                Err(_) => Vec::new(),
             };
             vec![
                 SidebarGroup::titled(
-                    "Views",
+                    "Tasks",
                     vec![
-                        SidebarListItem::new("all", "All tasks"),
-                        SidebarListItem::new("list", "List"),
-                        SidebarListItem::new("board", "Board"),
-                        SidebarListItem::new("timeline", "Timeline"),
+                        SidebarListItem::new("all", "All tasks").icon("tasks"),
+                        SidebarListItem::new("done", "Done")
+                            .icon("check")
+                            .badge_count(done_count as u32),
                     ],
                 ),
-                SidebarGroup::titled(
-                    "Projects",
-                    result
-                        .projects
-                        .iter()
-                        .map(|p| SidebarListItem::new(&format!("project:{}", p.id), &p.name))
-                        .collect(),
-                )
-                .empty_text("No projects yet"),
+                SidebarGroup::titled("Projects", project_items)
+                    .empty_text("No projects yet"),
             ]
         }
         "documents" => {
@@ -1877,29 +1914,40 @@ async fn surface_pane_groups(session: &Session, surface: &str) -> Vec<SidebarGro
             let Ok(result) = api::provider_connections(session).await else {
                 return Vec::new();
             };
-            vec![SidebarGroup::titled(
-                "Calendars",
-                result
-                    .connections
-                    .iter()
-                    .filter(|c| c.kind == intendant_core_domain::syncprov::ProviderKind::Calendar)
-                    .map(|c| SidebarListItem::new(&c.id.to_hex(), &c.external_account).icon("calendar"))
-                    .collect(),
-            )
-            .empty_text("No calendars connected")]
+            vec![
+                SidebarGroup::titled(
+                    "Calendars",
+                    result
+                        .connections
+                        .iter()
+                        .filter(|c| c.kind == intendant_core_domain::syncprov::ProviderKind::Calendar)
+                        .map(|c| SidebarListItem::new(&c.id.to_hex(), &c.external_account).icon("calendar"))
+                        .collect(),
+                )
+                .empty_text("No calendars connected"),
+                SidebarGroup::titled(
+                    "Pages",
+                    vec![SidebarListItem::new("booking", "Booking links").icon("link")],
+                ),
+            ]
         }
         "databases" => {
             let Ok(result) = api::databases(session).await else {
                 return Vec::new();
             };
-            vec![SidebarGroup::new(
-                result
-                    .databases
-                    .iter()
-                    .map(|d| SidebarListItem::new(&d.id, &d.name).icon("database"))
-                    .collect(),
-            )
-            .empty_text("No databases yet")]
+            vec![
+                SidebarGroup::new(
+                    result
+                        .databases
+                        .iter()
+                        .map(|d| SidebarListItem::new(&d.id, &d.name).icon("database"))
+                        .collect(),
+                )
+                .empty_text("No databases yet"),
+                SidebarGroup::new(vec![
+                    SidebarListItem::new("import", "Import").icon("import"),
+                ]),
+            ]
         }
         "crm" => {
             // Card 36's groups, composed here as the shell
@@ -1919,6 +1967,13 @@ async fn surface_pane_groups(session: &Session, surface: &str) -> Vec<SidebarGro
                 api::crm_enrichment_queue(session).await,
             ) else {
                 return Vec::new();
+            };
+            let opp_count = match dbs.databases.iter().find(|d| d.name == "Opportunities") {
+                Some(opp_db) => api::get_database(session, &opp_db.id)
+                    .await
+                    .map(|view| view.rows.len())
+                    .unwrap_or(0),
+                None => 0,
             };
             let pipelines: Vec<crate::panes::PipelineRef> =
                 match api::crm_list_pipelines(session).await {
@@ -1945,18 +2000,12 @@ async fn surface_pane_groups(session: &Session, surface: &str) -> Vec<SidebarGro
                         SidebarListItem::new("people", "People")
                             .icon("user")
                             .badge_count(contacts.contacts.len() as u32),
+                        SidebarListItem::new("opportunities", "Opportunities")
+                            .icon("card")
+                            .badge_count(opp_count as u32),
                         SidebarListItem::new("enrichment", "Enrichment queue")
                             .icon("spark")
                             .badge(queue.offers.len() as u32),
-                    ],
-                ),
-                SidebarGroup::titled(
-                    "Sales",
-                    vec![
-                        SidebarListItem::new("tasks", "Tasks").icon("tasks"),
-                        SidebarListItem::new("email", "Email").icon("mail"),
-                        SidebarListItem::new("notes", "Notes").icon("document"),
-                        SidebarListItem::new("calls", "Calls").icon("phone"),
                     ],
                 ),
                 SidebarGroup::titled(
@@ -1972,8 +2021,6 @@ async fn surface_pane_groups(session: &Session, surface: &str) -> Vec<SidebarGro
                 ),
                 SidebarGroup::new(vec![
                     SidebarListItem::new("import", "Import").icon("import"),
-                    SidebarListItem::new("export", "Export").icon("export"),
-                    SidebarListItem::new("crm-settings", "CRM settings").icon("sliders"),
                 ]),
             ]
         }
@@ -2001,6 +2048,18 @@ async fn surface_pane_groups(session: &Session, surface: &str) -> Vec<SidebarGro
             )
             .empty_text("No exports yet")]
         }
+        "settings" => vec![SidebarGroup::titled(
+            "Settings",
+            vec![
+                SidebarListItem::new("profile", "Profile").icon("star"),
+                SidebarListItem::new("workspace", "Workspace").icon("building"),
+                SidebarListItem::new("members", "Members & roles").icon("user"),
+                SidebarListItem::new("integrations", "Integrations").icon("link"),
+                SidebarListItem::new("api", "API keys & developers").icon("code"),
+                SidebarListItem::new("plans", "Plans").icon("card"),
+                SidebarListItem::new("data", "Data").icon("database"),
+            ],
+        )],
         _ => Vec::new(),
     }
 }
@@ -2020,12 +2079,27 @@ fn SurfacePane(
     {
         let session = session.clone();
         Effect::new(move |prev: Option<String>| {
-            let surface = current.get().surface;
-            if prev.as_deref() == Some(surface.as_str()) {
-                return surface;
+            let pane_now = current.get();
+            let surface = pane_now.surface.clone();
+            let key = format!(
+                "{}:{}",
+                surface,
+                pane_now.arg.clone().unwrap_or_default()
+            );
+            if prev.as_deref() == Some(key.as_str()) {
+                return key;
             }
-            if surface != "inbox" && surface != "search" && surface != "imports" && surface != "session" && surface != "dashboards" && surface != "settings" && surface != "workflows" {
-                set_groups.set(None);
+            if surface != "inbox" && surface != "search" && surface != "imports" && surface != "session" && surface != "dashboards" && surface != "workflows" {
+                // A surface change clears the old structure; an
+                // arg-only change keeps it on screen while the
+                // fresh structure loads (no sidebar flicker).
+                let prev_surface = prev
+                    .as_deref()
+                    .and_then(|k| k.split(':').next())
+                    .unwrap_or("");
+                if prev_surface != surface {
+                    set_groups.set(None);
+                }
                 let session = session.clone();
                 let fetch_surface = surface.clone();
                 spawn_local(async move {
@@ -2033,7 +2107,7 @@ fn SurfacePane(
                     set_groups.set(Some(built));
                 });
             }
-            surface
+            key
         });
     }
 
@@ -2041,7 +2115,7 @@ fn SurfacePane(
         {move || {
             let pane = current.get();
             let surface = pane.surface.clone();
-            if surface == "search" || surface == "imports" || surface == "session" || surface == "dashboards" || surface == "settings" || surface == "workflows" {
+            if surface == "search" || surface == "imports" || surface == "session" || surface == "dashboards" || surface == "workflows" {
                 // No secondary structure: the pane collapses.
                 return view! { <></> }.into_any();
             }
@@ -2072,6 +2146,9 @@ fn SurfacePane(
                     match surface.as_str() {
                         "tasks" => "all".to_string(),
                         "crm" => "companies".to_string(),
+                        "home" => "all".to_string(),
+                        "approvals" => "pending".to_string(),
+                        "settings" => "profile".to_string(),
                         _ => String::new(),
                     }
                 });
@@ -2157,6 +2234,7 @@ pub fn pane_title(pane: &PaneState) -> String {
         }
         "files" => "Files".to_string(),
         "search" => "Search".to_string(),
+        "routines" => "Automations".to_string(),
         other => {
             let mut chars = other.chars();
             match chars.next() {
@@ -2183,10 +2261,11 @@ fn PaneBody(pane: PaneState, active: Signal<bool>, nav: Nav) -> impl IntoView {
     let arg = pane.arg.clone();
     match pane.surface.as_str() {
         "inbox" => {
-            let initial_view = if arg.as_deref() == Some("signal") {
-                "signal".to_string()
-            } else {
-                "default".to_string()
+            let initial_view = match arg.as_deref() {
+                Some(v @ ("default" | "signal" | "noise" | "snoozed" | "done")) => {
+                    v.to_string()
+                }
+                _ => "default".to_string(),
             };
             view! { <InboxPane initial_view=initial_view active=active nav=nav /> }.into_any()
         }
@@ -2194,9 +2273,15 @@ fn PaneBody(pane: PaneState, active: Signal<bool>, nav: Nav) -> impl IntoView {
         "tasks" => view! { <TasksPane initial_arg=arg /> }.into_any(),
         "documents" => view! { <DocumentsPane initial_document_id=arg /> }.into_any(),
         "messages" => view! { <MessagesPane initial_space_id=arg /> }.into_any(),
-        "databases" => view! { <DatabasesPane initial_database_id=arg /> }.into_any(),
-        "mail" => view! { <MailPane /> }.into_any(),
-        "calendar" => view! { <CalendarPane /> }.into_any(),
+        "databases" => {
+            if arg.as_deref() == Some("import") {
+                view! { <ImportsPane /> }.into_any()
+            } else {
+                view! { <DatabasesPane initial_database_id=arg /> }.into_any()
+            }
+        }
+        "mail" => view! { <MailPane initial_arg=arg /> }.into_any(),
+        "calendar" => view! { <CalendarPane initial_arg=arg /> }.into_any(),
         "crm" => {
             let nav_open = nav.clone();
             view! {
@@ -2209,14 +2294,26 @@ fn PaneBody(pane: PaneState, active: Signal<bool>, nav: Nav) -> impl IntoView {
         }
         "imports" => view! { <ImportsPane /> }.into_any(),
         "dashboards" => view! { <DashboardsPane /> }.into_any(),
-        "settings" => view! { <SettingsPane /> }.into_any(),
+        "settings" => view! { <SettingsPane initial_page=arg nav=nav /> }.into_any(),
         "workflows" => view! { <WorkflowsPane /> }.into_any(),
         "export" => view! { <ExportPane /> }.into_any(),
         "search" => view! { <SearchPane nav=nav /> }.into_any(),
-        "home" => view! { <FloorPane initial_arg=arg nav=nav /> }.into_any(),
+        "home" => {
+            if arg.as_deref() == Some("dashboards") {
+                view! { <DashboardsPane /> }.into_any()
+            } else {
+                view! { <FloorPane initial_arg=arg nav=nav /> }.into_any()
+            }
+        }
         "agents" => view! { <AgentsPane initial_arg=arg nav=nav /> }.into_any(),
-        "routines" => view! { <RoutinesPane initial_arg=arg nav=nav /> }.into_any(),
-        "approvals" => view! { <ApprovalsPane nav=nav /> }.into_any(),
+        "routines" => {
+            if arg.as_deref() == Some("runs") {
+                view! { <WorkflowsPane /> }.into_any()
+            } else {
+                view! { <RoutinesPane initial_arg=arg nav=nav /> }.into_any()
+            }
+        }
+        "approvals" => view! { <ApprovalsPane initial_arg=arg nav=nav /> }.into_any(),
         "session" => {
             let session_id = arg.unwrap_or_default();
             view! { <SessionPane session_id=session_id nav=nav /> }.into_any()

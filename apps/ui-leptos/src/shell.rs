@@ -326,7 +326,11 @@ pub fn SidebarGroups(
                                                     {item
                                                         .icon
                                                         .map(|icon| {
-                                                            view! { <Icon name=icon size=16 /> }
+                                                            view! {
+                                                                <span class="cmp-side-tile" data-icon=icon>
+                                                                    <Icon name=icon size=14 />
+                                                                </span>
+                                                            }
                                                         })}
                                                     <span class="cmp-side-label">
                                                         {item.label.clone()}
