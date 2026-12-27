@@ -4311,7 +4311,16 @@
   align-items: center;
   justify-content: center;
   width: 28px;
-  height: 28px;
+  /* Ledger 277 (Shaw's eye-call on the 276 Files capture):
+     the fixed 28px height left the row's two-line text block
+     (title + meta, ~44px) poking above the tile's top border
+     and below its bottom border. The tile now stretches to
+     the row's content height, so the whole text block sits
+     within the tile's top and bottom borders; min-height
+     keeps the 28px floor and the glyph stays centred. Width
+     is unchanged, so the pass-276 title line is untouched. */
+  min-height: 28px;
+  align-self: stretch;
   flex: none;
   border-radius: var(--radius-sm);
   background: color-mix(in srgb, #64748b 14%, transparent);
