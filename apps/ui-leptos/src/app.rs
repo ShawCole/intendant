@@ -1873,7 +1873,7 @@ async fn surface_pane_groups(session: &Session, surface: &str) -> Vec<SidebarGro
                 Ok(result) => result
                     .projects
                     .iter()
-                    .map(|p| SidebarListItem::new(&format!("project:{}", p.id), &p.name))
+                    .map(|p| SidebarListItem::new(&format!("project:{}", p.id), &p.name).icon("folder"))
                     .collect(),
                 Err(_) => Vec::new(),
             };

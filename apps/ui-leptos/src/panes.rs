@@ -18,6 +18,7 @@ use wasm_bindgen::JsCast;
 use crate::api::{self, PaneState, Session};
 use crate::keymap::{GO_TO, INBOX_BINDINGS, SHELL_BINDINGS};
 use crate::crm2::Composer;
+use crate::icons::Icon;
 
 fn session() -> Session {
     use_context::<Session>().expect("session context")
@@ -544,12 +545,15 @@ pub fn FilesPane(initial_file_id: Option<String>) -> impl IntoView {
                                     <button
                                         type="button"
                                         class=if is_sel {
-                                            "msg-channel-row msg-channel-selected"
+                                            "file-row file-row-selected"
                                         } else {
-                                            "msg-channel-row"
+                                            "file-row"
                                         }
                                         on:click=move |_| set_selected.set(Some(id.clone()))
                                     >
+                                        <span class="file-tile" aria-hidden="true">
+                                            <Icon name="document" size=15 />
+                                        </span>
                                         <span class="doc-row-main">
                                             <span>{f.name.clone()}</span>
                                             <span class="muted">{meta}</span>

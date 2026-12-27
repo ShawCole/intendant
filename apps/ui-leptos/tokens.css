@@ -194,3 +194,19 @@
   --leading-normal: 1.5;
   --leading-relaxed: 1.65;
 }
+
+/* Tabular figures (Shaw's design rule, 2026-12-27, ledger 276):
+   every numeral in the product renders with fixed-width
+   figures so digits align in columns — KPI numerals and delta
+   chips, sidebar census counts, table cells, file sizes,
+   dates and times, amounts, percentages. The product font
+   stack (system-ui: SF Pro, Segoe UI, Roboto, and the Linux
+   sans faces) ships a true tabular-figure feature in every
+   case, so this asks the font for its real tabular figures,
+   not a fallback. Declared once on the root; the property
+   inherits through the whole tree and no component resets it
+   (the only font shorthand in the stylesheets is
+   `font: inherit`, which carries the inherited value). */
+:root {
+  font-variant-numeric: tabular-nums;
+}

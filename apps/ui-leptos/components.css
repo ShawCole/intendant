@@ -3416,6 +3416,11 @@
   justify-content: space-between;
   align-items: center;
   gap: var(--space-2);
+  /* Same horizontal padding the row buttons carry (from the
+     generic pane-button rule), so Directory titles start on
+     the same vertical line as the channel rows above them
+     (ledger 276). */
+  padding: var(--space-2) var(--space-4);
 }
 .msg-create {
   display: flex;
@@ -4256,4 +4261,63 @@
 }
 .wit .kpi-row {
   margin-bottom: var(--space-3);
+}
+
+/* ------------------------------------------------ pass 276:
+   one title line (Shaw's design rule, 2026-12-27). In every
+   list, the first character of each item's title starts at
+   the same x. Three mechanisms below.
+
+   (1) The generic pane-button rule (.surface
+   button:not([class*="cmp-"]), specificity 0-2-1) silently
+   outranked the row classes (0-1-0): its justify-content:
+   center centred channel-row content as a group — title x
+   wandered with title length (measured: 27.7px spread across
+   two channel rows) — and its align-items: center centred
+   mail thread subjects the same way. Reassert the rows' own
+   alignment at winning specificity. */
+.surface button.msg-channel-row {
+  justify-content: space-between;
+}
+.surface button.mail-thread-row {
+  align-items: flex-start;
+  justify-content: flex-start;
+}
+
+/* (2) Sidebar rows reserve the icon-tile slot even when an
+   item carries no icon, so its label stays on the column's
+   title line (measured before: icon-less project rows sat
+   30px left of their siblings — one 22px tile plus the 8px
+   gap). */
+.cmp-side-row:not(:has(> .cmp-side-tile)) > .cmp-side-label {
+  margin-left: calc(22px + var(--space-2));
+}
+
+/* (3) Files rows: a dedicated row with a fixed-width
+   type-icon slot and left-aligned titles. Before this pass
+   the rows reused the channel-row button and rendered their
+   name block centred in the card (measured spread 14.5px
+   across three rows). */
+.surface .files-list .file-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--space-2);
+  width: 100%;
+  text-align: left;
+}
+.file-tile {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, #64748b 14%, transparent);
+  color: #64748b;
+}
+.file-row-selected {
+  outline: 2px solid var(--color-accent-primary);
+  outline-offset: -2px;
 }
