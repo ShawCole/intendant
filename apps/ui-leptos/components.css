@@ -4243,3 +4243,17 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* Ledger 275 (Shaw): floor zone headers sat under a dead band — the
+   generic .surface h3 margin-top (space-6, 24px) stacked on the zone's
+   own padding (space-3) inside every .wit-zone, and the KPI row added
+   its space-4 margin on top: 52px from KPI bottom to header text.
+   Floor-scoped: zone h3 loses the top margin, KPI row tightens to
+   space-3, so the whole stack breathes at the zone's own 12px rhythm.
+   Measured before: KPI->zones 16px, zone top->h3 36px. */
+.wit-zone > h3 {
+  margin-top: 0;
+}
+.wit .kpi-row {
+  margin-bottom: var(--space-3);
+}
