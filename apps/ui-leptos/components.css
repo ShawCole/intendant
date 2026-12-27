@@ -4306,21 +4306,38 @@
   width: 100%;
   text-align: left;
 }
+
+/* Ledger 278: tighten the file row's two-line stack "just
+   a bit" (Shaw). Scoped to .file-row so Documents rows,
+   which share .doc-row-main, keep their spacing: both
+   lines drop from the surface line-height 1.5 to 1.25 and
+   the stack gap from 2px to 1px, taking the block from
+   41px to the low-to-mid 30s — the height the square
+   .file-tile below is sized to match. */
+.surface .files-list .file-row .doc-row-main {
+  gap: 1px;
+}
+.surface .files-list .file-row .doc-row-main > span {
+  line-height: 1.25;
+}
 .file-tile {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  /* Ledger 277 (Shaw's eye-call on the 276 Files capture):
-     the fixed 28px height left the row's two-line text block
-     (title + meta, ~44px) poking above the tile's top border
-     and below its bottom border. The tile now stretches to
-     the row's content height, so the whole text block sits
-     within the tile's top and bottom borders; min-height
-     keeps the 28px floor and the glyph stays centred. Width
-     is unchanged, so the pass-276 title line is untouched. */
-  min-height: 28px;
-  align-self: stretch;
+  /* Ledger 278 (corrects 277, whose stretched tile Shaw
+     rejected: "that does NOT mean to make the fuckin div
+     icon taller — reduce the space between the lines just
+     a bit and make the icon divs square"): the tile is a
+     true square whose side matches the tightened two-line
+     text block beside it (see the scoped .doc-row-main
+     tightening above), so the block sits within the
+     tile's top and bottom borders and the tile reads as
+     a square icon, not a stretched pill. The slot is the
+     same fixed width on every row, so the pass-276 title
+     line holds — titles move right by the wider slot,
+     uniformly. */
+  width: 34px;
+  height: 34px;
   flex: none;
   border-radius: var(--radius-sm);
   background: color-mix(in srgb, #64748b 14%, transparent);
